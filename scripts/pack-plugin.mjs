@@ -10,7 +10,7 @@
  *   node scripts/pack-plugin.mjs <plugin-dir> [--out <output.zip>]
  */
 import { createHash } from "node:crypto"
-import { existsSync, lstatSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, lstatSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { dirname, isAbsolute, relative, resolve } from "node:path"
 import { deflateRawSync } from "node:zlib"
 
@@ -110,11 +110,11 @@ function assertSafeMember(rootDir, relPath) {
   if (!rel || rel.startsWith("..") || isAbsolute(rel)) {
     throw new Error(`File escapes plugin directory: "${relPath}"`)
   }
-  const stat = lstatSync(abs)
-  if (stat.isSymbolicLink() || !stat.isFile()) {
+  const resolvedMember = realpathSync(abs)
+  if (resolvedMember !== abs || !lstatSync(resolvedMember).isFile()) {
     throw new Error(`Plugin file must be a regular file (no symlinks): "${relPath}"`)
   }
-  return { name: relPath, content: readFileSync(abs) }
+  return { name: relPath, content: readFileSync(resolvedMember) }
 }
 
 function main() {
@@ -128,11 +128,12 @@ function main() {
   const outIdx = args.indexOf("--out")
   const outArg = outIdx >= 0 ? args[outIdx + 1] : null
 
-  const rootDir = resolve(process.cwd(), dirArg)
-  const dirStat = lstatSync(rootDir)
+  const requestedDir = resolve(process.cwd(), dirArg)
+  const dirStat = lstatSync(requestedDir)
   if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
-    throw new Error(`Not a valid plugin directory: ${rootDir}`)
+    throw new Error(`Not a valid plugin directory: ${requestedDir}`)
   }
+  const rootDir = realpathSync(requestedDir)
 
   const manifestEntry = assertSafeMember(rootDir, "manifest.json")
   const manifest = JSON.parse(manifestEntry.content.toString("utf8"))

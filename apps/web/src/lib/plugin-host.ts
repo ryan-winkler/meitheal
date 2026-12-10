@@ -7,8 +7,8 @@
  *   2. Visible `<iframe sandbox="allow-scripts allow-forms">` (`origin: null`, `connect-src 'none'`)
  *      for `index.html` side panels with injected Meitheal CSS theme variables.
  *
- * All host interactions pass through a per-mount token-verified `postMessage`
- * RPC bridge that enforces declared manifest permissions.
+ * The host verifies each frame handshake before it accepts the document's
+ * message port. RPC calls on that port enforce the manifest permissions.
  */
 import { pageLifecycle } from "@lib/page-lifecycle"
 import { safeFetch } from "@lib/safe-fetch"
@@ -32,17 +32,24 @@ interface ActivePluginInstance {
   bundle: ClientPluginBundle
   runnerFrame: HTMLIFrameElement | null
   runnerToken: string
+  runnerPort: MessagePort | null
   pending: Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>
   nextReqId: number
   headerButtons: Array<{ id: string; label: string }>
 }
 
+interface ActivePluginPanel {
+  instance: ActivePluginInstance
+  frame: HTMLIFrameElement
+  token: string
+  port: MessagePort | null
+  pending: Set<number>
+}
+
 const instances = new Map<string, ActivePluginInstance>()
 const inspectorSections = new Map<string, { pluginId: string; pluginName: string; id: string; title: string; body: string }>()
 let hostAbort: AbortController | null = null
-let activePanelPluginId: string | null = null
-let activeIframeToken = ""
-let activeIframeEl: HTMLIFrameElement | null = null
+let activePanel: ActivePluginPanel | null = null
 let bootInFlight = false
 
 function getErrorRegistry(): Record<string, string> {
@@ -94,7 +101,20 @@ function buildRunnerSrcdoc(entryJs: string, token: string): string {
   const T=${JSON.stringify(token)};
   let n=1,onInit=null,onMsg=null;
   const pend=new Map(),btns=new Map(),hooks=new Map();
-  const send=(msg)=>window.parent.postMessage(Object.assign({token:T},msg),"*");
+  const send=(()=>{
+    const channel=new MessageChannel();
+    channel.port1.onmessage=async(ev)=>{
+      const m=ev.data;
+      if(!m)return;
+      if(m.kind==="rpc_res"){const r=pend.get(m.id);if(!r)return;pend.delete(m.id);m.ok?r.res(m.result):r.rej(new Error(m.error||"Host call failed"));return;}
+      if(m.kind==="init"){try{if(onInit)await onInit(api);}catch(e){send({kind:"error",message:String(e)});}return;}
+      if(m.kind==="button_click"){const fn=btns.get(m.buttonId);if(fn){try{await fn();}catch(e){send({kind:"error",message:String(e)});}}return;}
+      if(m.kind==="ui_msg"){try{const result=onMsg?await onMsg(m.payload,api):{ok:false};send({kind:"ui_res",id:m.id,ok:true,result});}catch(e){send({kind:"ui_res",id:m.id,ok:false,error:String(e)});}return;}
+      if(m.kind==="hook"){const fn=hooks.get(m.eventName);if(fn){try{await fn(m.payload);}catch{}}}
+    };
+    window.parent.postMessage({kind:"runner_bridge_ready",token:T},${safeInlineJson(location.origin)},[channel.port2]);
+    return channel.port1.postMessage.bind(channel.port1);
+  })();
   const rpc=(method,args)=>new Promise((res,rej)=>{const id=n++;pend.set(id,{res,rej});send({kind:"rpc_req",id,method,args});});
   const api=Object.freeze({
     getTasks:(f)=>rpc("tasks.list",[f||{}]),
@@ -117,15 +137,6 @@ function buildRunnerSrcdoc(entryJs: string, token: string): string {
     onInit(fn){onInit=fn;},
     onMessage(fn){onMsg=fn;},
     registerConnector(){},
-  });
-  window.addEventListener("message",async(ev)=>{
-    const m=ev.data;
-    if(!m||m.token!==T)return;
-    if(m.kind==="rpc_res"){const r=pend.get(m.id);if(!r)return;pend.delete(m.id);m.ok?r.res(m.result):r.rej(new Error(m.error||"Host call failed"));return;}
-    if(m.kind==="init"){try{if(onInit)await onInit(api);}catch(e){send({kind:"error",message:String(e)});}return;}
-    if(m.kind==="button_click"){const fn=btns.get(m.buttonId);if(fn){try{await fn();}catch(e){send({kind:"error",message:String(e)});}}return;}
-    if(m.kind==="ui_msg"){try{const result=onMsg?await onMsg(m.payload,api):{ok:false};send({kind:"ui_res",id:m.id,ok:true,result});}catch(e){send({kind:"ui_res",id:m.id,ok:false,error:String(e)});}return;}
-    if(m.kind==="hook"){const fn=hooks.get(m.eventName);if(fn){try{await fn(m.payload);}catch{}}}
   });
   try{
 ${safeCode}
@@ -165,9 +176,10 @@ function buildSandboxedSrcdoc(rawHtml: string, token: string): string {
   bridgeScript.textContent =
     `(function(){const T=${safeInlineJson(token)};const V=${safeInlineJson(themeMap)};` +
     `const r=document.documentElement;for(const[k,v]of Object.entries(V))r.style.setProperty(k,v);` +
-    `let n=1;const p=new Map();` +
-    `window.addEventListener("message",function(e){const d=e.data;if(!d||d.token!==T||d.kind!=="meitheal_ui_res")return;const q=p.get(d.id);if(!q)return;p.delete(d.id);d.ok?q.resolve(d.result):q.reject(new Error(d.error||"Plugin call failed"));});` +
-    `window.MeithealUI=Object.freeze({send:function(payload){return new Promise(function(resolve,reject){const id=n++;p.set(id,{resolve:resolve,reject:reject});window.parent.postMessage({token:T,kind:"meitheal_ui_req",id:id,payload:payload},"*");});}});})();`
+    `let n=1;const p=new Map(),channel=new MessageChannel(),send=channel.port1.postMessage.bind(channel.port1);` +
+    `channel.port1.onmessage=function(e){const d=e.data;if(!d||d.kind!=="meitheal_ui_res")return;const q=p.get(d.id);if(!q)return;p.delete(d.id);d.ok?q.resolve(d.result):q.reject(new Error(d.error||"Plugin call failed"));};` +
+    `window.MeithealUI=Object.freeze({send:function(payload){return new Promise(function(resolve,reject){const id=n++;p.set(id,{resolve:resolve,reject:reject});send({kind:"meitheal_ui_req",id:id,payload:payload});});}});` +
+    `window.parent.postMessage({kind:"panel_bridge_ready",token:T},${safeInlineJson(location.origin)},[channel.port2]);})();`
 
   head.prepend(cspMeta, bridgeScript)
   return `<!DOCTYPE html>${doc.documentElement.outerHTML}`
@@ -194,7 +206,7 @@ async function fetchJson(url: string, init?: RequestInit): Promise<unknown> {
 }
 
 function postToRunner(inst: ActivePluginInstance, msg: Record<string, unknown>): void {
-  inst.runnerFrame?.contentWindow?.postMessage({ token: inst.runnerToken, ...msg }, "*")
+  inst.runnerPort?.postMessage(msg)
 }
 
 async function handleRunnerRpc(inst: ActivePluginInstance, method: string, args: unknown[]): Promise<unknown> {
@@ -412,11 +424,17 @@ function renderPluginBar(): void {
   }
 }
 
+function resetPanelPort(panel: ActivePluginPanel): void {
+  panel.port?.close()
+  panel.port = null
+  for (const id of panel.pending) panel.instance.pending.delete(id)
+  panel.pending.clear()
+}
+
 export function closePluginSidePanel(): void {
+  if (activePanel) resetPanelPort(activePanel)
+  activePanel = null
   document.getElementById("meitheal-plugin-drawer")?.remove()
-  activePanelPluginId = null
-  activeIframeEl = null
-  activeIframeToken = ""
 }
 
 export function openPluginSidePanel(pluginId: string): void {
@@ -424,8 +442,7 @@ export function openPluginSidePanel(pluginId: string): void {
   if (!inst || !inst.bundle.sidePanel || !inst.bundle.iframeHtml || !inst.bundle.permissions.includes("ui:side-panel")) return
 
   closePluginSidePanel()
-  activePanelPluginId = pluginId
-  activeIframeToken = crypto.randomUUID()
+  const token = crypto.randomUUID()
 
   const drawer = document.createElement("aside")
   drawer.id = "meitheal-plugin-drawer"
@@ -459,9 +476,9 @@ export function openPluginSidePanel(pluginId: string): void {
   // Opaque origin ONLY — NEVER allow-same-origin or allow-top-navigation
   iframe.setAttribute("sandbox", "allow-scripts allow-forms")
   iframe.style.cssText = "flex:1;width:100%;border:0;background:var(--bg-primary,#101210)"
-  iframe.srcdoc = buildSandboxedSrcdoc(inst.bundle.iframeHtml, activeIframeToken)
+  iframe.srcdoc = buildSandboxedSrcdoc(inst.bundle.iframeHtml, token)
 
-  activeIframeEl = iframe
+  activePanel = { instance: inst, frame: iframe, token, port: null, pending: new Set() }
   drawer.append(header, iframe)
   document.body.append(drawer)
   closeBtn.focus()
@@ -497,6 +514,9 @@ export function teardownPluginHost(): void {
   inspectorSections.clear()
   document.querySelectorAll("[data-plugin-inspector-section]").forEach(el => el.remove())
   for (const inst of instances.values()) {
+    inst.runnerPort?.close()
+    inst.runnerPort = null
+    inst.pending.clear()
     inst.runnerFrame?.remove()
   }
   instances.clear()
@@ -513,11 +533,13 @@ function mountPluginInstance(bundle: ClientPluginBundle): void {
     bundle,
     runnerFrame: null,
     runnerToken,
+    runnerPort: null,
     pending: new Map(),
     nextReqId: 1,
     headerButtons: [],
   }
 
+  instances.set(bundle.id, inst)
   if (bundle.entryJs) {
     const runner = document.createElement("iframe")
     runner.hidden = true
@@ -526,11 +548,61 @@ function mountPluginInstance(bundle: ClientPluginBundle): void {
     // Opaque origin (`null`) + connect-src 'none' prevents direct fetch/cookie/storage access
     runner.setAttribute("sandbox", "allow-scripts")
     runner.srcdoc = buildRunnerSrcdoc(bundle.entryJs, runnerToken)
-    document.body.append(runner)
     inst.runnerFrame = runner
+    document.body.append(runner)
   }
+}
 
-  instances.set(bundle.id, inst)
+function handlePanelMessage(panel: ActivePluginPanel, port: MessagePort, raw: unknown): void {
+  if (activePanel !== panel || panel.port !== port || !panel.instance.runnerPort || !raw || typeof raw !== "object") return
+  const msg = raw as Record<string, unknown>
+  if (msg.kind !== "meitheal_ui_req" || typeof msg.id !== "number" || !Number.isSafeInteger(msg.id)) return
+
+  const inst = panel.instance
+  const workerMsgId = inst.nextReqId++
+  const uiReqId = msg.id
+  const reply = (fields: Record<string, unknown>) => {
+    panel.pending.delete(workerMsgId)
+    if (activePanel === panel && panel.port === port) port.postMessage({ kind: "meitheal_ui_res", id: uiReqId, ...fields })
+  }
+  panel.pending.add(workerMsgId)
+  inst.pending.set(workerMsgId, {
+    resolve: result => reply({ ok: true, result }),
+    reject: error => reply({ ok: false, error: error.message }),
+  })
+  postToRunner(inst, { kind: "ui_msg", id: workerMsgId, payload: msg.payload })
+}
+
+function handleRunnerMessage(inst: ActivePluginInstance, port: MessagePort, raw: unknown): void {
+  if (inst.runnerPort !== port || !raw || typeof raw !== "object") return
+  const msg = raw as Record<string, unknown>
+  if (msg.kind === "runner_ready") {
+    delete getErrorRegistry()[inst.bundle.id]
+    postToRunner(inst, { kind: "init" })
+    return
+  }
+  if (msg.kind === "error") {
+    recordRuntimeError(inst.bundle.id, msg.message)
+    return
+  }
+  if (msg.kind === "rpc_req") {
+    const id = Number(msg.id)
+    const reply = (fields: Record<string, unknown>) => {
+      if (inst.runnerPort === port) port.postMessage({ kind: "rpc_res", id, ...fields })
+    }
+    void handleRunnerRpc(inst, String(msg.method ?? ""), Array.isArray(msg.args) ? msg.args : [])
+      .then(result => reply({ ok: true, result }))
+      .catch(error => reply({ ok: false, error: error instanceof Error ? error.message : String(error) }))
+    return
+  }
+  if (msg.kind === "ui_res") {
+    const id = Number(msg.id)
+    const pending = inst.pending.get(id)
+    if (!pending) return
+    inst.pending.delete(id)
+    if (msg.ok) pending.resolve(msg.result)
+    else pending.reject(new Error(String(msg.error ?? "Plugin error")))
+  }
 }
 
 export async function bootPluginHost(): Promise<void> {
@@ -545,86 +617,37 @@ export async function bootPluginHost(): Promise<void> {
     const data = (await res.json()) as { safeMode?: boolean; bundles?: ClientPluginBundle[] }
     if (data.safeMode || !Array.isArray(data.bundles) || data.bundles.length === 0) return
 
-    window.addEventListener(
-      "message",
-      (event: MessageEvent) => {
-        const msg = event.data as Record<string, unknown> | null
-        if (!msg || typeof msg !== "object") return
+    window.addEventListener("message", event => {
+      if (event.origin !== "null" || event.ports.length !== 1) return
+      const msg = event.data as Record<string, unknown> | null
+      if (!msg || typeof msg !== "object") return
+      const port = event.ports[0]!
 
-        // 1. Messages from the visible side-panel iframe
-        if (activeIframeEl && event.source === activeIframeEl.contentWindow && event.origin === "null") {
-          if (msg.token !== activeIframeToken || msg.kind !== "meitheal_ui_req" || !activePanelPluginId) return
-          const inst = instances.get(activePanelPluginId)
-          if (!inst?.runnerFrame) return
-          const workerMsgId = inst.nextReqId++
-          const uiReqId = msg.id
-          inst.pending.set(workerMsgId, {
-            resolve: (result) => {
-              activeIframeEl?.contentWindow?.postMessage(
-                { token: activeIframeToken, kind: "meitheal_ui_res", id: uiReqId, ok: true, result },
-                "*",
-              )
-            },
-            reject: (err) => {
-              activeIframeEl?.contentWindow?.postMessage(
-                { token: activeIframeToken, kind: "meitheal_ui_res", id: uiReqId, ok: false, error: err.message },
-                "*",
-              )
-            },
-          })
-          postToRunner(inst, { kind: "ui_msg", id: workerMsgId, payload: msg.payload })
-          return
-        }
+      if (msg.kind === "panel_bridge_ready") {
+        const panel = activePanel
+        if (!panel || event.source !== panel.frame.contentWindow || msg.token !== panel.token) return
+        resetPanelPort(panel)
+        panel.port = port
+        port.onmessage = event => handlePanelMessage(panel, port, event.data)
+        return
+      }
 
-        // 2. Messages from hidden opaque-origin plugin runners
-        for (const inst of instances.values()) {
-          if (!inst.runnerFrame || event.source !== inst.runnerFrame.contentWindow || event.origin !== "null") continue
-          if (msg.token !== inst.runnerToken) return
-
-          if (msg.kind === "runner_ready") {
-            delete getErrorRegistry()[inst.bundle.id]
-            postToRunner(inst, { kind: "init" })
-            return
-          }
-
-          if (msg.kind === "error") {
-            recordRuntimeError(inst.bundle.id, msg.message)
-            return
-          }
-
-          if (msg.kind === "rpc_req") {
-            const reqId = Number(msg.id)
-            void handleRunnerRpc(inst, String(msg.method ?? ""), Array.isArray(msg.args) ? msg.args : [])
-              .then((result) => postToRunner(inst, { kind: "rpc_res", id: reqId, ok: true, result }))
-              .catch((err) =>
-                postToRunner(inst, {
-                  kind: "rpc_res",
-                  id: reqId,
-                  ok: false,
-                  error: err instanceof Error ? err.message : String(err),
-                }),
-              )
-            return
-          }
-
-          if (msg.kind === "ui_res") {
-            const pending = inst.pending.get(Number(msg.id))
-            if (!pending) return
-            inst.pending.delete(Number(msg.id))
-            if (msg.ok) pending.resolve(msg.result)
-            else pending.reject(new Error(String(msg.error ?? "Plugin error")))
-            return
-          }
-          return
-        }
-      },
-      { signal },
-    )
+      if (msg.kind !== "runner_bridge_ready") return
+      for (const inst of instances.values()) {
+        if (!inst.runnerFrame || event.source !== inst.runnerFrame.contentWindow || msg.token !== inst.runnerToken) continue
+        inst.runnerPort?.close()
+        for (const pending of inst.pending.values()) pending.reject(new Error("Plugin runtime reloaded"))
+        inst.pending.clear()
+        inst.runnerPort = port
+        port.onmessage = event => handleRunnerMessage(inst, port, event.data)
+        return
+      }
+    }, { signal })
 
     window.addEventListener(
       "keydown",
       (event: KeyboardEvent) => {
-        if (event.key === "Escape" && activePanelPluginId) closePluginSidePanel()
+        if (event.key === "Escape" && activePanel) closePluginSidePanel()
       },
       { signal },
     )
