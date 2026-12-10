@@ -33,7 +33,7 @@ interface ActivePluginInstance {
   runnerFrame: HTMLIFrameElement | null
   runnerToken: string
   runnerPort: MessagePort | null
-  pending: Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>
+  pending: Map<number, (reply: Record<string, unknown>) => void>
   nextReqId: number
   headerButtons: Array<{ id: string; label: string }>
 }
@@ -43,7 +43,6 @@ interface ActivePluginPanel {
   frame: HTMLIFrameElement
   token: string
   port: MessagePort | null
-  pending: Set<number>
 }
 
 const instances = new Map<string, ActivePluginInstance>()
@@ -112,7 +111,7 @@ function buildRunnerSrcdoc(entryJs: string, token: string): string {
       if(m.kind==="ui_msg"){try{const result=onMsg?await onMsg(m.payload,api):{ok:false};send({kind:"ui_res",id:m.id,ok:true,result});}catch(e){send({kind:"ui_res",id:m.id,ok:false,error:String(e)});}return;}
       if(m.kind==="hook"){const fn=hooks.get(m.eventName);if(fn){try{await fn(m.payload);}catch{}}}
     };
-    window.parent.postMessage({kind:"runner_bridge_ready",token:T},${safeInlineJson(location.origin)},[channel.port2]);
+    window.parent.postMessage({kind:"connect",token:T},${safeInlineJson(location.origin)},[channel.port2]);
     return channel.port1.postMessage.bind(channel.port1);
   })();
   const rpc=(method,args)=>new Promise((res,rej)=>{const id=n++;pend.set(id,{res,rej});send({kind:"rpc_req",id,method,args});});
@@ -177,9 +176,9 @@ function buildSandboxedSrcdoc(rawHtml: string, token: string): string {
     `(function(){const T=${safeInlineJson(token)};const V=${safeInlineJson(themeMap)};` +
     `const r=document.documentElement;for(const[k,v]of Object.entries(V))r.style.setProperty(k,v);` +
     `let n=1;const p=new Map(),channel=new MessageChannel(),send=channel.port1.postMessage.bind(channel.port1);` +
-    `channel.port1.onmessage=function(e){const d=e.data;if(!d||d.kind!=="meitheal_ui_res")return;const q=p.get(d.id);if(!q)return;p.delete(d.id);d.ok?q.resolve(d.result):q.reject(new Error(d.error||"Plugin call failed"));};` +
-    `window.MeithealUI=Object.freeze({send:function(payload){return new Promise(function(resolve,reject){const id=n++;p.set(id,{resolve:resolve,reject:reject});send({kind:"meitheal_ui_req",id:id,payload:payload});});}});` +
-    `window.parent.postMessage({kind:"panel_bridge_ready",token:T},${safeInlineJson(location.origin)},[channel.port2]);})();`
+    `channel.port1.onmessage=function({data:d}){const q=p.get(d?.id);if(!q)return;p.delete(d.id);d.ok?q.resolve(d.result):q.reject(new Error(d.error||"Plugin call failed"));};` +
+    `window.MeithealUI=Object.freeze({send(payload){return new Promise((resolve,reject)=>{const id=n++;p.set(id,{resolve,reject});send({id,payload});});}});` +
+    `window.parent.postMessage({kind:"connect",token:T},${safeInlineJson(location.origin)},[channel.port2]);})();`
 
   head.prepend(cspMeta, bridgeScript)
   return `<!DOCTYPE html>${doc.documentElement.outerHTML}`
@@ -426,9 +425,7 @@ function renderPluginBar(): void {
 
 function resetPanelPort(panel: ActivePluginPanel): void {
   panel.port?.close()
-  panel.port = null
-  for (const id of panel.pending) panel.instance.pending.delete(id)
-  panel.pending.clear()
+  panel.instance.pending.clear()
 }
 
 export function closePluginSidePanel(): void {
@@ -478,7 +475,7 @@ export function openPluginSidePanel(pluginId: string): void {
   iframe.style.cssText = "flex:1;width:100%;border:0;background:var(--bg-primary,#101210)"
   iframe.srcdoc = buildSandboxedSrcdoc(inst.bundle.iframeHtml, token)
 
-  activePanel = { instance: inst, frame: iframe, token, port: null, pending: new Set() }
+  activePanel = { instance: inst, frame: iframe, token, port: null }
   drawer.append(header, iframe)
   document.body.append(drawer)
   closeBtn.focus()
@@ -554,27 +551,23 @@ function mountPluginInstance(bundle: ClientPluginBundle): void {
 }
 
 function handlePanelMessage(panel: ActivePluginPanel, port: MessagePort, raw: unknown): void {
-  if (activePanel !== panel || panel.port !== port || !panel.instance.runnerPort || !raw || typeof raw !== "object") return
-  const msg = raw as Record<string, unknown>
-  if (msg.kind !== "meitheal_ui_req" || typeof msg.id !== "number" || !Number.isSafeInteger(msg.id)) return
-
+  if (activePanel !== panel || panel.port !== port || !panel.instance.runnerPort) return
+  const msg = raw as Record<string, unknown> | null
+  if (typeof msg?.id !== "number" || !Number.isSafeInteger(msg.id)) return
   const inst = panel.instance
   const workerMsgId = inst.nextReqId++
   const uiReqId = msg.id
-  const reply = (fields: Record<string, unknown>) => {
-    panel.pending.delete(workerMsgId)
-    if (activePanel === panel && panel.port === port) port.postMessage({ kind: "meitheal_ui_res", id: uiReqId, ...fields })
-  }
-  panel.pending.add(workerMsgId)
-  inst.pending.set(workerMsgId, {
-    resolve: result => reply({ ok: true, result }),
-    reject: error => reply({ ok: false, error: error.message }),
+  inst.pending.set(workerMsgId, reply => {
+    if (activePanel !== panel || panel.port !== port) return
+    const { ok, result, error } = reply
+    port.postMessage(ok ? { id: uiReqId, ok: true, result }
+      : { id: uiReqId, ok: false, error: String(error ?? "Plugin error") })
   })
   postToRunner(inst, { kind: "ui_msg", id: workerMsgId, payload: msg.payload })
 }
 
 function handleRunnerMessage(inst: ActivePluginInstance, port: MessagePort, raw: unknown): void {
-  if (inst.runnerPort !== port || !raw || typeof raw !== "object") return
+  if (inst.runnerPort !== port || !raw) return
   const msg = raw as Record<string, unknown>
   if (msg.kind === "runner_ready") {
     delete getErrorRegistry()[inst.bundle.id]
@@ -600,8 +593,7 @@ function handleRunnerMessage(inst: ActivePluginInstance, port: MessagePort, raw:
     const pending = inst.pending.get(id)
     if (!pending) return
     inst.pending.delete(id)
-    if (msg.ok) pending.resolve(msg.result)
-    else pending.reject(new Error(String(msg.error ?? "Plugin error")))
+    pending(msg)
   }
 }
 
@@ -620,23 +612,21 @@ export async function bootPluginHost(): Promise<void> {
     window.addEventListener("message", event => {
       if (event.origin !== "null" || event.ports.length !== 1) return
       const msg = event.data as Record<string, unknown> | null
-      if (!msg || typeof msg !== "object") return
+      if (msg?.kind !== "connect") return
       const port = event.ports[0]!
 
-      if (msg.kind === "panel_bridge_ready") {
-        const panel = activePanel
-        if (!panel || event.source !== panel.frame.contentWindow || msg.token !== panel.token) return
+      const panel = activePanel
+      if (panel && event.source === panel.frame.contentWindow && msg.token === panel.token) {
         resetPanelPort(panel)
         panel.port = port
         port.onmessage = event => handlePanelMessage(panel, port, event.data)
         return
       }
 
-      if (msg.kind !== "runner_bridge_ready") return
       for (const inst of instances.values()) {
         if (!inst.runnerFrame || event.source !== inst.runnerFrame.contentWindow || msg.token !== inst.runnerToken) continue
         inst.runnerPort?.close()
-        for (const pending of inst.pending.values()) pending.reject(new Error("Plugin runtime reloaded"))
+        for (const pending of inst.pending.values()) pending({ ok: false, error: "Plugin runtime reloaded" })
         inst.pending.clear()
         inst.runnerPort = port
         port.onmessage = event => handleRunnerMessage(inst, port, event.data)
