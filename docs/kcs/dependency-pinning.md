@@ -6,7 +6,7 @@ description: "Update hash-pinned build and test inputs and review code scanning 
 
 # Dependency pinning and code scanning
 
-Meitheal hash-pins its JavaScript workspace, GitHub Actions, container toolchain, and Home Assistant test dependencies so builds can be reproduced from the same inputs. Home Assistant base images (`ghcr.io/home-assistant/{arch}-base`), Alpine `apk` packages, and Playwright browser downloads intentionally track their upstream release streams rather than static hashes. OpenSSF Scorecard checks pinning in its Pinned-Dependencies check, and GitHub code scanning shows its findings beside CodeQL and Codacy.
+Meitheal hash-pins its JavaScript workspace, GitHub Actions, container toolchain, and Home Assistant test dependencies so builds can be reproduced from the same inputs. Use `pnpm-lock.yaml` for the JavaScript workspace. The CI and App builds use pnpm, so keep package changes in that lockfile. Home Assistant base images (`ghcr.io/home-assistant/{arch}-base`), Alpine `apk` packages, and Playwright browser downloads intentionally track their upstream release streams rather than static hashes. OpenSSF Scorecard checks pinning in its Pinned-Dependencies check, and GitHub code scanning shows its findings beside CodeQL and Codacy.
 
 ## What is pinned and where
 
