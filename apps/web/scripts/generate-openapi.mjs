@@ -300,8 +300,8 @@ const schemas = {
       is_promoted: { type: "boolean", description: "Shared Kanban promotion — pins card to top of lane with Tabler ribbon sash." },
       actions: { type: "array", items: { type: "string", enum: ["edit", "complete", "delete"] }, description: "Detail-only hints for the current caller. Each write verifies current permission separately." },
       due_date: { type: "string", nullable: true, description: "Due date as YYYY-MM-DD calendar day or ISO timestamp" },
-      start_date: { type: "string", nullable: true },
-      end_date: { type: "string", nullable: true },
+      start_date: { type: ["string", "null"], description: "Start date or ISO timestamp (primary schedule timestamp for calendar_event)" },
+      end_date: { type: ["string", "null"], description: "End date or ISO timestamp" },
       progress: { type: "integer", minimum: 0, maximum: 100 },
       color: { type: "string", nullable: true },
       assigned_to: { type: "string", nullable: true, description: "User ID prefixed with 'ha_' or 'custom_'" },
@@ -329,11 +329,8 @@ const schemas = {
       task_kind: { type: "string", enum: ["standard_action", "shopping_item", "checklist", "routine_instance", "calendar_event", "quick_capture"], description: "Behavioral kind — determines UI rendering and lifecycle rules" },
       labels: { type: "string", nullable: true, description: "JSON-encoded array of label names" },
       framework_payload: { type: "string", nullable: true, description: "JSON-encoded strategic framework payload (RICE / dRICE)" },
-      custom_fields: { type: "string", nullable: true, description: "JSON-encoded custom field values keyed by field name" },
-      checklists: { type: ["string", "null"], description: "A JSON-encoded array of checklist items with text, done, and an optional id. Historical tasks may have null." },
-      start_date: { type: ["string", "null"], description: "Start date or ISO timestamp (primary schedule timestamp for calendar_event)" },
-      end_date: { type: ["string", "null"], description: "End date or ISO timestamp" },
       custom_fields: { type: "string", description: "JSON-encoded custom fields object; shopping_item tasks store structured ShoppingListItem entries under items." },
+      checklists: { type: ["string", "null"], description: "A JSON-encoded array of checklist items with text, done, and an optional id. Historical tasks may have null." },
       ticket_key: { type: "string", nullable: true, description: "Human-readable key like MTH-42" },
       created_at: { type: "integer", description: "Unix timestamp (ms)" },
       updated_at: { oneOf: [{ type: "integer" }, { type: "string" }], description: "Stored Unix milliseconds or legacy ISO timestamp" },
@@ -1197,9 +1194,22 @@ const paths = {
                 parent_id: { type: "string", nullable: true },
                 area_id: { type: "string", nullable: true },
                 project_id: { type: "string", nullable: true },
-                labels: { oneOf: [{ type: "array", items: { type: "string" } }, { type: "string" }] },
-                custom_fields: { type: "string", description: "JSON-encoded object of custom field values" },
-                checklists: { type: "string", description: "JSON-encoded array of checklist items" },
+                labels: {
+                  oneOf: [{ type: "array", items: { type: "string" } }, { type: "string", description: "JSON-encoded array of label names" }],
+                  description: "Label names, as an array or as a JSON-encoded array.",
+                },
+                custom_fields: {
+                  oneOf: [
+                    { type: "object", additionalProperties: true, properties: { items: { type: "array", items: ref("ShoppingListItem"), description: "Structured shopping items (with optional qty, category, checked) for shopping_item tasks" } } },
+                    { type: "string", description: "JSON-encoded custom fields object" },
+                  ],
+                },
+                checklists: {
+                  oneOf: [
+                    { type: "array", items: { type: "object", required: ["text"], properties: { id: { type: "string" }, text: { type: "string" }, done: { type: "boolean" } } } },
+                    { type: "string", description: "JSON-encoded checklist array" },
+                  ],
+                },
                 recurrence_rule: { type: "string", nullable: true },
                 urgency: { type: "integer", minimum: 0, maximum: 5 },
                 importance: { type: "integer", minimum: 0, maximum: 5 },
@@ -1208,22 +1218,6 @@ const paths = {
                 blocked_by: { type: "string", nullable: true },
                 is_promoted: { type: "boolean", description: "Pin the new task to the top of its Kanban lane with a promoted ribbon sash." },
                 assigned_to: { type: "string", maxLength: 255, nullable: true, description: "Must start with 'ha_' or 'custom_'" },
-                labels: {
-                  oneOf: [{ type: "array", items: { type: "string" } }, { type: "string", description: "JSON-encoded array of label names" }],
-                  description: "Label names, as an array or as a JSON-encoded array.",
-                },
-                checklists: {
-                  oneOf: [
-                    { type: "array", items: { type: "object", required: ["text"], properties: { id: { type: "string" }, text: { type: "string" }, done: { type: "boolean" } } } },
-                    { type: "string", description: "JSON-encoded checklist array" },
-                  ],
-                },
-                custom_fields: {
-                  oneOf: [
-                    { type: "object", additionalProperties: true, properties: { items: { type: "array", items: ref("ShoppingListItem"), description: "Structured shopping items (with optional qty, category, checked) for shopping_item tasks" } } },
-                    { type: "string", description: "JSON-encoded custom fields object" },
-                  ],
-                },
                 frameworkPayload: { type: "object" },
                 calendar: {
                   type: "object",
@@ -1350,7 +1344,7 @@ const paths = {
           status: { type: "string", description: "Canonical task status, a supported alias, or a custom status. Backlog decisions require exactly pending or active." },
           priority: { type: "number", description: "The server rounds and clamps this to 1 through 5." },
           is_promoted: { type: "boolean", description: "Show the task above regular cards in its Kanban lane." },
-          task_kind: { type: "string", enum: ["standard_action", "shopping_item", "checklist", "routine_instance", "calendar_event", "quick_capture"], description: "Behavioral kind — routine_instance cannot be assigned to non-routine tasks." },
+          task_kind: { type: "string", enum: ["standard_action", "shopping_item", "checklist", "routine_instance", "calendar_event", "quick_capture"] },
           due_date: { type: ["string", "null"] },
           start_date: { type: ["string", "null"] },
           end_date: { type: ["string", "null"] },
@@ -1360,11 +1354,13 @@ const paths = {
           area_id: { type: ["string", "null"] },
           goal_id: { type: ["string", "null"] },
           task_type: { type: "string", enum: ["epic", "story", "task"] },
-          task_kind: { type: "string", enum: ["standard_action", "shopping_item", "checklist", "routine_instance", "calendar_event", "quick_capture"] },
           framework_payload: { type: "string", description: "JSON-encoded object string" },
-          custom_fields: { type: "string", description: "JSON-encoded object string" },
-          start_date: { type: ["string", "null"] },
-          end_date: { type: ["string", "null"] },
+          custom_fields: {
+            oneOf: [
+              { type: "object", additionalProperties: true, properties: { items: { type: "array", items: ref("ShoppingListItem"), description: "Structured shopping items for shopping_item tasks" } } },
+              { type: "string", description: "JSON-encoded custom fields object" },
+            ],
+          },
           progress: { type: "number", minimum: 0, maximum: 100 },
           color: { type: ["string", "null"] },
           time_tracked: { type: "number", minimum: 0 },
@@ -1386,12 +1382,6 @@ const paths = {
           },
           checklists: { type: "string", description: "Replacement JSON-encoded checklist array" },
           expected_checklists: { type: ["string", "null"], description: "Exact previous checklist value returned by GET" },
-          custom_fields: {
-            oneOf: [
-              { type: "object", additionalProperties: true, properties: { items: { type: "array", items: ref("ShoppingListItem"), description: "Structured shopping items for shopping_item tasks" } } },
-              { type: "string", description: "JSON-encoded custom fields object" },
-            ],
-          },
           updated_at: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER, description: "Observed task version as epoch milliseconds. Send the exact observed value with expected_status backlog." },
           expected_status: { type: "string", const: "backlog", description: "Requires exact updated_at and status pending or active. The task must still be in Backlog." },
         },
