@@ -242,7 +242,7 @@ test("both Core CI profiles build this checkout before required App/native proto
   const build = core.steps.findIndex(step => step.run?.trim() === "pnpm --filter @meitheal/web build")
   const uvSetup = core.steps.findIndex(
     step =>
-      step.uses === "astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d" &&
+      step.uses === "astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951" &&
       /^astral-sh\/setup-uv@[0-9a-f]{40}$/.test(step.uses ?? "") &&
       step.with?.version === "0.13.6" &&
       step.with?.["enable-cache"] === true,
