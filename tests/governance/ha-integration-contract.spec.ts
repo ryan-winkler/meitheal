@@ -224,7 +224,7 @@ test("both Core CI profiles build this checkout before required App/native proto
   const core = workflow.jobs["ha-core"] as { steps: Step[]; strategy: { matrix: { include: unknown[] } } }
   expect(core.strategy.matrix.include).toEqual([
     { core: "2026.10.4", requirements: "requirements-test-2026.10.txt" },
-    { core: "2026.11.1", requirements: "requirements-test.txt" },
+    { core: "2026.11.3", requirements: "requirements-test.txt" },
   ])
   const pnpm = core.steps.findIndex(
     step =>
@@ -261,7 +261,7 @@ test("both Core CI profiles build this checkout before required App/native proto
   expect(coreRun).toContain(
     "uv pip install --require-hashes --no-deps -r \"$TEST_REQUIREMENTS\"",
   )
-  const idx202611 = coreRun.indexOf("\"$HA_CORE_VERSION\" = \"2026.11.1\"")
+  const idx202611 = coreRun.indexOf("\"$HA_CORE_VERSION\" = \"2026.11.3\"")
   const idxCheck11 = coreRun.indexOf("uv pip check -q", idx202611)
   const idx202610 = coreRun.indexOf("\"$HA_CORE_VERSION\" = \"2026.10.4\"", idxCheck11)
   const idxCheck10 = coreRun.indexOf("uv pip check -q", idx202610)
