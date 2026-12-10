@@ -8,7 +8,7 @@ ARG BUILD_FROM=ghcr.io/home-assistant/amd64-base:3.23
 # Output is pure JS — no native addons — so build artifacts are arch-independent.
 # Layer order is optimised for Docker cache: deps change less often than source.
 # Dependabot keeps the tag and digest current together.
-FROM --platform=$BUILDPLATFORM node:26-alpine3.23@sha256:b8c56f4bf34a261b6f580d6b0bc56cee3bd0271208a8457935d47d5778b411cc AS builder
+FROM --platform=$BUILDPLATFORM node:26-alpine3.23@sha256:39d8c143e60e99ae98f014bebea1e72fc96d3c9bdf9504bc3a27af5c05bfa39f AS builder
 
 # pnpm comes from a lockfile with an integrity hash, not a floating npm install.
 COPY meitheal-hub/toolchain/package.json meitheal-hub/toolchain/package-lock.json /opt/toolchain/
