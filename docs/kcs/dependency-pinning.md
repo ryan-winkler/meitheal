@@ -23,6 +23,7 @@ The Home Assistant base images (`ghcr.io/home-assistant/{arch}-base`) stay on th
 ## Changing a pinned dependency
 
 - **pnpm version:** change `packageManager` in the root `package.json`, every `version:` under `pnpm/action-setup` in the workflows, `meitheal-hub/toolchain/package.json`, `.devcontainer/devcontainer.json`, and `tests/governance/ha-integration-contract.spec.ts`. Run `npm install --package-lock-only --ignore-scripts` in `meitheal-hub/toolchain`, then use the new pnpm to run `pnpm install --lockfile-only --ignore-scripts` from the root. The workspace rejects a mismatched pnpm version instead of downloading it during the App build. Keep dependency overrides in `pnpm-workspace.yaml` and verify the frozen install and both App architectures before merging.
+- **SVG build dependencies:** The `svgo` and `css-select` overrides in `pnpm-workspace.yaml` use the patched `css-what` parser. Remove the overrides when both packages resolve a patched version on their own. Run the dependency audit and rebuild the web app to check the SVG pipeline.
 - **Home Assistant test requirements:** edit the `.in` file (and `integrations/home-assistant/overrides-2026.10.txt` if changing an overridden pin such as `pillow` on Core `2026.10.4`), then regenerate the `.txt` lockfile with the command in its header:
 
   ```sh
