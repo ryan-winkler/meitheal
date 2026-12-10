@@ -609,7 +609,8 @@ export async function bootPluginHost(): Promise<void> {
     const data = (await res.json()) as { safeMode?: boolean; bundles?: ClientPluginBundle[] }
     if (data.safeMode || !Array.isArray(data.bundles) || data.bundles.length === 0) return
 
-    window.addEventListener("message", event => {
+    // A sandboxed document has an opaque origin. Check that the source and token belong to its frame.
+    window.addEventListener("message", event => { // nosemgrep: javascript.browser.security.insufficient-postmessage-origin-validation.insufficient-postmessage-origin-validation
       if (event.origin !== "null" || event.ports.length !== 1) return
       const msg = event.data as Record<string, unknown> | null
       if (msg?.kind !== "connect") return
