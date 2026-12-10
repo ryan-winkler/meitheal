@@ -234,7 +234,7 @@ test("both Core CI profiles build this checkout before required App/native proto
   )
   const node = core.steps.findIndex(
     step =>
-      step.uses === "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1" &&
+      step.uses === "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce" &&
       /^actions\/setup-node@[0-9a-f]{40}$/.test(step.uses ?? "") &&
       String(step.with?.["node-version"]) === "22",
   )
