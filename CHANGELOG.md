@@ -8,6 +8,13 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - **Security Advisories:** [GitHub Security Advisories](https://github.com/ryan-winkler/meitheal/security/advisories)
 - **User Documentation:** [README.md](README.md)
 
+## [0.0.5] - 2026-12-10 (Stable release)
+
+### Security
+
+- Update the HTML sanitizer and CSS selector dependencies.
+- Keep plugin messages within the active sandboxed panel and check package paths before adding files to a plugin archive.
+
 ## [0.0.4] - 2026-11-26 (Stable release)
 
 - Move grouped Kanban cards and update Type in the open task details. Choose a Board on Planning or Progress & Growth and keep the active section.

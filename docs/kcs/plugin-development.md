@@ -222,7 +222,7 @@ node scripts/pack-plugin.mjs examples/plugins/yesterday-carryover
 
 The packager reads `manifest.json`, rejects symbolic links and unsafe paths, packs only declared plugin files, and prints the output `.zip` path and SHA-256 digest.
 
-1. Run `node scripts/pack-plugin.mjs <your-plugin-dir>` (or pass `--out <file.zip>`).
+1. Run `node scripts/pack-plugin.mjs <your-plugin-dir>` (or pass `--out <file.zip>`). Keep the manifest and its assets within the plugin directory. Use regular files and directories for all declared assets.
 2. Open **Settings -> Plugins** in Meitheal as an administrator.
 3. Select **Choose Plugin File** and upload the generated `.zip` file.
 4. Review the requested permissions and data-sharing summary inside **Details**.
@@ -338,7 +338,7 @@ Meitheal protects household data and Home Assistant access with five defense lay
 
 ### Layer 1: Opaque-origin logic frame (`plugin.js`)
 
-Meitheal loads `plugin.js` inside a hidden `<iframe sandbox="allow-scripts">` with `srcdoc` and `connect-src 'none'`. Its origin is `null` (opaque), so it cannot access the parent DOM, browser cookies, `localStorage`, `IndexedDB`, or `/api/*` endpoints directly. All host calls cross a per-mount token-verified `postMessage` JSON-RPC bridge.
+Meitheal loads `plugin.js` inside a hidden `<iframe sandbox="allow-scripts">` with `srcdoc` and `connect-src 'none'`. Its origin is `null` (opaque), so it cannot access the parent DOM, browser cookies, `localStorage`, `IndexedDB`, or `/api/*` endpoints directly. The host checks the frame and its token before accepting its message port. Each frame has its own port. Closing a panel closes its port and removes pending replies for that panel.
 
 ### Layer 2: Opaque-origin UI iframe (`index.html`)
 

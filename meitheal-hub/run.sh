@@ -96,7 +96,7 @@ if [ "${MEITHEAL_SOURCE_LIB_ONLY:-0}" = "1" ]; then
 fi
 
 if [ -z "${MEITHEAL_VERSION:-}" ]; then
-  export MEITHEAL_VERSION="0.0.4"
+  export MEITHEAL_VERSION="0.0.5"
 fi
 export NODE_ENV="production"
 STARTUP_TS=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
