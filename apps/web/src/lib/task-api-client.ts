@@ -199,6 +199,16 @@ function enc(id: string): string {
   return encodeURIComponent(id)
 }
 
+/** Both card views also need the HTTP outcome when the saved copy has no readable body. */
+export function requestTaskDuplicate(id: string, signal?: AbortSignal, context?: TaskApiContext) {
+  if (!id || id === "." || id === "..") throw new Error("Missing task ID")
+  return safeFetch(`/api/tasks/${enc(id)}/duplicate`, {
+    method: "POST",
+    headers: context ? taskApiHeaders(context) : undefined,
+    signal,
+  })
+}
+
 // ── Client ─────────────────────────────────────────────────────────────────
 
 /**
@@ -256,10 +266,7 @@ export const taskApi = {
 
   /** POST /api/tasks/:id/duplicate — clone a task */
   async duplicateTask(id: string): Promise<any> {
-    const res = await safeFetch(`/api/tasks/${enc(id)}/duplicate`, {
-      method: "POST",
-    })
-    return parseResponse<any>(res)
+    return parseResponse<any>(await requestTaskDuplicate(id))
   },
 
   /** GET /api/users — list users */

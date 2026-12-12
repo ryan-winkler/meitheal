@@ -84,6 +84,10 @@ Use this after changing dashboard shell, search-launcher, or top-level navigatio
 6. Follow a Dashboard achievement badge and the Best streak link. Confirm each retains its Board query and achievement fragment, opens the Achievements section, and moves focus to the gallery or streaks. Reload the destination and check that the bookmark still restores the target.
 7. In a disposable Board, submit a Project task from Capture. Start a new draft while it saves. Check that the draft stays in the field and the link opens the saved task on that Board through ingress. Check Recent tasks for one copy. Repeat with Recent tasks hidden. A failed save must leave the draft and counts unchanged.
 
+### Check Dashboard task links
+
+On a named Board, promote an open task. Tab to it in Promoted and in Focus Queue. Check the focus outline on desktop and at 375 px. Press Enter, change the title, then close Details. Confirm focus stays in the list you used. Open the link in a new tab through Home Assistant ingress and check the Board and title. Complete the task from Focus Queue. Close Details and confirm the person filter has focus.
+
 ## Habits Shell Verification
 
 Use this after changing habits shell, shell navigation, or the habits controller path.

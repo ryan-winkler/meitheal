@@ -1,10 +1,15 @@
+import { dashboardTaskFocus } from "./dashboard-task-focus"
 import type { DashboardSectionId } from "@lib/dashboard-registry"
 import { DASHBOARD_LAYOUT_PREFIX, workspaceStorageKey } from "@lib/workspace-preferences"
 import { initPageShellSectionTracking } from "@lib/page-shell-controller"
 import { pageLifecycle } from "@lib/page-lifecycle"
 import { fetchQuickAddUsers, quickAddPayload } from "@lib/quick-add"
 import { getStatusLabel, isActiveStatus, isClosedStatus, isDoneStatus } from "@lib/status-config"
-import { currentTaskApiContext, taskApiHeaders } from "@lib/task-api"
+import { currentTaskApiContext } from "@lib/task-api"
+import { initContextMenu } from "@lib/controllers/kanban-context-menu"
+import { initQuickActions } from "@lib/controllers/kanban-quick-actions"
+import { initKanbanReactionCounts } from "@lib/controllers/kanban-reaction-counts"
+import { handleTaskCardAction } from "@lib/controllers/task-card-actions"
 import { taskCapturePlacement } from "@lib/task-capture-placement"
 import { boardContextHref, readBoardNavigationContext } from "@lib/board-workspace"
 import { taskApi } from "@lib/task-api-client"
@@ -74,16 +79,12 @@ function initDashboardShell(shell: HTMLElement, reveal: ((id: DashboardSectionId
 
   function initDashboardSectionLinks(): void {
     document
-      .querySelectorAll<HTMLElement>("[data-unified-bar-section-link]")
+      .querySelectorAll<HTMLAnchorElement>("a[data-unified-bar-section-link]")
       .forEach((link) => {
         pageLifecycle.on(link, "click", (event) => {
-          const href = link.getAttribute("href")
-          const targetId = link instanceof HTMLAnchorElement
-            ? (link.pathname === location.pathname ? link.hash.slice(1) : "")
-            : (href?.startsWith("#") ? href.slice(1) : "")
-          if (!targetId) return
+          if (link.pathname !== location.pathname || !link.hash) return
           event.preventDefault()
-          scrollToDashboardAnchor(targetId)
+          scrollToDashboardAnchor(link.hash.slice(1))
         })
       })
   }
@@ -115,15 +116,10 @@ function initDashboardShell(shell: HTMLElement, reveal: ((id: DashboardSectionId
   initUnifiedBarTabsKeyboard(DASHBOARD_BAR_ID)
   const closeSwitcher = initUnifiedBarTitleSwitcher({
     barId: DASHBOARD_BAR_ID,
-    onSelect: (sectionId) => {
-      scrollToDashboardAnchor(sectionId)
-    },
+    onSelect: scrollToDashboardAnchor,
   })
   initUnifiedBarSearchLauncher(DASHBOARD_BAR_ID)
-  initUnifiedBarNewTaskButton({
-    barId: DASHBOARD_BAR_ID,
-    fallbackMessage: "Task modal not ready - try again",
-  })
+  initUnifiedBarNewTaskButton({ barId: DASHBOARD_BAR_ID })
   const recalcOverflow = initUnifiedBarTabOverflow(DASHBOARD_BAR_ID)
 
   pageLifecycle.on(window, "hashchange", () => {
@@ -219,6 +215,7 @@ function initOpenTaskFilter(): (() => void) | undefined {
   let loadFailed = !countsAvailable
 
   function applyOpenFilter(): void {
+    const focused = document.activeElement
     const value = select.value
     let visible = 0
 
@@ -235,6 +232,11 @@ function initOpenTaskFilter(): (() => void) | undefined {
         item.style.display = show ? "" : "none"
         if (show) visible += 1
       })
+
+    if (focused instanceof HTMLAnchorElement && focused.dataset.dashboardTask === "queue" &&
+        focused.style.display === "none" && (document.activeElement === focused || document.activeElement === document.body)) {
+      dashboardTaskFocus(focused)?.focus()
+    }
 
     if (empty) {
       empty.textContent = loadFailed ? "Couldn’t refresh open work. Reload to try again." : "No open tasks for this selection."
@@ -299,10 +301,12 @@ function initOpenTaskFilter(): (() => void) | undefined {
     const url = taskBackgroundUrl()
     url.hash = ""
     url.searchParams.set("dashboardQueueRefresh", `${performance.timeOrigin}-${++refreshNumber}`)
+    let previousRow: Element | null = null
     void fetch(url, { signal: lifetime, redirect: "error", cache: "no-store" })
       .then(async response => {
         if (!response.ok) throw new Error("Dashboard request failed")
         const html = new DOMParser().parseFromString(await response.text(), "text/html")
+        previousRow = document.activeElement
         if (lifetime.aborted) return
         for (const selector of ["#dashboard-stat-open-count", "#dashboard-recent .card-subtitle"]) {
           const value = html.querySelector(selector)?.textContent
@@ -337,6 +341,11 @@ function initOpenTaskFilter(): (() => void) | undefined {
         loadFailed = true
         applyOpenFilter()
       })
+      .finally(() => {
+        if (!lifetime.aborted && document.activeElement === document.body) {
+          dashboardTaskFocus(previousRow)?.focus({ preventScroll: true })
+        }
+      })
   }
 }
 
@@ -349,36 +358,29 @@ function initTaskDetailLaunchers(onTasksChanged?: () => void): void {
 
   if (taskList) {
     void hydrateTaskAssignees(taskList, signal)
-    void Promise.all([
-      import("@lib/controllers/kanban-quick-actions"),
-      import("@lib/controllers/kanban-context-menu"),
-      import("@lib/controllers/kanban-reaction-counts"),
-    ]).then(([quickMod, menuMod, reactionMod]) => {
-      if (signal.aborted) return
-      let actions = new AbortController()
-      const bindCardActions = () => {
-        actions.abort()
-        actions = new AbortController()
-        const cardSignal = AbortSignal.any([signal, actions.signal])
-        quickMod.initQuickActions(buildTaskApiUrl, cardSignal, refreshDashboardCards, taskList)
-        reactionMod.initKanbanReactionCounts(taskList, cardSignal)
-      }
-      taskList.addEventListener("meitheal:dashboard-cards-updated", bindCardActions, { signal })
-      bindCardActions()
-      menuMod.initContextMenu(taskList, buildTaskApiUrl, async () => {}, refreshDashboardCards, signal)
-    }).catch(() => {})
+    let actions: AbortController | undefined
+    const bindCardActions = () => {
+      actions?.abort()
+      actions = new AbortController()
+      const cardSignal = AbortSignal.any([signal, actions.signal])
+      initQuickActions(buildTaskApiUrl, cardSignal, refreshDashboardCards, taskList)
+      initKanbanReactionCounts(taskList, cardSignal)
+    }
+    taskList.addEventListener("meitheal:dashboard-cards-updated", bindCardActions, { signal })
+    bindCardActions()
+    initContextMenu(taskList, buildTaskApiUrl, async () => {}, refreshDashboardCards, signal)
   }
 
   pageLifecycle.on(document, "click", async (event) => {
     const target = event.target instanceof Element ? event.target : null
     if (!target) return
 
-    const promoteButton = target.closest<HTMLButtonElement>(".kanban-promote-star, .bento-promote-btn")
+    const promoteButton = target.closest<HTMLButtonElement>(".kanban-promote-star")
     if (promoteButton) {
       event.stopPropagation()
       const taskId = promoteButton.dataset.id
       if (!taskId || promoteButton.disabled) return
-      const card = promoteButton.closest<HTMLElement>(".kanban-card, .bento-card")
+      const card = promoteButton.closest<HTMLElement>(".kanban-card")
       const wasPromoted = promoteButton.getAttribute("aria-pressed") === "true"
       const nextPromoted = !wasPromoted
       const applyPromotedState = (promoted: boolean) => {
@@ -403,92 +405,13 @@ function initTaskDetailLaunchers(onTasksChanged?: () => void): void {
       return
     }
 
-    const aiBtn = target.closest<HTMLButtonElement>(".card-ai-btn")
-    if (aiBtn) {
+    if (handleTaskCardAction(event, target, signal, onTasksChanged)) return
+
+    // The global task detail controller owns card bodies and ticket links.
+    const edit = target.closest<HTMLButtonElement>(".card-edit-btn")
+    if (edit && !event.defaultPrevented) {
       event.stopPropagation()
-      const id = aiBtn.dataset.id ?? aiBtn.closest<HTMLElement>(".kanban-card, .bento-card")?.dataset.id
-      if (!id || aiBtn.getAttribute("aria-busy") === "true" || signal.aborted) return
-      aiBtn.setAttribute("aria-busy", "true")
-      aiBtn.disabled = true
-      try {
-        const [{ askAIForTask }, { confirmDialog }] = await Promise.all([
-          import("@domains/ai/ai-context-service"),
-          import("@lib/confirm-dialog"),
-        ])
-        const result = await askAIForTask(id, signal)
-        if (signal.aborted) return
-        if (result.source === "ha-assist") {
-          await confirmDialog({
-            title: "AI Assistant",
-            message: result.response,
-            confirmText: "Done",
-            cancelText: "Close",
-            copyPrompt: {
-              text: result.response,
-              label: "Copy response",
-              success: "Copied",
-              failure: "Copy failed",
-            },
-            signal,
-          })
-        }
-      } catch {
-        if (!signal.aborted) showToast("settings.ai_handoff_context_failed", "error")
-      } finally {
-        aiBtn.removeAttribute("aria-busy")
-        aiBtn.disabled = false
-      }
-      return
-    }
-
-    const dupBtn = target.closest<HTMLButtonElement>(".card-dup-btn")
-    if (dupBtn) {
-      event.stopPropagation()
-      const id = dupBtn.dataset.id
-      if (!id || dupBtn.disabled || signal.aborted) return
-      dupBtn.disabled = true
-      dupBtn.classList.add("btn-loading")
-      try {
-        const ctx = currentTaskApiContext()
-        const dupRes = await fetch(`/api/tasks/${encodeURIComponent(id)}/duplicate`, {
-          method: "POST",
-          ...(ctx ? { headers: taskApiHeaders(ctx) } : {}),
-          signal,
-        })
-        if (signal.aborted) return
-        if (!dupRes.ok) {
-          showToast("Failed to duplicate", "error")
-          return
-        }
-        const dupData = await dupRes.json().catch(() => null) as { id?: string; title?: string } | null
-        showToast(dupData?.title ? `Duplicated → ${dupData.title}` : "Task duplicated", "success")
-        onTasksChanged?.()
-      } catch {
-        if (!signal.aborted) showToast("Failed to duplicate", "error")
-      } finally {
-        dupBtn.disabled = false
-        dupBtn.classList.remove("btn-loading")
-      }
-      return
-    }
-
-    const openOrEdit = target.closest<HTMLElement>(".card-open-btn, .card-edit-btn")
-    if (openOrEdit) {
-      if (event.defaultPrevented || openOrEdit instanceof HTMLAnchorElement) return
-      event.stopPropagation()
-      const taskId = openOrEdit.dataset.id
-      if (taskId && typeof window.openTaskDetail === "function") {
-        window.openTaskDetail(taskId)
-      }
-      return
-    }
-
-    const taskCard = target.closest<HTMLElement>(".task-item[data-id], .bento-card[data-id], .kanban-card[data-id]")
-    if (!taskCard || target.closest(".kanban-card-actions, input, button, a")) return
-
-    const taskId = taskCard.dataset.id
-    if (taskId && typeof window.openTaskDetail === "function") {
-      window.openTaskDetail(taskId)
+      if (edit.dataset.id) window.openTaskDetail?.(edit.dataset.id)
     }
   })
 }
@@ -559,17 +482,14 @@ function bootDashboardPage(): void {
     const { id, status, deferred } = (event as CustomEvent<{ id: string; status: string; deferred?: boolean }>).detail
     if (typeof status !== "string") return
     const done = isDoneStatus(status)
-    for (const card of shell.querySelectorAll<HTMLElement>(`:is(.task-item, .bento-card, .kanban-card)[data-id="${CSS.escape(id)}"]`)) {
+    for (const card of shell.querySelectorAll<HTMLElement>(`:is(.task-item, .kanban-card)[data-id="${CSS.escape(id)}"]`)) {
       card.toggleAttribute("data-work-active", isActiveStatus(status))
       card.dataset.status = status
-      card.querySelector(".kanban-card-title, .bento-card-title")?.classList.toggle("done", done)
+      card.querySelector(".kanban-card-title")?.classList.toggle("done", done)
       const badge = card.querySelector(".kanban-work-status .status-badge, .task-badge")
       if (!badge) continue
-      if (badge.classList.contains("task-badge")) {
-        badge.className = "task-badge badge-" + (done ? "complete" : status)
-      } else {
-        badge.className = "status-badge badge-" + (done ? "complete" : status)
-      }
+      const badgeClass = badge.classList.contains("task-badge") ? "task-badge" : "status-badge"
+      badge.className = badgeClass + " badge-" + (done ? "complete" : status)
       badge.textContent = getStatusLabel(status) + (deferred && card.classList.contains("bento-card")
         ? " · " + (window.mI18n?.get("deferral.title") ?? "Deferred") : "")
     }
