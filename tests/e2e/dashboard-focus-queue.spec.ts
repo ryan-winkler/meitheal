@@ -159,6 +159,21 @@ test("Dashboard ticket links keep keyboard focus in the originating Board widget
     await expect(queue).toHaveCount(0)
     await page.getByRole("button", { name: "Close detail" }).click()
     await expect(filter).toBeFocused()
+
+    // Both card views must send the duplicate request to the selected Board.
+    await page.setViewportSize({ width: 1500, height: 900 })
+    for (const list of ["#task-list", "#kanban-board"]) {
+      if (list === "#kanban-board") await page.goto(app + "/tasks?board_id=" + board + "&view=kanban")
+      const card = page.locator(list + ' .kanban-card[data-id="' + task.id + '"]')
+      await card.hover()
+      const duplicate = page.waitForResponse(r => r.url() === app + "/api/tasks/" + task.id + "/duplicate")
+      await card.locator(".card-dup-btn").click()
+      const result = await duplicate
+      expect(result.ok()).toBe(true)
+      expect(result.request().headers()["x-meitheal-board-id"]).toBe(board)
+      const copy = await result.json()
+      await expect(page.locator(list + ' .kanban-card[data-id="' + copy.id + '"]')).toBeVisible()
+    }
   } finally {
     await browser?.close()
     if (fixture.exitCode === null && fixture.signalCode === null) {

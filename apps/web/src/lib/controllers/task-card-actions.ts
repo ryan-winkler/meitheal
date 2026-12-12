@@ -1,5 +1,6 @@
 import { confirmDialog } from "@lib/confirm-dialog"
-import { currentTaskApiContext, taskApiHeaders } from "@lib/task-api"
+import { currentTaskApiContext } from "@lib/task-api"
+import { requestTaskDuplicate } from "@lib/task-api-client"
 import { showToast } from "@lib/toast"
 
 type Duplicated = (id?: string) => void
@@ -48,12 +49,7 @@ async function duplicateTask(
   button.disabled = true
   button.classList.add("btn-loading")
   try {
-    const ctx = currentTaskApiContext()
-    const dupRes = await fetch(`/api/tasks/${encodeURIComponent(id)}/duplicate`, {
-      method: "POST",
-      ...(ctx ? { headers: taskApiHeaders(ctx) } : {}),
-      signal,
-    })
+    const dupRes = await requestTaskDuplicate(id, signal, currentTaskApiContext() ?? undefined)
     if (signal.aborted) return
     if (!dupRes.ok) {
       showToast("Failed to duplicate", "error")
