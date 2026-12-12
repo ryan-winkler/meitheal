@@ -3035,6 +3035,8 @@ function renderGantt(
 
 function trackTimelineDrag(
   parent: AbortSignal,
+  start: MouseEvent | TouchEvent,
+  redraw: () => void,
   onDragStateChange: (dragging: boolean) => void,
   group: SVGGElement | null,
   onMove: (event: MouseEvent | TouchEvent) => void,
@@ -3054,10 +3056,25 @@ function trackTimelineDrag(
     drag.abort()
     onUp(event)
   }
-  document.addEventListener("mousemove", onMove, { signal })
-  document.addEventListener("mouseup", finish, { signal })
-  document.addEventListener("touchmove", onMove, { signal, passive: false })
-  document.addEventListener("touchend", finish, { signal })
+  if ("touches" in start) {
+    const cancel = () => {
+      drag.abort()
+      redraw()
+    }
+    document.addEventListener("touchstart", event => {
+      if (event.touches.length > 1) cancel()
+    }, { signal, capture: true })
+    // Allow a tap to generate the native click. A drag must not open the popup.
+    document.addEventListener("touchmove", event => {
+      if (event.cancelable) event.preventDefault()
+      onMove(event)
+    }, { signal, passive: false })
+    document.addEventListener("touchend", finish, { signal })
+    document.addEventListener("touchcancel", cancel, { signal })
+  } else {
+    document.addEventListener("mousemove", onMove, { signal })
+    document.addEventListener("mouseup", finish, { signal })
+  }
   return drag
 }
 
@@ -3120,7 +3137,7 @@ function setupMilestoneDrag(
     dragOriginX = e.clientX
     origPoints = poly.getAttribute("points") || ""
     dragAbort?.abort()
-    dragAbort = trackTimelineDrag(signal, onDragStateChange, milestoneGroup, onMove, onUp)
+    dragAbort = trackTimelineDrag(signal, e, onComplete, onDragStateChange, milestoneGroup, onMove, onUp)
     e.preventDefault()
     e.stopPropagation()
   }, { signal })
@@ -3130,10 +3147,9 @@ function setupMilestoneDrag(
     dragOriginX = e.touches[0]!.clientX
     origPoints = poly.getAttribute("points") || ""
     dragAbort?.abort()
-    dragAbort = trackTimelineDrag(signal, onDragStateChange, milestoneGroup, onMove, onUp)
-    e.preventDefault()
+    dragAbort = trackTimelineDrag(signal, e, onComplete, onDragStateChange, milestoneGroup, onMove, onUp)
     e.stopPropagation()
-  }, { signal, passive: false })
+  }, { signal, passive: true })
 }
 
 function setupBarDrag(
@@ -3188,30 +3204,29 @@ function setupBarDrag(
     }, onComplete)
   }
 
-  const beginDrag = (clientX: number) => {
+  const beginDrag = (e: MouseEvent | TouchEvent, clientX: number) => {
     dragOriginX = clientX
     elemOrigPositions.clear()
     barGroup.querySelectorAll("rect, text").forEach(el => {
       elemOrigPositions.set(el, Number(el.getAttribute("x") || 0))
     })
     dragAbort?.abort()
-    dragAbort = trackTimelineDrag(signal, onDragStateChange, barGroup, onMove, onUp)
+    dragAbort = trackTimelineDrag(signal, e, onComplete, onDragStateChange, barGroup, onMove, onUp)
   }
 
   barGroup.addEventListener("mousedown", (e) => {
     const target = e.target as SVGElement
     if (target.style.cursor === "ew-resize") return
     if (e.button !== 0 || timelineWriteBlocked(bar.id)) return
-    beginDrag(e.clientX)
+    beginDrag(e, e.clientX)
     e.preventDefault()
     e.stopPropagation()
   }, { signal })
 
   barGroup.addEventListener("touchstart", (e) => {
     if (e.touches.length !== 1 || timelineWriteBlocked(bar.id)) return
-    beginDrag(e.touches[0]!.clientX)
-    e.preventDefault()
-  }, { signal, passive: false })
+    beginDrag(e, e.touches[0]!.clientX)
+  }, { signal, passive: true })
 }
 
 function setupResizeDrag(
@@ -3318,7 +3333,7 @@ function setupResizeDrag(
     origBarX = Number(bgRect.getAttribute("x") || pos.x)
     origBarW = Number(bgRect.getAttribute("width") || 0)
     dragAbort?.abort()
-    dragAbort = trackTimelineDrag(signal, onDragStateChange, null, onMove, onUp)
+    dragAbort = trackTimelineDrag(signal, e, onComplete, onDragStateChange, null, onMove, onUp)
     e.preventDefault()
     e.stopPropagation()
   }, { signal })
@@ -3329,7 +3344,7 @@ function setupResizeDrag(
     origBarX = Number(bgRect.getAttribute("x") || pos.x)
     origBarW = Number(bgRect.getAttribute("width") || 0)
     dragAbort?.abort()
-    dragAbort = trackTimelineDrag(signal, onDragStateChange, null, onMove, onUp)
+    dragAbort = trackTimelineDrag(signal, e, onComplete, onDragStateChange, null, onMove, onUp)
     e.preventDefault()
     e.stopPropagation()
   }, { signal, passive: false })
