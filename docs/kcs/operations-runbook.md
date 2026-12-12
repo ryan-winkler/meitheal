@@ -272,6 +272,8 @@ Check that `K` still moves to the previous task after navigating to Today and af
 
 In **Timeline**, group by Area at phone width. Check the named chart group with the task pane closed and open. With the pane open, use the arrows to reach a milestone, a dated task and **Unscheduled**. Collapse and reopen **Unscheduled** with Enter and Space. Confirm the count, expanded state and keyboard focus. Open a dated task with Enter, then press Escape to return focus to that task. Run `timeline-shell.spec.ts` and the 500-task case in `track-d-docked-inspector-and-gantt.spec.ts` against disposable data.
 
+Change a Timeline filter during a drag. Confirm that the cursor resets and that the dates stay unchanged, even if the filter hides all tasks.
+
 Open a Timeline bar popup and press `?` with **View Details** focused. Help covers the popup until Escape or **Close shortcuts** returns focus to **View Details**. Native dialogs, popovers and blocking prompts keep keyboard control while open, including when you press `K`.
 
 In the New Task form, press Down Arrow in **Due Date** to reach the calendar choices. Escape closes that calendar and returns focus to the field. Changing the due date updates the repeat presets for that weekday. If an event ends before it starts, submitting the form focuses the editable **Ends** field and leaves the task unsaved.

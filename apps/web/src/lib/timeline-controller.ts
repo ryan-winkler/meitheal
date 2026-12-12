@@ -3035,15 +3035,29 @@ function renderGantt(
 
 function trackTimelineDrag(
   parent: AbortSignal,
+  onDragStateChange: (dragging: boolean) => void,
+  group: SVGGElement | null,
   onMove: (event: MouseEvent | TouchEvent) => void,
   onUp: (event: MouseEvent | TouchEvent) => void,
 ): AbortController {
   const drag = new AbortController()
   const signal = AbortSignal.any([parent, drag.signal])
+  const cursor = document.body.style.cursor
+  onDragStateChange(true)
+  // A redraw cancels the gesture. Only a pointer release can commit dates.
+  signal.addEventListener("abort", () => {
+    document.body.style.cursor = cursor
+    group?.classList.remove("gantt-bar--dragging", "gantt-milestone--dragging")
+    onDragStateChange(false)
+  }, { once: true })
+  const finish = (event: MouseEvent | TouchEvent) => {
+    drag.abort()
+    onUp(event)
+  }
   document.addEventListener("mousemove", onMove, { signal })
-  document.addEventListener("mouseup", onUp, { signal })
+  document.addEventListener("mouseup", finish, { signal })
   document.addEventListener("touchmove", onMove, { signal, passive: false })
-  document.addEventListener("touchend", onUp, { signal })
+  document.addEventListener("touchend", finish, { signal })
   return drag
 }
 
@@ -3057,7 +3071,6 @@ function setupMilestoneDrag(
   onDragStateChange: (dragging: boolean) => void,
   onComplete: () => void,
 ) {
-  let isDragging = false
   let dragOriginX = 0
   let origPoints = ""
   let dragAbort: AbortController | null = null
@@ -3070,7 +3083,6 @@ function setupMilestoneDrag(
     }).join(" ")
 
   const onMove = (e: MouseEvent | TouchEvent) => {
-    if (!isDragging) return
     if ("touches" in e && (!e.touches || e.touches.length === 0)) return
     const clientX = "touches" in e ? e.touches[0]!.clientX : (e as MouseEvent).clientX
     const totalDx = clientX - dragOriginX
@@ -3080,13 +3092,6 @@ function setupMilestoneDrag(
   }
 
   const onUp = async (e: MouseEvent | TouchEvent) => {
-    if (!isDragging) return
-    isDragging = false
-    dragAbort?.abort()
-    dragAbort = null
-    onDragStateChange(false)
-    document.body.style.cursor = ""
-    milestoneGroup.classList.remove("gantt-milestone--dragging")
     if ("changedTouches" in e && (!e.changedTouches || e.changedTouches.length === 0)) {
       onComplete()
       return
@@ -3112,24 +3117,20 @@ function setupMilestoneDrag(
 
   milestoneGroup.addEventListener("mousedown", (e) => {
     if (e.button !== 0 || timelineWriteBlocked(bar.id)) return
-    isDragging = true
-    onDragStateChange(true)
     dragOriginX = e.clientX
     origPoints = poly.getAttribute("points") || ""
     dragAbort?.abort()
-    dragAbort = trackTimelineDrag(signal, onMove, onUp)
+    dragAbort = trackTimelineDrag(signal, onDragStateChange, milestoneGroup, onMove, onUp)
     e.preventDefault()
     e.stopPropagation()
   }, { signal })
 
   milestoneGroup.addEventListener("touchstart", (e) => {
     if (e.touches.length !== 1 || timelineWriteBlocked(bar.id)) return
-    isDragging = true
-    onDragStateChange(true)
     dragOriginX = e.touches[0]!.clientX
     origPoints = poly.getAttribute("points") || ""
     dragAbort?.abort()
-    dragAbort = trackTimelineDrag(signal, onMove, onUp)
+    dragAbort = trackTimelineDrag(signal, onDragStateChange, milestoneGroup, onMove, onUp)
     e.preventDefault()
     e.stopPropagation()
   }, { signal, passive: false })
@@ -3147,13 +3148,11 @@ function setupBarDrag(
   onDragStateChange: (dragging: boolean) => void,
   onComplete: () => void,
 ) {
-  let isDragging = false
   let dragOriginX = 0
   let dragAbort: AbortController | null = null
   const elemOrigPositions = new Map<Element, number>()
 
   const onMove = (e: MouseEvent | TouchEvent) => {
-    if (!isDragging) return
     if ("touches" in e && (!e.touches || e.touches.length === 0)) return
     const clientX = "touches" in e ? e.touches[0]!.clientX : (e as MouseEvent).clientX
     const totalDx = clientX - dragOriginX
@@ -3165,13 +3164,6 @@ function setupBarDrag(
   }
 
   const onUp = async (e: MouseEvent | TouchEvent) => {
-    if (!isDragging) return
-    isDragging = false
-    dragAbort?.abort()
-    dragAbort = null
-    onDragStateChange(false)
-    document.body.style.cursor = ""
-    barGroup.classList.remove("gantt-bar--dragging")
     if ("changedTouches" in e && (!e.changedTouches || e.changedTouches.length === 0)) {
       onComplete()
       return
@@ -3197,15 +3189,13 @@ function setupBarDrag(
   }
 
   const beginDrag = (clientX: number) => {
-    isDragging = true
-    onDragStateChange(true)
     dragOriginX = clientX
     elemOrigPositions.clear()
     barGroup.querySelectorAll("rect, text").forEach(el => {
       elemOrigPositions.set(el, Number(el.getAttribute("x") || 0))
     })
     dragAbort?.abort()
-    dragAbort = trackTimelineDrag(signal, onMove, onUp)
+    dragAbort = trackTimelineDrag(signal, onDragStateChange, barGroup, onMove, onUp)
   }
 
   barGroup.addEventListener("mousedown", (e) => {
@@ -3241,7 +3231,6 @@ function setupResizeDrag(
   onDragStateChange: (dragging: boolean) => void,
   onComplete: () => void,
 ) {
-  let isDragging = false
   let dragOriginX = 0
   let origBarX = pos.x
   let origBarW = 0
@@ -3271,7 +3260,6 @@ function setupResizeDrag(
   }
 
   const onMove = (e: MouseEvent | TouchEvent) => {
-    if (!isDragging) return
     if ("touches" in e && (!e.touches || e.touches.length === 0)) return
     document.body.style.cursor = "ew-resize"
     const clientX = "touches" in e ? e.touches[0]!.clientX : (e as MouseEvent).clientX
@@ -3287,12 +3275,6 @@ function setupResizeDrag(
   }
 
   const onUp = async (e: MouseEvent | TouchEvent) => {
-    if (!isDragging) return
-    isDragging = false
-    dragAbort?.abort()
-    dragAbort = null
-    onDragStateChange(false)
-    document.body.style.cursor = ""
 
     if ("changedTouches" in e && (!e.changedTouches || e.changedTouches.length === 0)) {
       onComplete()
@@ -3332,26 +3314,22 @@ function setupResizeDrag(
 
   handle.addEventListener("mousedown", (e) => {
     if (e.button !== 0 || timelineWriteBlocked(bar.id)) return
-    isDragging = true
-    onDragStateChange(true)
     dragOriginX = e.clientX
     origBarX = Number(bgRect.getAttribute("x") || pos.x)
     origBarW = Number(bgRect.getAttribute("width") || 0)
     dragAbort?.abort()
-    dragAbort = trackTimelineDrag(signal, onMove, onUp)
+    dragAbort = trackTimelineDrag(signal, onDragStateChange, null, onMove, onUp)
     e.preventDefault()
     e.stopPropagation()
   }, { signal })
 
   handle.addEventListener("touchstart", (e) => {
     if (e.touches.length !== 1 || timelineWriteBlocked(bar.id)) return
-    isDragging = true
-    onDragStateChange(true)
     dragOriginX = e.touches[0]!.clientX
     origBarX = Number(bgRect.getAttribute("x") || pos.x)
     origBarW = Number(bgRect.getAttribute("width") || 0)
     dragAbort?.abort()
-    dragAbort = trackTimelineDrag(signal, onMove, onUp)
+    dragAbort = trackTimelineDrag(signal, onDragStateChange, null, onMove, onUp)
     e.preventDefault()
     e.stopPropagation()
   }, { signal, passive: false })

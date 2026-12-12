@@ -178,6 +178,43 @@ test.describe("Tasks Shell (Timeline/GANTT)", () => {
     await expect(page.locator("#gantt-chart").getByRole("button", { name: new RegExp(title) }).first()).toBeVisible()
   })
 
+  test("filtering during a Timeline drag restores the cursor without saving dates", async ({ page, request, baseURL }) => {
+    const headers = await currentBoardWriteHeaders(request, "household", { origin: new URL(baseURL!).origin })
+    const title = "Install shelving " + crypto.randomUUID()
+    const result = await request.post("/api/tasks", { headers, data: {
+      title, start_date: new Date().toISOString().slice(0, 10),
+      due_date: new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10),
+    } })
+    expect(result.status()).toBe(201)
+    const { id } = await result.json()
+    const writes: string[] = []
+    page.on("request", r => {
+      if (r.url().includes("/api/tasks/" + id) && ["PUT", "PATCH"].includes(r.method())) writes.push(r.method())
+    })
+    try {
+      await page.reload()
+      const bar = page.locator(`.gantt-bar[data-task-id="${id}"]`)
+      const search = page.locator("#timeline-filter-bar").getByRole("textbox", { name: "Filter by text" })
+      for (const filter of [title, "No matching rows " + title]) {
+        await expect(bar).toBeAttached()
+        const previous = await bar.elementHandle()
+        await bar.evaluate(el => {
+          el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, clientX: 100 }))
+          document.dispatchEvent(new MouseEvent("mousemove", { clientX: 154 }))
+        })
+        await expect(bar).toHaveClass(/gantt-bar--dragging/)
+        await search.fill(filter)
+        await expect.poll(() => previous!.evaluate(el => !el.classList.contains("gantt-bar--dragging"))).toBe(true)
+        expect(await page.evaluate(() => document.body.style.cursor)).toBe("")
+        await page.mouse.up()
+      }
+      await expect(page.locator("#timeline-empty")).toBeVisible()
+      expect(writes).toEqual([])
+    } finally {
+      await request.delete(`/api/tasks/${id}`, { headers, data: {} })
+    }
+  })
+
   test("native GANTT chart renders SVG when tasks have dates", async ({ page, request, baseURL }) => {
     const headers = await currentBoardWriteHeaders(request, "household", { origin: new URL(baseURL!).origin })
     const now = new Date()

@@ -141,7 +141,7 @@ Open **Tasks → Timeline**. The chart is a group called **Task timeline Gantt c
 
 Use **Up** and **Down** or **K** and **J** to move between controls. Open **Task pane** to include group headings, **Unscheduled** and its tasks. Press **Enter** or **Space** on a disclosure to expand or collapse it. Focus stays on the disclosure. On a dated task or milestone, **Enter** moves focus to **View Details**. Press **Enter** again for Details or **Escape** to return to the chart.
 
-The task pane and chart mount the same window of rows. Focused rows and active drags stay mounted during scrolling. A schedule with 500 tasks uses up to 60 mounted bars and 450 chart nodes. Day and Week use a repeating grid pattern. Month marks each first day. Bars under 96 px show their labels outside. PNG export uses the internal `data-row-index` values to align labels at any scroll position.
+The task pane and chart mount the same window of rows. Focused rows and active drags stay mounted during scrolling. If a filter redraws the chart during a drag, the drag ends without changing the saved dates. A schedule with 500 tasks uses up to 60 mounted bars and 450 chart nodes. Day and Week use a repeating grid pattern. Month marks each first day. Bars under 96 px show their labels outside. PNG export uses the internal `data-row-index` values to align labels at any scroll position.
 
 Scroll and resize handlers read the viewport before updating the sidebar, chart header or date label. The scheduled frame uses those measurements to mount rows without forcing layout. The sidebar inserts adjacent new rows together in row-index order and keeps retained rows in place to preserve keyboard focus and in-progress drags.
 
