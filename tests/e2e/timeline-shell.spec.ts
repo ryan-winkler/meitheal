@@ -96,12 +96,27 @@ test.describe("Tasks Shell (Timeline/GANTT)", () => {
       await expect(unscheduled).toHaveAttribute("aria-expanded", "true")
       await expect(paint).toBeVisible()
       const group = chart.getByRole("heading", { name: `Group: ${prefix}` }).getByRole("button")
+      await pane.press("ArrowDown")
+      await expect(pane).toBeFocused()
+      await group.press("Enter")
+      await expect(bar).toHaveCount(0)
+      await pane.press("Enter")
+      await expect(pane).toHaveAttribute("aria-expanded", "false")
+      await pane.press("Enter")
+      await expect(group).toHaveAttribute("aria-expanded", "false")
+      await group.press("Space")
+      await expect(group).toBeFocused()
       await group.press("ArrowDown")
+      await expect(milestone).toBeFocused()
+      await page.keyboard.press("Equal")
+      await expect(page.locator("#timeline-zoom-label")).toHaveText("Day")
       await expect(milestone).toBeFocused()
       await page.keyboard.press("ArrowDown")
       await expect(bar).toBeFocused()
       await page.keyboard.press("Enter")
       const details = page.getByRole("button", { name: "View Details" })
+      await expect(details).toBeFocused()
+      await page.keyboard.press("ArrowDown")
       await expect(details).toBeFocused()
       await page.keyboard.press("Escape")
       await expect(bar).toBeFocused()
@@ -109,11 +124,49 @@ test.describe("Tasks Shell (Timeline/GANTT)", () => {
       await expect(unscheduled).toBeFocused()
       await page.keyboard.press("ArrowDown")
       await expect(paint).toBeFocused()
+      await page.keyboard.press("Minus")
+      await expect(page.locator("#timeline-zoom-label")).toHaveText("Week")
+      await expect(paint).toBeFocused()
       await page.keyboard.press("ArrowUp")
       await expect(unscheduled).toBeFocused()
     } finally {
       for (const path of cleanup.reverse()) await request.delete(path, { headers, data: {} })
     }
+  })
+
+  test("switching Boards does not carry collapsed status groups into the next Timeline", async ({ page, request, baseURL }) => {
+    test.skip(process.env.MEITHEAL_TEST_BROWSER !== "1", "Requires disposable Boards")
+    const origin = new URL(baseURL!).origin
+    const headers = await currentBoardWriteHeaders(request, "household", { origin })
+    const title = `Kitchen ${crypto.randomUUID().slice(0, 8)}`
+    const created = await request.post("/api/boards", { headers, data: { name: title } })
+    expect(created.status(), await created.text()).toBe(201)
+    const board = (await created.json()).id
+    const query = new URLSearchParams({ view: "timeline", groupBy: "status", search: title })
+    for (const id of ["household", board]) {
+      const response = await request.post("/api/tasks", {
+        headers: await currentBoardWriteHeaders(request, id, { origin }),
+        data: { title, status: "active", due_date: new Date().toISOString().slice(0, 10) },
+      })
+      expect(response.status(), await response.text()).toBe(201)
+    }
+    await page.goto(`/tasks?${query}#timeline`)
+    const group = page.getByRole("heading", { name: "Group: Active" }).getByRole("button")
+    await group.press("Enter")
+    await expect(group).toHaveAttribute("aria-expanded", "false")
+    // Mount a real second Board document without resetting the JS module.
+    const next = await request.get(`/boards/${board}?${query}`)
+    expect(next.ok()).toBe(true)
+    await page.evaluate(html => {
+      const incoming = new DOMParser().parseFromString(html, "text/html")
+      document.dispatchEvent(Object.assign(new Event("astro:before-swap"), { newDocument: incoming }))
+      const selector = 'meta[name="meitheal-work-board"]'
+      document.querySelector(selector)!.replaceWith(incoming.querySelector(selector)!)
+      document.getElementById("tasks-view-timeline")!.replaceWith(incoming.getElementById("tasks-view-timeline")!)
+      document.dispatchEvent(new Event("astro:page-load"))
+    }, await next.text())
+    await expect(group).toHaveAttribute("aria-expanded", "true")
+    await expect(page.locator("#gantt-chart").getByRole("button", { name: new RegExp(title) }).first()).toBeVisible()
   })
 
   test("native GANTT chart renders SVG when tasks have dates", async ({ page, request, baseURL }) => {
@@ -170,6 +223,9 @@ test.describe("Tasks Shell (Timeline/GANTT)", () => {
       await expect(paint).toHaveCount(0)
       await status.selectOption("")
       await expect(paint).toBeVisible()
+      await search.focus()
+      await page.keyboard.press("ArrowDown")
+      await expect(search).toBeFocused()
       await search.fill(`${prefix} Radiator`)
       await expect(paint).toHaveCount(0)
 

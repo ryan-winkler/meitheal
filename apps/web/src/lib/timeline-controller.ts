@@ -674,6 +674,7 @@ interface HierarchyBar extends GanttBar {
 /** Collapsed parent IDs — persisted in module scope across re-renders */
 const collapsedParents = new Set<string>()
 const collapsedGroups = new Set<string>()
+let collapseContext: TaskApiContext | null = null
 const GROUP_ROW_SELECTOR = "[role=heading][data-row-index]"
 
 function readAreaGroupLabels(json: string): typeof areaLookup {
@@ -1247,8 +1248,12 @@ function renderGantt(
   onManualReorder?: (orderedTaskIds: string[], movedTaskId: string, newGroupField?: string, newGroupRawValue?: string | null) => Promise<void>,
 ) {
   if (groupByKey === "assigned") groupByKey = "assignee"
-  const focusedGroup = document.activeElement?.closest<HTMLElement>(GROUP_ROW_SELECTOR)
-  const focusGroupId = showSidebar && focusedGroup && outerContainer.contains(focusedGroup) &&
+  const focused = outerContainer.contains(document.activeElement) ? document.activeElement : null
+  const focusedGroup = focused?.closest<HTMLElement>(GROUP_ROW_SELECTOR)
+  const focusedTask = focused?.matches(".gantt-bar, .gantt-milestone, .gantt-sidebar-row[data-task-id]:not([role=heading])")
+    ? focused.getAttribute("data-task-id") : null
+  const focusedDivider = showSidebar && focused?.matches(".gantt-unscheduled-divider")
+  const focusGroupId = showSidebar && focusedGroup &&
     outerContainer.dataset.timelineGrouping === groupByKey ? focusedGroup.dataset.taskId : undefined
   outerContainer.dataset.timelineGrouping = groupByKey
   // Preserve horizontal & vertical scroll across re-renders (e.g. inline drag/resize, collapse, or edge expansion)
@@ -1900,11 +1905,9 @@ function renderGantt(
       `
       divider.textContent = `${unscheduledCollapsed ? "▸" : "▾"} Unscheduled (${dRow.count})`
       divider.addEventListener("click", () => {
-        const restoreFocus = document.activeElement === divider
         unscheduledCollapsed = !unscheduledCollapsed
         try { localStorage.setItem(UNSCHEDULED_COLLAPSED_KEY, String(unscheduledCollapsed)) } catch { /* ignore */ }
         renderGantt(outerContainer, bars, zoom, _parentSignal, undatedTasks, groupByKey, onManualReorder)
-        if (restoreFocus) outerContainer.querySelector<HTMLElement>(".gantt-unscheduled-divider")?.focus({ preventScroll: true })
       }, { signal: rowSignal })
 
       const divSvg = svgEl("g", {
@@ -2841,16 +2844,23 @@ function renderGantt(
   if (preservedScrollTop > 0) {
     scrollWrapper.scrollTop = preservedScrollTop
   }
-  const groupFocusRow = focusGroupId === undefined ? -1 : displayRows.findIndex(row =>
-    row.kind === "group" && row.bar.id === focusGroupId,
-  )
-  if (groupFocusRow >= 0) scrollRowIntoView(groupFocusRow)
+  let restoreRow = -1
+  if (focusGroupId !== undefined) {
+    restoreRow = displayRows.findIndex(row => row.kind === "group" && row.bar.id === focusGroupId)
+  } else if (focusedDivider) {
+    restoreRow = displayRows.findIndex(row => row.kind === "divider")
+  } else if (focusedTask) {
+    restoreRow = taskRowIndexById.get(focusedTask) ?? -1
+  }
   sidebarTrack.style.transform = `translateY(-${scrollWrapper.scrollTop}px)`
   headerSvg.style.transform = `translateX(-${scrollWrapper.scrollLeft}px)`
   updateVisibleRangeLabel()
   syncVirtualWindow(true)
   recentlySettledBarId = null
-  mountedRows.get(groupFocusRow)?.sidebarEl.querySelector("button")?.focus({ preventScroll: true })
+  if (restoreRow >= 0) {
+    const position = navigableRowIndices.indexOf(restoreRow)
+    if (position >= 0) focusNavigableRow(position)
+  }
 
   // ── T5: Scroll-to-Today FAB + Toolbar Date Steppers ──────────────────
 
@@ -2951,8 +2961,12 @@ function renderGantt(
     const shortcutHelpOpen = Boolean(document.querySelector("#shortcut-modal:not(.hidden)"))
     if (hasPriorityOverlay() || modalTdOpen || searchHubOpen || shortcutHelpOpen) return
 
-    const tag = (e.target as HTMLElement).tagName
-    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target as HTMLElement)?.isContentEditable) return
+    const target = e.target
+    if (e.defaultPrevented || !(target instanceof Element)) return
+    if (target !== document.body && target !== document.documentElement) {
+      if (!outerContainer.contains(target)) return
+      if (!target.matches(".gantt-bar, .gantt-milestone, .gantt-sidebar-row, .gantt-sidebar-toggle, .gantt-unscheduled-divider")) return
+    }
     if (isDisabledCharacterShortcut(e.key)) return
 
     switch (e.key) {
@@ -3013,11 +3027,25 @@ function renderGantt(
   document.addEventListener("keydown", keyHandler, { signal })
 
   svg.addEventListener("click", () => {
-    document.querySelectorAll(".gantt-popup").forEach(p => p.remove())
+    popupController?.abort()
   }, { signal })
 }
 
 // ── T3: Drag Helpers (In-Place Attribute Mutation on Retained Node) ────────
+
+function trackTimelineDrag(
+  parent: AbortSignal,
+  onMove: (event: MouseEvent | TouchEvent) => void,
+  onUp: (event: MouseEvent | TouchEvent) => void,
+): AbortController {
+  const drag = new AbortController()
+  const signal = AbortSignal.any([parent, drag.signal])
+  document.addEventListener("mousemove", onMove, { signal })
+  document.addEventListener("mouseup", onUp, { signal })
+  document.addEventListener("touchmove", onMove, { signal, passive: false })
+  document.addEventListener("touchend", onUp, { signal })
+  return drag
+}
 
 function setupMilestoneDrag(
   milestoneGroup: SVGGElement,
@@ -3082,23 +3110,14 @@ function setupMilestoneDrag(
     }, onComplete)
   }
 
-  const attachActive = () => {
-    dragAbort?.abort()
-    dragAbort = new AbortController()
-    const activeSig = AbortSignal.any([signal, dragAbort.signal])
-    document.addEventListener("mousemove", onMove, { signal: activeSig })
-    document.addEventListener("mouseup", onUp, { signal: activeSig })
-    document.addEventListener("touchmove", onMove as unknown as EventListener, { signal: activeSig, passive: false })
-    document.addEventListener("touchend", onUp as unknown as EventListener, { signal: activeSig })
-  }
-
   milestoneGroup.addEventListener("mousedown", (e) => {
     if (e.button !== 0 || timelineWriteBlocked(bar.id)) return
     isDragging = true
     onDragStateChange(true)
     dragOriginX = e.clientX
     origPoints = poly.getAttribute("points") || ""
-    attachActive()
+    dragAbort?.abort()
+    dragAbort = trackTimelineDrag(signal, onMove, onUp)
     e.preventDefault()
     e.stopPropagation()
   }, { signal })
@@ -3109,7 +3128,8 @@ function setupMilestoneDrag(
     onDragStateChange(true)
     dragOriginX = e.touches[0]!.clientX
     origPoints = poly.getAttribute("points") || ""
-    attachActive()
+    dragAbort?.abort()
+    dragAbort = trackTimelineDrag(signal, onMove, onUp)
     e.preventDefault()
     e.stopPropagation()
   }, { signal, passive: false })
@@ -3176,49 +3196,30 @@ function setupBarDrag(
     }, onComplete)
   }
 
-  const attachActiveDragListeners = () => {
+  const beginDrag = (clientX: number) => {
+    isDragging = true
+    onDragStateChange(true)
+    dragOriginX = clientX
+    elemOrigPositions.clear()
+    barGroup.querySelectorAll("rect, text").forEach(el => {
+      elemOrigPositions.set(el, Number(el.getAttribute("x") || 0))
+    })
     dragAbort?.abort()
-    dragAbort = new AbortController()
-    const activeSig = AbortSignal.any([signal, dragAbort.signal])
-    document.addEventListener("mousemove", onMove, { signal: activeSig })
-    document.addEventListener("mouseup", onUp, { signal: activeSig })
-    document.addEventListener("touchmove", onMove as unknown as EventListener, { signal: activeSig, passive: false })
-    document.addEventListener("touchend", onUp as unknown as EventListener, { signal: activeSig })
+    dragAbort = trackTimelineDrag(signal, onMove, onUp)
   }
 
   barGroup.addEventListener("mousedown", (e) => {
     const target = e.target as SVGElement
     if (target.style.cursor === "ew-resize") return
     if (e.button !== 0 || timelineWriteBlocked(bar.id)) return
-    isDragging = true
-    onDragStateChange(true)
-    dragOriginX = e.clientX
-    elemOrigPositions.clear()
-    barGroup.querySelectorAll("rect").forEach((r) => {
-      elemOrigPositions.set(r, Number(r.getAttribute("x") || 0))
-    })
-    barGroup.querySelectorAll("text").forEach((t) => {
-      elemOrigPositions.set(t, Number(t.getAttribute("x") || 0))
-    })
-    attachActiveDragListeners()
+    beginDrag(e.clientX)
     e.preventDefault()
     e.stopPropagation()
   }, { signal })
 
   barGroup.addEventListener("touchstart", (e) => {
     if (e.touches.length !== 1 || timelineWriteBlocked(bar.id)) return
-    const touch = e.touches[0]!
-    isDragging = true
-    onDragStateChange(true)
-    dragOriginX = touch.clientX
-    elemOrigPositions.clear()
-    barGroup.querySelectorAll("rect").forEach((r) => {
-      elemOrigPositions.set(r, Number(r.getAttribute("x") || 0))
-    })
-    barGroup.querySelectorAll("text").forEach((t) => {
-      elemOrigPositions.set(t, Number(t.getAttribute("x") || 0))
-    })
-    attachActiveDragListeners()
+    beginDrag(e.touches[0]!.clientX)
     e.preventDefault()
   }, { signal, passive: false })
 }
@@ -3329,16 +3330,6 @@ function setupResizeDrag(
     }
   }
 
-  const attachActiveResizeListeners = () => {
-    dragAbort?.abort()
-    dragAbort = new AbortController()
-    const activeSig = AbortSignal.any([signal, dragAbort.signal])
-    document.addEventListener("mousemove", onMove, { signal: activeSig })
-    document.addEventListener("mouseup", onUp, { signal: activeSig })
-    document.addEventListener("touchmove", onMove as unknown as EventListener, { signal: activeSig, passive: false })
-    document.addEventListener("touchend", onUp as unknown as EventListener, { signal: activeSig })
-  }
-
   handle.addEventListener("mousedown", (e) => {
     if (e.button !== 0 || timelineWriteBlocked(bar.id)) return
     isDragging = true
@@ -3346,7 +3337,8 @@ function setupResizeDrag(
     dragOriginX = e.clientX
     origBarX = Number(bgRect.getAttribute("x") || pos.x)
     origBarW = Number(bgRect.getAttribute("width") || 0)
-    attachActiveResizeListeners()
+    dragAbort?.abort()
+    dragAbort = trackTimelineDrag(signal, onMove, onUp)
     e.preventDefault()
     e.stopPropagation()
   }, { signal })
@@ -3358,7 +3350,8 @@ function setupResizeDrag(
     dragOriginX = e.touches[0]!.clientX
     origBarX = Number(bgRect.getAttribute("x") || pos.x)
     origBarW = Number(bgRect.getAttribute("width") || 0)
-    attachActiveResizeListeners()
+    dragAbort?.abort()
+    dragAbort = trackTimelineDrag(signal, onMove, onUp)
     e.preventDefault()
     e.stopPropagation()
   }, { signal, passive: false })
@@ -3382,6 +3375,12 @@ export function initTimelineController(signal: AbortSignal) {
     return
   }
 
+  const context = currentTaskApiContext()
+  if (!sameTaskApiContext(context, collapseContext)) {
+    collapsedGroups.clear()
+    collapsedParents.clear()
+    collapseContext = context
+  }
   timelineSignal = signal
   timelineWithheld = false
   const clearPendingEdits = () => { pendingTimelineEdits.clear(); document.getElementById("timeline-pending-edits")?.remove() }
@@ -3522,6 +3521,8 @@ export function initTimelineController(signal: AbortSignal) {
       sidebarToggle.setAttribute("aria-expanded", String(available && showSidebar))
     }
     if (!available) {
+      renderAbort?.abort()
+      renderAbort = null
       if (skeleton) skeleton.style.display = "none"
       if (emptyState) {
         emptyState.style.display = "flex"
