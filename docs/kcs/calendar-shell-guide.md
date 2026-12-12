@@ -139,7 +139,7 @@ If Calendar had already loaded, it keeps the last successful results. Select **R
 
 Open **Tasks → Timeline**. The chart is a group called **Task timeline Gantt chart**. Dated tasks and milestones are buttons. A milestone keeps its task color. An overdue milestone also has an outline and an overdue label.
 
-On a phone, tap a dated task or milestone to open its actions. Tap **View Details** to open the task. Drag the bar to move the dates. If the device interrupts the drag or a second finger touches the screen, the chart restores the original dates.
+On a phone, tap the middle of a task bar or tap a milestone to open its actions. Tap **View Details** to open the task. Drag the middle of the bar to move both dates. Drag the left or right end to change the start or end date. If the device interrupts the drag or a second finger touches the screen, the chart restores the original dates.
 
 Use **Up** and **Down** or **K** and **J** to move between controls. Open **Task pane** to include group headings, **Unscheduled** and its tasks. Press **Enter** or **Space** on a disclosure to expand or collapse it. Focus stays on the disclosure. On a dated task or milestone, **Enter** moves focus to **View Details**. Press **Enter** again for Details or **Escape** to return to the chart.
 

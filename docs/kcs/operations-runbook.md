@@ -270,7 +270,7 @@ Help and **Settings → Navigation & Shortcuts → Keyboard shortcuts** render t
 
 Check that `K` still moves to the previous task after navigating to Today and after changing Timeline zoom. Use at least two dated tasks to verify the selection moves within the current view.
 
-Use a touch screen to tap a dated bar and a milestone. Each opens one popup. Check **View Details**. Start a drag and touch the chart with a second finger. Confirm that the bar returns to its original position, the dates stay the same after reload and the next tap still works.
+Use a touch screen to tap the middle of a dated bar and then tap a milestone. Each opens one popup. Check **View Details**. Start a drag and touch the chart with a second finger. Confirm that the bar returns to its original position, the dates stay the same after reload and the next tap still works.
 
 In **Timeline**, group by Area at phone width. Check the named chart group with the task pane closed and open. With the pane open, use the arrows to reach a milestone, a dated task and **Unscheduled**. Collapse and reopen **Unscheduled** with Enter and Space. Confirm the count, expanded state and keyboard focus. Open a dated task with Enter, then press Escape to return focus to that task. Run `timeline-shell.spec.ts` and the 500-task case in `track-d-docked-inspector-and-gantt.spec.ts` against disposable data.
 
