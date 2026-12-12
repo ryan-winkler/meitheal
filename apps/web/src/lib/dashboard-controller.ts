@@ -9,7 +9,7 @@ import { taskCapturePlacement } from "@lib/task-capture-placement"
 import { boardContextHref, readBoardNavigationContext } from "@lib/board-workspace"
 import { taskApi } from "@lib/task-api-client"
 import { hydrateTaskAssignees } from "@lib/task-assignee-display"
-import { findKanbanDetailFocus } from "@lib/task-detail-handoff"
+import { buildTaskPermalink, findKanbanDetailFocus } from "@lib/task-detail-handoff"
 import { taskBackgroundUrl } from "@lib/task-page-url"
 import { showToast } from "@lib/toast"
 import { bindCardPreferencesSync } from "@lib/card-view-sync"
@@ -147,83 +147,54 @@ function initDashboardShell(shell: HTMLElement, reveal: ((id: DashboardSectionId
   }
 }
 
-function initQuickAddForm(): void {
-  const form = document.getElementById("quick-add-form") as HTMLFormElement | null
-  const input = document.getElementById("quick-title") as HTMLInputElement | null
-  const submitBtn = form?.querySelector<HTMLButtonElement>('button[type="submit"]') ?? null
-  const taskList = document.getElementById("task-list")
-  const openCount = document.getElementById("dashboard-stat-open-count")
-  if (!form || !input) return
+function initQuickAddForm(onSaved?: () => void): void {
+  const form = document.querySelector<HTMLFormElement>("#quick-add-form")
+  const input = form?.querySelector<HTMLInputElement>("#quick-title")
+  const submit = form?.querySelector<HTMLButtonElement>('button[type="submit"]')
+  const result = document.getElementById("dashboard-capture-result")
+  if (!form || !input || !submit) return
 
-  pageLifecycle.on(form, "submit", async (event) => {
+  const signal = pageLifecycle.signal
+  pageLifecycle.on(form, "submit", async event => {
     event.preventDefault()
-
-    const text = input.value.trim()
-    if (!text || submitBtn?.disabled) return
-    const users = await fetchQuickAddUsers(pageLifecycle.signal)
-    const { payload } = quickAddPayload(text, null, { users })
-    const captureContext = currentTaskApiContext()
+    const draft = input.value
+    if (!draft.trim() || submit.disabled) return
+    const context = currentTaskApiContext()
     const placement = taskCapturePlacement()
-    if (!captureContext) { showToast("Choose a Board before adding a task.", "error"); return }
-    const title = payload.title
+    if (!context) { showToast("Choose a Board before adding a task.", "error"); return }
 
-    const newCard = document.createElement("div")
-    newCard.className = "bento-card"
-    newCard.style.borderLeft = "3px solid #eab308"
-
-    const body = document.createElement("div")
-    body.className = "bento-card-body"
-
-    const titleEl = document.createElement("div")
-    titleEl.className = "bento-card-title"
-    titleEl.textContent = title
-
-    const footer = document.createElement("div")
-    footer.className = "bento-card-footer"
-
-    const badge = document.createElement("span")
-    badge.className = "task-badge badge-pending"
-    badge.textContent = "Pending"
-    footer.appendChild(badge)
-
-    body.append(titleEl, footer)
-    newCard.append(body)
-    newCard.style.animation = "fade-in 300ms ease"
-    taskList?.prepend(newCard)
-    input.value = ""
-
-    if (openCount) {
-      openCount.textContent = String(Number(openCount.textContent ?? "0") + 1)
-    }
-
-    if (submitBtn) {
-      submitBtn.disabled = true
-      submitBtn.classList.add("btn-loading")
-      submitBtn.setAttribute("aria-busy", "true")
-    }
-
+    submit.disabled = true
+    submit.classList.add("btn-loading")
+    submit.setAttribute("aria-busy", "true")
+    result?.replaceChildren()
     try {
-      await taskApi.createTask({
+      const users = await fetchQuickAddUsers(signal)
+      if (signal.aborted) return
+      const { payload } = quickAddPayload(draft.trim(), null, { users })
+      const task = await taskApi.createTask({
         ...payload,
         area_id: placement?.areaId ?? null,
         project_id: placement?.projectId ?? null,
-      }, pageLifecycle.signal, captureContext)
+      }, signal, context)
+      if (signal.aborted) return
+      if (typeof task?.id !== "string" || !task.id.trim() || (task.board_id != null && task.board_id !== context.boardId)) {
+        throw new Error("Could not confirm the save. Check the Board before trying again.")
+      }
+      const link = document.createElement("a")
+      const url = new URL(buildTaskPermalink(task))
+      url.searchParams.set("board_id", context.boardId)
+      link.href = url.href
+      link.textContent = `Open ${task.ticket_key || "task"} · ${task.title || payload.title}`
+      result?.replaceChildren(link)
+      if (input.value === draft) input.value = ""
       showToast("common.task_created")
-      form.classList.add("flash-success")
-      setTimeout(() => form.classList.remove("flash-success"), 600)
+      onSaved?.()
     } catch (error) {
-      showToast((error as Error).message || "common.failed_create", "error")
-      newCard.remove()
-      if (!input.value) input.value = text
-      if (openCount) {
-        openCount.textContent = String(Math.max(0, Number(openCount.textContent ?? "1") - 1))
-      }
+      if (!signal.aborted) showToast((error as Error).message || "common.failed_create", "error")
     } finally {
-      if (submitBtn) {
-        submitBtn.disabled = false
-        submitBtn.classList.remove("btn-loading")
-        submitBtn.setAttribute("aria-busy", "false")
-      }
+      submit.disabled = false
+      submit.classList.remove("btn-loading")
+      submit.removeAttribute("aria-busy")
     }
   })
 }
@@ -332,15 +303,17 @@ function initOpenTaskFilter(): (() => void) | undefined {
         if (!response.ok) throw new Error("Dashboard request failed")
         const html = new DOMParser().parseFromString(await response.text(), "text/html")
         if (lifetime.aborted) return
+        for (const selector of ["#dashboard-stat-open-count", "#dashboard-recent .card-subtitle"]) {
+          const value = html.querySelector(selector)?.textContent
+          const target = document.querySelector(selector)
+          if (value && target) target.textContent = value
+        }
         const favorites = document.querySelector<HTMLElement>("#dashboard-favorites")
         const refreshedFavorites = html.querySelector<HTMLElement>('#dashboard-favorites[data-available="true"]')
         if (favorites && refreshedFavorites) {
           favorites.hidden = refreshedFavorites.hidden
           favorites.replaceChildren(...refreshedFavorites.childNodes)
         }
-        const replacement = html.querySelector('#my-open-list[data-available="true"]')
-        if (!replacement) throw new Error("Open queue unavailable")
-        list.replaceChildren(...replacement.childNodes)
         const taskList = document.getElementById("task-list")
         const refreshedTasks = html.querySelector('#task-list[data-available="true"]')
         if (taskList && refreshedTasks) {
@@ -351,6 +324,9 @@ function initOpenTaskFilter(): (() => void) | undefined {
           void hydrateTaskAssignees(taskList, signal)
           taskList.dispatchEvent(new Event("meitheal:dashboard-cards-updated"))
         }
+        const replacement = html.querySelector('#my-open-list[data-available="true"]')
+        if (!replacement) throw new Error("Open queue unavailable")
+        list.replaceChildren(...replacement.childNodes)
         countsAvailable = true
         loadFailed = false
         applyOpenFilter()
@@ -572,8 +548,8 @@ function bootDashboardPage(): void {
   let syncShell: (revealAnchor?: boolean) => void
   const reveal = initDashboardCustomization(shell, revealAnchor => syncShell(revealAnchor))
   syncShell = initDashboardShell(shell, reveal)
-  initQuickAddForm()
   const updateOpenQueue = initOpenTaskFilter()
+  initQuickAddForm(updateOpenQueue)
   initTaskDetailLaunchers(updateOpenQueue)
   pageLifecycle.on(document, "meitheal:tasks-changed", () => {
     updateOpenQueue?.()
