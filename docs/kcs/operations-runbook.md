@@ -105,6 +105,8 @@ Through Home Assistant, also verify **Routines on your Boards** in the library a
 
 Use this after changing the Today shell, Today controller, or task-detail handoff logic.
 
+Run `MEITHEAL_TEST_BROWSER=1 pnpm --filter @meitheal/tests test e2e/today-read-recovery.spec.ts` after the web build. The test interrupts a read in its own temporary database. Keep household storage intact. A failed initial task read returns private, uncached HTML with status 503. Check the App log for `api.today.error`. Verify that **Retry** keeps the Board, Area, filters and Work bookmark. Confirm a denied account cannot recover another account’s tasks.
+
 1. Run `E2E_BASE_URL=http://127.0.0.1:4321 pnpm --filter @meitheal/tests test tests/e2e/today-shell.spec.ts`.
 2. Confirm the Today URL can move between:
 

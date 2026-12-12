@@ -43,6 +43,7 @@ import { TemplateRepository } from "@domains/tasks/persistence/template-reposito
 import type { HabitWithStats } from "@domains/tasks/persistence/template-repository"
 import { getTodayTaskRows, todayCompletionPercent, todayDueSection, type TaskViewItem } from "../lib/task-queries"
 import { calendarDayFromInput, calendarEventSpanDays, calendarToday, formatDayHeading, formatRelativeDue, shiftCalendarDay } from "../lib/date"
+import { logApiError } from "../lib/api-logger"
 import { db503Response } from "../lib/db-fallback"
 import { isFeatureEnabled } from "../lib/feature-flags"
 import { isOrganizationFeatureAvailable } from "../lib/organization-request-context"
@@ -62,6 +63,7 @@ try {
 } catch { /* fallback to default label */ }
 
 
+let tasksUnavailable = false
 let carriedForwardTasks: TaskViewItem[] = []
 let pinnedTasks: TaskViewItem[] = []
 let todayTasks: TaskViewItem[] = []
@@ -183,6 +185,10 @@ try {
   if (reopening || Astro.request.headers.get("x-meitheal-refresh") === "1") {
     return db503Response("today-refresh", error)
   }
+  tasksUnavailable = true
+  Astro.response.status = 503
+  Astro.response.headers.set("Cache-Control", "private, no-store")
+  logApiError("today", "Could not load Today tasks", error)
 }
 
 // G36: Fetch gamification stats for streak/XP display.
@@ -237,8 +243,8 @@ const completionPercent = todayCompletionPercent(completedTodayCount, remainingC
     barId="today-bar"
     slot="custom-header"
   >
-    <button
-      slot="actions"
+    <Fragment slot="actions">
+    {!tasksUnavailable && <button
       type="button"
       class="unified-bar__new-task-btn today-shell__clear-btn"
       id="clear-completed-btn"
@@ -247,7 +253,8 @@ const completionPercent = todayCompletionPercent(completedTodayCount, remainingC
       aria-label="Archive completed"
     >
       <span class="unified-bar__new-task-label">Archive completed</span>
-    </button>
+    </button>}
+    </Fragment>
   </UnifiedBar>
 
   <div id="page-shell" class="page-shell" data-today-day={todayIsoDate} data-today-timezone={todayTimeZone} data-today-board={workScope.boardId} data-today-area={placement.areaId ?? undefined} data-today-project={placement.projectId ?? undefined}>
@@ -264,9 +271,15 @@ const completionPercent = todayCompletionPercent(completedTodayCount, remainingC
           <h1>Today</h1>
           <p class="today-summary__date"><time datetime={todayIsoDate}>{todayDateLabel}</time></p>
         </div>
-        <p class="today-summary__signal" id="today-signal-summary">{todayHeroSignal}</p>
+        {!tasksUnavailable && <p class="today-summary__signal" id="today-signal-summary">{todayHeroSignal}</p>}
       </header>
 
+      {tasksUnavailable ? (
+        <div class="alert alert-warning" role="status">
+          Today’s tasks are unavailable.
+          <button type="button" class="btn btn-sm" data-today-refresh>Retry</button>
+        </div>
+      ) : (
       <div class="daily-stats-container" id="daily-stats-container">
         <div class="daily-stats" id="daily-stats">
           <a href="#today-work" class="stat-item" data-today-section-link>
@@ -306,6 +319,7 @@ const completionPercent = todayCompletionPercent(completedTodayCount, remainingC
         </div>
       </div>
 
+      )}
       <div class="card today-shell__capture-card">
         <form id="quick-add-form" class="quick-add-form">
           <label class="sr-only" for="quick-add-input">Add a task for today</label>
@@ -329,6 +343,12 @@ const completionPercent = todayCompletionPercent(completedTodayCount, remainingC
       </div>
     </section>
 
+    {tasksUnavailable ? TODAY_SECTIONS.filter(({ id }) => id === "today-focus" || id === "today-triage").map(({ id, label }) => (
+      <section id={id} class="page-shell__section" data-today-section>
+        <h2 class="page-shell__title">{label}</h2>
+        <p>{label} needs the task list. <a href="#today-work" data-today-section-link>Go to Work to retry</a></p>
+      </section>
+    )) : <>
     <CachedHtmlSlot cacheKey={focusStackTasks.length === 0 ? "today-focus-empty" : null}>
       <section id="today-focus" class="page-shell__section" data-today-section>
         <div class="page-shell__intro">
@@ -490,14 +510,16 @@ const completionPercent = todayCompletionPercent(completedTodayCount, remainingC
       </section>
     </CachedHtmlSlot>
 
+    </>}
+
     <section id="today-work" class="page-shell__section" data-today-section>
       <div class="page-shell__intro">
         <div>
           <div class="page-shell__eyebrow">Work</div>
           <h2 class="page-shell__title">Your task list</h2>
-          <p class="page-shell__description">
+          {!tasksUnavailable && <p class="page-shell__description">
             Open Unscheduled to find tasks without a due date, including ones added by Home Assistant automations.
-          </p>
+          </p>}
         </div>
       </div>
 
@@ -517,6 +539,12 @@ const completionPercent = todayCompletionPercent(completedTodayCount, remainingC
         </div>
       </div>
 
+      {tasksUnavailable ? (
+        <div class="alert alert-warning" role="status">
+          We couldn’t load the tasks for this Board.
+          <button type="button" class="btn btn-sm" data-today-refresh>Retry</button>
+        </div>
+      ) : <>
       <div class="today-section" id="section-pinned" hidden={pinnedTasks.length === 0}>
         <button type="button" class="today-section__header today-section__toggle"
           aria-controls="today-pinned-list" aria-expanded="true">
@@ -557,9 +585,12 @@ const completionPercent = todayCompletionPercent(completedTodayCount, remainingC
         </div>
       </div>
 
+      </>}
+
       <BoardRoutineCheckins scope={workScope} placement={placement} contextName={pagePlacement.project?.name ?? pagePlacement.area?.name} />
 
 
+      {!tasksUnavailable && <>
       <details class="today-completed-tasks" hidden={completedTaskSummaries.length === 0}>
         <summary>Completed today ({completedTodayCount})</summary>
         <p hidden={completedTaskSummaries.length >= completedTodayCount}>
@@ -616,6 +647,7 @@ const completionPercent = todayCompletionPercent(completedTodayCount, remainingC
           <button type="button" class="btn btn-sm" id="today-unscheduled-retry" hidden>Retry</button>
         </div>
       </div>
+      </>}
     </section>
 
     <CachedHtmlSlot cacheKey={habits.length === 0 ? `today-habits-empty:${habitsEnabled}` : null}>
