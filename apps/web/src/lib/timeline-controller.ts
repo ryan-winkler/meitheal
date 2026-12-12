@@ -520,9 +520,13 @@ function hideTooltip() {
 
 // ── T5: Click Popup ────────────────────────────────────────────────────────
 
-function showPopup(bar: GanttBar, x: number, y: number, _parent: HTMLElement, renderSignal?: AbortSignal) {
-  const existing = document.querySelector(".gantt-popup")
-  if (existing) existing.remove()
+let popupController: AbortController | undefined
+
+function showPopup(bar: GanttBar, x: number, y: number, renderSignal: AbortSignal, opener?: SVGGElement) {
+  popupController?.abort()
+  const controller = new AbortController()
+  popupController = controller
+  const signal = AbortSignal.any([controller.signal, renderSignal])
 
   const popup = document.createElement("div")
   popup.className = "gantt-popup"
@@ -577,12 +581,12 @@ function showPopup(bar: GanttBar, x: number, y: number, _parent: HTMLElement, re
   detailLink.textContent = "View Details →"
   detailLink.addEventListener("click", () => {
     window.dispatchEvent(new CustomEvent("meitheal:open-task", { detail: { taskId: bar.id } }))
-    popup.remove()
-    cleanupClose()
-  })
+    controller.abort()
+  }, { signal })
   popup.appendChild(detailLink)
 
   document.body.appendChild(popup)
+  if (opener) detailLink.focus({ preventScroll: true })
 
   // Ensure popup is within viewport
   requestAnimationFrame(() => {
@@ -599,35 +603,16 @@ function showPopup(bar: GanttBar, x: number, y: number, _parent: HTMLElement, re
     }
   })
 
-  // M1: Close on click outside — properly cleaned up
-  const cleanupClose = () => {
-    document.removeEventListener("click", close)
-    document.removeEventListener("keydown", escClose)
-  }
-  const close = (e: MouseEvent) => {
-    if (!popup.contains(e.target as Node)) {
-      popup.remove()
-      cleanupClose()
-    }
-  }
-  // P8: Escape key also closes popup
-  const escClose = (e: KeyboardEvent) => {
-    if (e.key === "Escape") {
-      popup.remove()
-      cleanupClose()
-    }
-  }
-  setTimeout(() => {
-    document.addEventListener("click", close)
-    document.addEventListener("keydown", escClose)
-  }, 10)
-
-  // P8: Auto-close popup on re-render (signal aborted)
-  // Also cleans up click/keydown listeners as a safety net against leaks
-  renderSignal?.addEventListener("abort", () => {
-    popup.remove()
-    cleanupClose()
-  })
+  signal.addEventListener("abort", () => popup.remove(), { once: true })
+  document.addEventListener("click", event => {
+    if (!popup.contains(event.target as Node)) controller.abort()
+  }, { signal })
+  document.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || event.defaultPrevented || hasPriorityOverlay()) return
+    const restoreFocus = popup.contains(document.activeElement)
+    controller.abort()
+    if (restoreFocus) opener?.focus({ preventScroll: true })
+  }, { signal })
 }
 
 // ── M1: Data-Level Bar Filter ──────────────────────────────────────────────
@@ -1323,6 +1308,7 @@ function renderGantt(
   }
 
   if (undatedTasks.length > 0) {
+    if (showSidebar) navigableRowIndices.push(displayRows.length)
     displayRows.push({ kind: "divider", rowIndex: displayRows.length, count: undatedTasks.length })
     if (!unscheduledCollapsed) {
       for (let ui = 0; ui < undatedTasks.length; ui++) {
@@ -1330,6 +1316,7 @@ function renderGantt(
         const rowIndex = displayRows.length
         displayRows.push({ kind: "unscheduled", rowIndex, task: ut, unscheduledIndex: ui })
         taskRowIndexById.set(ut.id, rowIndex)
+        if (showSidebar) navigableRowIndices.push(rowIndex)
       }
     }
   }
@@ -1337,12 +1324,6 @@ function renderGantt(
   const totalRowCount = displayRows.length
   const totalRowsHeight = totalRowCount * ROW_HEIGHT + 20
   const totalHeight = HEADER_HEIGHT + totalRowsHeight
-  const totalColumnCount = Math.max(1, Math.ceil(totalDays / config.unitDays))
-
-  outerContainer.setAttribute("role", "grid")
-  outerContainer.setAttribute("aria-label", "Task timeline Gantt chart")
-  outerContainer.setAttribute("aria-rowcount", String(totalRowCount))
-  outerContainer.setAttribute("aria-colcount", String(totalColumnCount))
 
   // Clear previous render
   outerContainer.replaceChildren()
@@ -1836,7 +1817,6 @@ function renderGantt(
       row.setAttribute("role", "heading")
       row.setAttribute("aria-label", `Group: ${groupName}`)
       row.setAttribute("aria-level", "3")
-      row.setAttribute("aria-rowindex", String(rowIndex + 1))
       row.dataset.rowIndex = String(rowIndex)
       row.dataset.taskId = bar.id
       if (bar.groupRawField) row.dataset.groupRawField = bar.groupRawField
@@ -1891,7 +1871,6 @@ function renderGantt(
       const groupSvg = svgEl("g", {
         class: "gantt-group-row",
         "data-row-index": rowIndex,
-        "aria-rowindex": rowIndex + 1,
       })
       groupSvg.appendChild(svgEl("rect", {
         x: 0, y: svgRowY, width: totalWidth, height: ROW_HEIGHT,
@@ -1904,10 +1883,12 @@ function renderGantt(
     }
 
     if (dRow.kind === "divider") {
-      const divider = document.createElement("div")
+      const divider = document.createElement("button")
+      divider.type = "button"
       divider.className = "gantt-unscheduled-divider"
+      divider.setAttribute("aria-expanded", String(!unscheduledCollapsed))
+      divider.setAttribute("aria-label", `Unscheduled (${dRow.count})`)
       divider.dataset.rowIndex = String(rowIndex)
-      divider.setAttribute("aria-rowindex", String(rowIndex + 1))
       divider.style.cssText = `
         ${useFlowLayout ? "position:relative;" : `position:absolute;left:0;right:0;top:${rowTop}px;`}height:${ROW_HEIGHT}px;
         display:flex;align-items:center;padding:0 8px;
@@ -1919,15 +1900,16 @@ function renderGantt(
       `
       divider.textContent = `${unscheduledCollapsed ? "▸" : "▾"} Unscheduled (${dRow.count})`
       divider.addEventListener("click", () => {
+        const restoreFocus = document.activeElement === divider
         unscheduledCollapsed = !unscheduledCollapsed
         try { localStorage.setItem(UNSCHEDULED_COLLAPSED_KEY, String(unscheduledCollapsed)) } catch { /* ignore */ }
         renderGantt(outerContainer, bars, zoom, _parentSignal, undatedTasks, groupByKey, onManualReorder)
+        if (restoreFocus) outerContainer.querySelector<HTMLElement>(".gantt-unscheduled-divider")?.focus({ preventScroll: true })
       }, { signal: rowSignal })
 
       const divSvg = svgEl("g", {
         class: "gantt-divider-row",
         "data-row-index": rowIndex,
-        "aria-rowindex": rowIndex + 1,
       })
       divSvg.appendChild(svgEl("rect", {
         x: 0, y: svgRowY, width: totalWidth, height: ROW_HEIGHT,
@@ -1956,7 +1938,6 @@ function renderGantt(
       utRow.setAttribute("role", "button")
       utRow.setAttribute("tabindex", "0")
       utRow.setAttribute("aria-label", `Unscheduled: ${utName}`)
-      utRow.setAttribute("aria-rowindex", String(rowIndex + 1))
       utRow.dataset.rowIndex = String(rowIndex)
       utRow.dataset.taskId = ut.id
       const baseBg = ui % 2 === 0 ? "transparent" : "var(--bg-secondary, rgba(255,255,255,0.02))"
@@ -2052,7 +2033,6 @@ function renderGantt(
       const utSvg = svgEl("g", {
         class: "gantt-unscheduled-row",
         "data-row-index": rowIndex,
-        "aria-rowindex": rowIndex + 1,
       })
       const hintText = svgEl("text", {
         x: totalWidth / 2, y: svgRowY + ROW_HEIGHT / 2 + 1,
@@ -2133,7 +2113,6 @@ function renderGantt(
     row.setAttribute("role", "button")
     row.setAttribute("tabindex", "0")
     row.setAttribute("aria-label", `Navigate to ${bar.name}`)
-    row.setAttribute("aria-rowindex", String(rowIndex + 1))
     row.dataset.rowIndex = String(rowIndex)
     row.dataset.taskId = bar.id
     if (useFlowLayout) {
@@ -2265,7 +2244,6 @@ function renderGantt(
         "data-task-id": bar.id,
         "data-row-index": rowIndex,
         "data-bar-index": rowIndex,
-        "aria-rowindex": rowIndex + 1,
         ...(activeTimelineWrites.has(bar.id) ? { "aria-busy": "true" } : {}),
         tabindex: 0,
         role: "button",
@@ -2305,7 +2283,6 @@ function renderGantt(
       "data-task-id": bar.id,
       "data-row-index": rowIndex,
       "data-bar-index": rowIndex,
-      "aria-rowindex": rowIndex + 1,
       ...(activeTimelineWrites.has(bar.id) ? { "aria-busy": "true" } : {}),
       tabindex: 0,
       role: "button",
@@ -2469,9 +2446,9 @@ function renderGantt(
     if (force) measureVirtualWindow()
     const startRow = useFlowLayout ? 0 : Math.max(0, Math.floor(latestScrollTop / ROW_HEIGHT) - 8)
     const endRow = useFlowLayout ? totalRowCount - 1 : Math.min(totalRowCount - 1, Math.ceil((latestScrollTop + latestViewportHeight) / ROW_HEIGHT) + 8)
-    const group = document.activeElement?.closest<HTMLElement>(GROUP_ROW_SELECTOR)
-    const focusRow = group && sidebarTrack.contains(group)
-      ? Number(group.dataset.rowIndex)
+    const focusedRow = document.activeElement?.closest<HTMLElement>("[data-row-index]")
+    const focusRow = focusedRow && sidebarTrack.contains(focusedRow)
+      ? Number(focusedRow.dataset.rowIndex)
       : taskRowIndexById.get(activeFocusedTaskId ?? "") ?? -1
     const dragRow = activeDragTaskId !== null ? (taskRowIndexById.get(activeDragTaskId) ?? -1) : -1
     const windowKey = `${startRow}:${endRow}:${focusRow}:${dragRow}`
@@ -2535,9 +2512,9 @@ function renderGantt(
 
   sidebarTrack.addEventListener("focusin", (e) => {
     const target = e.target as Element | null
-    const group = target?.closest<HTMLElement>(GROUP_ROW_SELECTOR)
-    if (group) {
-      const rowIndex = Number(group.dataset.rowIndex)
+    const sidebarRow = target?.closest<HTMLElement>(`${GROUP_ROW_SELECTOR}, .gantt-unscheduled-divider, .gantt-sidebar-row--unscheduled`)
+    if (sidebarRow) {
+      const rowIndex = Number(sidebarRow.dataset.rowIndex)
       focusedNavPos = navigableRowIndices.indexOf(rowIndex)
       activeFocusedTaskId = null
       scrollRowIntoView(rowIndex)
@@ -2583,7 +2560,7 @@ function renderGantt(
         behavior: REDUCED_MOTION ? "instant" : "smooth",
       })
     }
-    showPopup(dRow.bar, e.clientX, e.clientY, document.body, signal)
+    showPopup(dRow.bar, e.clientX, e.clientY, signal)
   }, { signal })
 
   // Mount SortableJS on sidebarTrack when using flow layout (reorder/swap + nested group move)
@@ -2706,7 +2683,7 @@ function renderGantt(
     const dRow = displayRows[rIdx]
     if (dRow?.kind !== "bar" || activeTimelineWrites.has(dRow.bar.id)) return
     hideTooltip()
-    showPopup(dRow.bar, e.clientX, e.clientY, document.body, signal)
+    showPopup(dRow.bar, e.clientX, e.clientY, signal)
   }, { signal })
 
   barsGroup.addEventListener("keydown", (e) => {
@@ -2718,7 +2695,7 @@ function renderGantt(
     if (dRow?.kind !== "bar") return
     e.preventDefault()
     const rect = groupEl.getBoundingClientRect()
-    showPopup(dRow.bar, rect.left, rect.bottom, document.body, signal)
+    showPopup(dRow.bar, rect.left, rect.bottom, signal, groupEl)
   }, { signal })
 
   // ── Sync sidebar + header scroll with chart (rAF-coalesced windowing) ─
@@ -2950,6 +2927,10 @@ function renderGantt(
     sidebarRowEl?.classList.add("gantt-sidebar-row--focused")
     setChartRowHighlight(targetRowIndex)
 
+    if (targetRow?.kind === "divider" || targetRow?.kind === "unscheduled") {
+      mountedRows.get(targetRowIndex)?.sidebarEl.focus({ preventScroll: true })
+      return
+    }
     if (targetRow?.kind === "group") {
       sidebarRowEl?.querySelector("button")?.focus({ preventScroll: true })
       return
