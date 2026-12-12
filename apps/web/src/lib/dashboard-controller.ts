@@ -184,6 +184,7 @@ function initQuickAddForm(onSaved?: () => void): void {
       const url = new URL(buildTaskPermalink(task))
       url.searchParams.set("board_id", context.boardId)
       link.href = url.href
+      link.dataset.taskDetailLink = task.id
       link.textContent = `Open ${task.ticket_key || "task"} · ${task.title || payload.title}`
       result?.replaceChildren(link)
       if (input.value === draft) input.value = ""

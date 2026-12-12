@@ -126,6 +126,14 @@ test("Dashboard links to the confirmed Board task through ingress and protects n
     await expect(page.locator("#dashboard-stat-open-count")).toHaveText("1")
     await expect(page.locator('#task-list .kanban-card[data-id="' + task.id + '"]')).toHaveCount(1)
     expect(posts).toBe(1)
+
+    const dashboard = page.url()
+    await link.press("Enter")
+    await expect(page.locator("#td-title")).toHaveValue("Measure shelves")
+    await page.keyboard.press("Escape")
+    await expect(link).toBeFocused()
+    await expect(page).toHaveURL(dashboard)
+    await expect(input).toHaveValue("Cut timber")
     await page.unroute("**/api/tasks")
     await page.route("**/api/tasks", async route => {
       const result = await route.fetch()
