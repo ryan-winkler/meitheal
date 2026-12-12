@@ -154,6 +154,15 @@ test.describe("Tasks Shell (Timeline/GANTT)", () => {
     const group = page.getByRole("heading", { name: "Group: Active" }).getByRole("button")
     await group.press("Enter")
     await expect(group).toHaveAttribute("aria-expanded", "false")
+    await page.evaluate(() => { document.dispatchEvent(new Event("meitheal:board-verified")) })
+    await expect(group).toHaveAttribute("aria-expanded", "false")
+    await page.evaluate(() => {
+      document.querySelector<HTMLMetaElement>('meta[name="meitheal-work-session"]')!.content = "new-session"
+      document.dispatchEvent(new Event("meitheal:board-verified"))
+    })
+    await expect(group).toHaveAttribute("aria-expanded", "true")
+    await group.press("Enter")
+    await expect(group).toHaveAttribute("aria-expanded", "false")
     // Mount a real second Board document without resetting the JS module.
     const next = await request.get(`/boards/${board}?${query}`)
     expect(next.ok()).toBe(true)

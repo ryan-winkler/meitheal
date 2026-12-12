@@ -3375,12 +3375,14 @@ export function initTimelineController(signal: AbortSignal) {
     return
   }
 
-  const context = currentTaskApiContext()
-  if (!sameTaskApiContext(context, collapseContext)) {
+  function resetGroups(context: TaskApiContext | null) {
+    if (sameTaskApiContext(context, collapseContext)) return false
     collapsedGroups.clear()
     collapsedParents.clear()
     collapseContext = context
+    return true
   }
+  resetGroups(currentTaskApiContext())
   timelineSignal = signal
   timelineWithheld = false
   const clearPendingEdits = () => { pendingTimelineEdits.clear(); document.getElementById("timeline-pending-edits")?.remove() }
@@ -3396,6 +3398,7 @@ export function initTimelineController(signal: AbortSignal) {
   document.addEventListener("meitheal:board-verified", () => {
     timelineWithheld = false
     const current = currentTaskApiContext()
+    if (resetGroups(current)) redrawTimeline?.()
     for (const [id, entry] of pendingTimelineEdits) {
       if (!current || current.boardId !== entry.context.boardId || current.actorKey !== entry.context.actorKey) pendingTimelineEdits.delete(id)
       else entry.context = current

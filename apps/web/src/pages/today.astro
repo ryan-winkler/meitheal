@@ -64,6 +64,7 @@ try {
 
 
 let tasksUnavailable = false
+let unscheduled: ReturnType<typeof getUnscheduledPage> = null
 let carriedForwardTasks: TaskViewItem[] = []
 let pinnedTasks: TaskViewItem[] = []
 let todayTasks: TaskViewItem[] = []
@@ -181,6 +182,14 @@ try {
   const unscheduledAfterSuggestions = openUnscheduledCount - suggestedIds.size
   totalOpenCount = carriedForwardTasks.length + todayTasks.length + unscheduledAfterSuggestions
   unscheduledCount = unscheduledAfterSuggestions - pinnedTasks.filter(task => !effectiveTaskScheduledDate(task) && !suggestedIds.has(task.id)).length
+
+  // Remove pinned duplicates from other sections (keep in Pinned section)
+  const pinnedIds = new Set(pinnedTasks.map(t => t.id))
+  carriedForwardTasks = carriedForwardTasks.filter(t => !pinnedIds.has(t.id))
+  todayTasks = todayTasks.filter(t => !pinnedIds.has(t.id))
+  noDueTasks = noDueTasks.filter(t => !pinnedIds.has(t.id))
+
+  unscheduled = getUnscheduledPage(noDueTasks, Astro.url.searchParams)
 } catch (error) {
   if (reopening || Astro.request.headers.get("x-meitheal-refresh") === "1") {
     return db503Response("today-refresh", error)
@@ -188,7 +197,7 @@ try {
   tasksUnavailable = true
   Astro.response.status = 503
   Astro.response.headers.set("Cache-Control", "private, no-store")
-  logApiError("today", "Could not load Today tasks", error)
+  logApiError("today", "Could not load Today tasks", error, Astro.locals.requestId)
 }
 
 // G36: Fetch gamification stats for streak/XP display.
@@ -207,13 +216,6 @@ try {
   }
 } catch { /* habits may not be available */ }
 
-// Remove pinned duplicates from other sections (keep in Pinned section)
-const pinnedIds = new Set(pinnedTasks.map(t => t.id))
-carriedForwardTasks = carriedForwardTasks.filter(t => !pinnedIds.has(t.id))
-todayTasks = todayTasks.filter(t => !pinnedIds.has(t.id))
-noDueTasks = noDueTasks.filter(t => !pinnedIds.has(t.id))
-
-const unscheduled = getUnscheduledPage(noDueTasks, Astro.url.searchParams)
 if (unscheduled) Astro.response.headers.set("Cache-Control", "private, no-store")
 function unscheduledLink(page: number): string {
   const url = setUnscheduledPage(new URL(Astro.url), page)
