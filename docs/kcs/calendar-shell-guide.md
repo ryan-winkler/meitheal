@@ -137,7 +137,11 @@ If Calendar had already loaded, it keeps the last successful results. Select **R
 
 ## Virtualized Timeline View (`/tasks?view=timeline`)
 
-The sibling Timeline view (`/tasks?view=timeline`) renders scheduled bars, milestones, and unscheduled rows through synchronized `requestAnimationFrame` vertical row windowing across `.gantt-sidebar-track` and `svg.gantt-native` (`<= 60` mounted bar groups and `<= 450` timeline DOM nodes on 500-task schedules). A milestone keeps its chosen task color. An overdue milestone adds a danger outline and an overdue label for assistive technology. `Day` and `Week` zoom modes use a repeating SVG `<pattern>` background grid, while `Month` zoom renders exact 1st-of-month `<line>` dividers. Active pointer drags and focused rows remain mounted when scrolled outside the viewport window, `ArrowDown`/`ArrowUp` and `j`/`k` navigate across `displayRows` by row index (`role="grid"`, `aria-rowcount`, `aria-rowindex`), narrow bars (`< 96px`) render external right-hand labels, and PNG schedule exports compute sidebar row offsets from `data-row-index` at any scroll position.
+Open **Tasks → Timeline**. The chart is a group called **Task timeline Gantt chart**. Dated tasks and milestones are buttons. A milestone keeps its task color. An overdue milestone also has an outline and an overdue label.
+
+Use **Up** and **Down** or **K** and **J** to move between controls. Open **Task pane** to include group headings, **Unscheduled** and its tasks. Press **Enter** or **Space** on a disclosure to expand or collapse it. Focus stays on the disclosure. On a dated task or milestone, **Enter** moves focus to **View Details**. Press **Enter** again for Details or **Escape** to return to the chart.
+
+The task pane and chart mount the same window of rows. Focused rows and active drags stay mounted during scrolling. If a filter redraws the chart during a drag, the drag ends without changing the saved dates. A schedule with 500 tasks uses up to 60 mounted bars and 450 chart nodes. Day and Week use a repeating grid pattern. Month marks each first day. Bars under 96 px show their labels outside. PNG export uses the internal `data-row-index` values to align labels at any scroll position.
 
 Scroll and resize handlers read the viewport before updating the sidebar, chart header or date label. The scheduled frame uses those measurements to mount rows without forcing layout. The sidebar inserts adjacent new rows together in row-index order and keeps retained rows in place to preserve keyboard focus and in-progress drags.
 

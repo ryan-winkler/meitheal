@@ -137,6 +137,35 @@ test("Board tickets alias uses rich creation and the same private receipt writer
   expect(Number((await getPersistenceClient().execute("SELECT COUNT(*) AS count FROM tasks")).rows[0]?.count)).toBe(1)
 })
 
+test("lost create replies recover one receipt per Board across both capture routes", async () => {
+  const headers = { "X-Meitheal-Capture-Attempt": attempt }
+  const task = { title: "Recover this attempt" }
+  const ids = new Set<string>()
+  for (const boardId of ["household", board]) {
+    const submit = () => runWithIngressTransport(transport, () => boardId === board
+      ? BOARD_POST(boardAlias("POST", task, headers))
+      : POST(context("POST", boardId, headers, task)))
+    const lookup = () => runWithIngressTransport(transport, () => GET(
+      context("GET", boardId, headers, undefined, "?captureReceipt=1")))
+    const created = await submit()
+    expect(created.status).toBe(201)
+    await created.body?.cancel()
+    const receipt = await lookup()
+    expect(receipt.status).toBe(200)
+    const original = await receipt.json()
+    expect(original.id).toBeTruthy()
+    ids.add(original.id)
+    const replay = await submit()
+    expect(replay.status).toBe(409)
+    expect(await replay.json()).toMatchObject({ errorCode: "capture_conflict" })
+    expect(await (await lookup()).json()).toEqual(original)
+  }
+  expect(ids.size).toBe(2)
+  const rows = await getPersistenceClient().execute("SELECT id FROM tasks")
+  expect(rows.rows).toHaveLength(2)
+  expect(new Set(rows.rows.map(row => row.id))).toEqual(ids)
+})
+
 test("Board ticket alias rejects receipt selectors, empty attempts, mismatched path and stale browser proof", async () => {
   const lookup = await runWithIngressTransport(transport, () => BOARD_POST(boardAlias("POST",
     { title: "Denied receipt selector" }, { "X-Meitheal-Capture-Attempt": attempt }, "?captureReceipt=1")))

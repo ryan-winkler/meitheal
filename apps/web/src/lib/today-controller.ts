@@ -660,6 +660,8 @@ function setupFilters(container: HTMLElement, refreshUnscheduled: () => void) {
 }
 
 function applyFilters(container: HTMLElement) {
+  // A failed initial read has no filter controls. Keep the bookmark intact for Retry.
+  if (!container.querySelector("#today-filter-bar")) return
   const filters: TodayFilters = {
     search: container.querySelector<HTMLInputElement>("#today-search")?.value.toLowerCase() ?? "",
     status: container.querySelector<HTMLSelectElement>("#today-filter-status")?.value ?? "",

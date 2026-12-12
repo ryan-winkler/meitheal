@@ -82,6 +82,7 @@ Use this after changing dashboard shell, search-launcher, or top-level navigatio
 4. Confirm the shell `New Task` button still opens the shared task modal and not a page-local implementation.
 5. Check the Dashboard heading and workload tiles at 320 px and on desktop. Active and Overdue show keyboard focus and open their corresponding task filters inside ingress.
 6. Follow a Dashboard achievement badge and the Best streak link. Confirm each retains its Board query and achievement fragment, opens the Achievements section, and moves focus to the gallery or streaks. Reload the destination and check that the bookmark still restores the target.
+7. In a disposable Board, submit a Project task from Capture. Start a new draft while it saves. Check that the draft stays in the field and the link opens the saved task on that Board through ingress. Check Recent tasks for one copy. Repeat with Recent tasks hidden. A failed save must leave the draft and counts unchanged.
 
 ## Habits Shell Verification
 
@@ -104,6 +105,8 @@ Through Home Assistant, also verify **Routines on your Boards** in the library a
 ## Today Shell Verification
 
 Use this after changing the Today shell, Today controller, or task-detail handoff logic.
+
+Run `MEITHEAL_TEST_BROWSER=1 pnpm --filter @meitheal/tests test e2e/today-read-recovery.spec.ts` after the web build. The test interrupts a read in its own temporary database. Keep household storage intact. A failed initial task read returns private, uncached HTML with status 503. Check the App log for `api.today.error`. Verify that **Retry** keeps the Board, Area, filters and Work bookmark. Confirm a denied account cannot recover another account’s tasks.
 
 1. Run `E2E_BASE_URL=http://127.0.0.1:4321 pnpm --filter @meitheal/tests test tests/e2e/today-shell.spec.ts`.
 2. Confirm the Today URL can move between:
@@ -266,6 +269,10 @@ Run `e2e/character-shortcuts.spec.ts` against a disposable Astro instance after 
 Help and **Settings → Navigation & Shortcuts → Keyboard shortcuts** render the same list from `apps/web/src/lib/keyboard-shortcuts.ts`. Add a key there only when its handler ships, with an `en` and `ga` label. Help shows **Everywhere** (`/`, `n`, `d`, `k`, `t`, `y`, `u`, `c`, Ctrl + K, Ctrl + B, `?`, Esc) and **On the Tasks page** (`1` to `4`). Settings adds **On the Settings page** (Home). Each destination has one label: `k` and `1` both say **Kanban view**, and the `k` row notes that it moves up on Today and Timeline. The dialog takes its accessible name from the visible title (**Keyboard shortcuts**, or **Aicearraí méarchláir** in Irish). Close is a 44 px `.btn-icon`. At 667 × 375 the header stays visible while the list scrolls, and the dialog is at most 420 px wide.
 
 Check that `K` still moves to the previous task after navigating to Today and after changing Timeline zoom. Use at least two dated tasks to verify the selection moves within the current view.
+
+In **Timeline**, group by Area at phone width. Check the named chart group with the task pane closed and open. With the pane open, use the arrows to reach a milestone, a dated task and **Unscheduled**. Collapse and reopen **Unscheduled** with Enter and Space. Confirm the count, expanded state and keyboard focus. Open a dated task with Enter, then press Escape to return focus to that task. Run `timeline-shell.spec.ts` and the 500-task case in `track-d-docked-inspector-and-gantt.spec.ts` against disposable data.
+
+Change a Timeline filter during a drag. Confirm that the cursor resets and that the dates stay unchanged, even if the filter hides all tasks.
 
 Open a Timeline bar popup and press `?` with **View Details** focused. Help covers the popup until Escape or **Close shortcuts** returns focus to **View Details**. Native dialogs, popovers and blocking prompts keep keyboard control while open, including when you press `K`.
 

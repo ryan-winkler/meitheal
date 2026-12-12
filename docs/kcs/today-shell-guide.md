@@ -87,6 +87,10 @@ The collapsed queue counts tasks without loading their full rows. The counts and
 
 ## Troubleshooting
 
+### Today says tasks are unavailable
+
+Select **Retry** in Overview or Work. Focus and Triage link to Work. Retry reloads the same Board, section and filters. A failed read hides the task totals, progress, lists and **Archive completed**. You can still use Quick add and open other views. If access has changed, select a Board you can open. If the problem persists, check the App log for `api.today.error`.
+
 ### The Today tabs do not move the page
 
 1. Confirm the URL hash changes to one of the Today shell anchors.
