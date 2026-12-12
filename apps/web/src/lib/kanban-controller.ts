@@ -14,8 +14,7 @@ import { isDoneStatus } from "@lib/status-config"
 import { currentTaskApiContext, taskApiHeaders } from "@lib/task-api"
 import { publishTaskTypeChange, sameTaskApiContext, taskRecordVersion } from "@lib/task-api-client"
 import { openTaskDetailHandoff } from "@lib/task-detail-handoff"
-import { askAIForTask } from "@domains/ai/ai-context-service"
-import { confirmDialog } from "@lib/confirm-dialog"
+import { handleTaskCardAction } from "@lib/controllers/task-card-actions"
 import { showToast } from "@lib/toast"
 
 const log = createClientLogger("kanban");
@@ -540,75 +539,11 @@ export function initKanbanArea(
         return
       }
 
-      const aiBtn = target.closest<HTMLButtonElement>(".card-ai-btn")
-      if (aiBtn) {
-        event.stopPropagation()
-        const id = aiBtn.dataset.id ?? aiBtn.closest<HTMLElement>(".kanban-card")?.dataset.id
-        if (!id || aiBtn.getAttribute("aria-busy") === "true" || __signal.aborted) return
-        aiBtn.setAttribute("aria-busy", "true")
-        aiBtn.disabled = true
-        try {
-          const result = await askAIForTask(id, __signal)
-          if (__signal.aborted) return
-          if (result.source === "ha-assist") {
-            await confirmDialog({
-              title: "AI Assistant",
-              message: result.response,
-              confirmText: "Done",
-              cancelText: "Close",
-              copyPrompt: {
-                text: result.response,
-                label: "Copy response",
-                success: "Copied",
-                failure: "Copy failed",
-              },
-              signal: __signal,
-            })
-          }
-        } catch {
-          if (!__signal.aborted) showToast("settings.ai_handoff_context_failed", "error")
-        } finally {
-          aiBtn.removeAttribute("aria-busy")
-          aiBtn.disabled = false
-        }
-        return
-      }
-
-      const dupBtn = target.closest<HTMLButtonElement>(".card-dup-btn")
-      if (dupBtn) {
-        event.stopPropagation()
-        const id = dupBtn.dataset.id
-        if (!id || dupBtn.disabled || __signal.aborted) return
-        dupBtn.disabled = true
-        dupBtn.classList.add("btn-loading")
-        try {
-          const ctx = currentTaskApiContext()
-          const dupRes = await fetch(`/api/tasks/${encodeURIComponent(id)}/duplicate`, {
-            method: "POST",
-            ...(ctx ? { headers: taskApiHeaders(ctx) } : {}),
-            signal: __signal,
-          })
-          if (__signal.aborted) return
-          if (!dupRes.ok) {
-            showToast("Failed to duplicate", "error")
-            return
-          }
-          const dupData = await dupRes.json().catch(() => null) as { id?: string; title?: string } | null
-          showToast(dupData?.title ? `Duplicated → ${dupData.title}` : "Task duplicated", "success")
-          document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", {
-            detail: { id: dupData?.id, action: "kanban-duplicate" },
-          }))
-        } catch (err) {
-          if (!__signal.aborted) {
-            log.warn("Duplicate task failed", err)
-            showToast("Failed to duplicate", "error")
-          }
-        } finally {
-          dupBtn.disabled = false
-          dupBtn.classList.remove("btn-loading")
-        }
-        return
-      }
+      if (handleTaskCardAction(event, target, __signal, id => {
+        document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", {
+          detail: { id, action: "kanban-duplicate" },
+        }))
+      }, error => log.warn("Duplicate task failed", error))) return
 
       const card = target.closest<HTMLElement>(".kanban-card")
       if (!card || card.classList.contains("dragging")) return

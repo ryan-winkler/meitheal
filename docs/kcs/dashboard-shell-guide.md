@@ -87,6 +87,12 @@ to load the current layout.
 
 The dashboard shell does not have its own local search implementation. It always hands off to SearchHub.
 
+### Open a task from Promoted or Focus Queue
+
+Press **Tab** to reach a task, then **Enter** to open Details. You can also copy the link or open it in a new tab. The link keeps the selected Board.
+
+Press **Escape** to return to the same row, even if the task appears in both lists. If the task leaves the queue, focus moves to the person filter. If you remove a task from Promoted, focus moves to the next promoted task or the previous one at the end of the list. When the widget disappears, use the Dashboard switcher or the widget controls to continue.
+
 ### Focus on one person’s queue
 
 1. Go to `Focus Queue`.
@@ -147,7 +153,7 @@ not establish that an installed App has the same source or loaded assets.
 
 ## Overdue counts and due labels
 
-A failed Overdue read leaves the other available counts and links visible. Refresh to retry the unavailable count. Favorites can update while the Focus Queue keeps its last available rows during a failed refresh.
+A failed Overdue read leaves the other available counts and links visible. Refresh to retry the unavailable count. Promoted tasks can update while the Focus Queue keeps its last available rows during a failed refresh.
 
 A date-only due date is a calendar day in the timezone from Settings. A task
 due today is not overdue. It becomes overdue on the next calendar day. A due

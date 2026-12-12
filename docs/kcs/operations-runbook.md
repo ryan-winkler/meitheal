@@ -83,6 +83,10 @@ Use this after changing dashboard shell, search-launcher, or top-level navigatio
 5. Check the Dashboard heading and workload tiles at 320 px and on desktop. Active and Overdue show keyboard focus and open their corresponding task filters inside ingress.
 6. Follow a Dashboard achievement badge and the Best streak link. Confirm each retains its Board query and achievement fragment, opens the Achievements section, and moves focus to the gallery or streaks. Reload the destination and check that the bookmark still restores the target.
 
+### Check Dashboard task links
+
+On a named Board, promote an open task. Tab to it in Promoted and in Focus Queue. Check the focus outline on desktop and at 375 px. Press Enter, change the title, then close Details. Confirm focus stays in the list you used. Open the link in a new tab through Home Assistant ingress and check the Board and title. Complete the task from Focus Queue. Close Details and confirm the person filter has focus.
+
 ## Habits Shell Verification
 
 Use this after changing habits shell, shell navigation, or the habits controller path.

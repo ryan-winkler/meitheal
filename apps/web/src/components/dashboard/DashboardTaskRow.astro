@@ -1,0 +1,68 @@
+---
+import { t } from "../../i18n/translations"
+import type { Locale } from "../../lib/locale"
+import { getPriorityColor } from "../../lib/priority-config"
+import { STATUS_LABELS } from "../../lib/status-config"
+import { taskDetailPath } from "../../lib/task-page-url"
+import { taskSurface } from "../../lib/task-surface"
+import Icon from "../ui/Icon.astro"
+import TaskTypeIcon from "../ui/TaskTypeIcon.astro"
+
+interface Props {
+  task: Record<string, unknown>
+  widget: "favorites" | "queue"
+  position?: number
+  boardId: string
+  locale: Locale
+  due: string | null
+}
+
+const { task, widget, boardId, locale, due } = Astro.props
+const id = String(task.id)
+const status = String(task.status)
+const promoted = widget === "favorites" || Boolean(task.is_promoted)
+const ticket = typeof task.ticket_key === "string" && task.ticket_key
+  ? task.ticket_key
+  : typeof task.ticket_ref === "string" && task.ticket_ref ? task.ticket_ref : null
+const label = ticket || (task.ticket_number ? `MTH-${String(task.ticket_number).padStart(3, "0")}` : null)
+const href = taskDetailPath({ id, ticket_key: ticket }) + `?board_id=${encodeURIComponent(boardId)}`
+---
+
+<a
+  id={`dashboard-${widget}:${encodeURIComponent(boardId)}:${encodeURIComponent(id)}`}
+  class="task-item"
+  href={href}
+  data-dashboard-task={widget}
+  data-dashboard-position={Astro.props.position}
+  data-task-detail-link={id}
+  data-id={id}
+  data-assigned={widget === "queue" ? String(task.assigned_to ?? "") : undefined}
+  data-status={status}
+  data-promoted={String(promoted)}
+  {...taskSurface(status, task.color)}
+>
+  <span class="task-title">
+    <span class="priority-dot" style={`background: ${getPriorityColor(Number(task.priority ?? 3))}`}></span>
+    {label && <span class="dashboard-ticket-key">{label}</span>}
+    <TaskTypeIcon
+      type={String(task.task_type ?? "task")}
+      kind={typeof task.task_kind === "string" ? task.task_kind : null}
+      size={14}
+    />
+    <span dir="auto">{String(task.title)}</span>
+  </span>
+  <span class="dashboard-task-meta">
+    {promoted && (
+      <span class="task-promoted-pill" title={t("kanban.promoted", locale)}>
+        <Icon name="star" size={11} sprite />
+        <span>{t("kanban.promoted", locale)}</span>
+      </span>
+    )}
+    <span class={`task-badge badge-${status}`}>{STATUS_LABELS[status] ?? status}</span>
+    {due && (
+      <span class={`dashboard-task-due text-xs ${due.startsWith("Overdue") ? "text-danger font-medium" : "text-text-muted"}`}>
+        {due}
+      </span>
+    )}
+  </span>
+</a>

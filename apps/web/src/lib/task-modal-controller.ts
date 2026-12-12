@@ -1,3 +1,4 @@
+import { dashboardTaskFocus } from "./dashboard-task-focus"
 import { currentTaskApiContext, taskApiHeaders } from "./task-api"
 import { deleteVersionedTask, publishTaskTypeChange, saveVersionedTask, sameTaskApiContext, taskRecordVersion, type SavedTaskTypeChange } from "./task-api-client"
 import { formatTicketDisplay } from "./task-editor-fields"
@@ -617,7 +618,8 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
             syncInspectorDockMode();
             // P3-4: Restore focus to the element that triggered the panel
             const cardScope = byId("kanban-board") ?? byId("task-list")
-            const origin = _previouslyFocused?.isConnected ? _previouslyFocused
+            const origin = _previouslyFocused?.hasAttribute("data-dashboard-task") ? dashboardTaskFocus(_previouslyFocused)
+              : _previouslyFocused?.isConnected ? _previouslyFocused
               : _previouslyFocused?.id ? byId(_previouslyFocused.id)
               : previousCard && cardScope && _previouslyFocused ? findKanbanDetailFocus(cardScope, _previouslyFocused)
               : previousDay ? document.querySelector<HTMLElement>(`.cal-cell[data-date="${CSS.escape(previousDay)}"]`) ??
@@ -732,12 +734,12 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
           if (typeof status === "string") renderSavedStatus(status)
         }, { signal: __signal })
 
-        async function openTaskDetail(taskId: string, commentTarget: string | null = null, search?: SearchDetailHandoff, updateLocation: boolean | "resolve" = true) {
+        async function openTaskDetail(taskId: string, commentTarget: string | null = null, search?: SearchDetailHandoff, updateLocation: boolean | "resolve" = true, opener?: HTMLAnchorElement) {
           if (boardWithheld) return
           if (!tdOverlay?.isConnected || __signal.aborted) return
           // A close's Back traversal can arrive after this open was requested.
           if (ticketClose) {
-            queueTicketReopen(ticketClose, () => { void openTaskDetail(taskId, commentTarget, search, updateLocation) },
+            queueTicketReopen(ticketClose, () => { void openTaskDetail(taskId, commentTarget, search, updateLocation, opener) },
               search ? () => search.onDismiss("history") : undefined)
             return
           }
@@ -749,16 +751,16 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
           const requestedTicket = parseTicketKey(taskId)
           const sameTicket = !newSession && sameTaskLocator(taskId, sessionTicketId ?? currentTaskId, currentTicketKey)
           if (!sameTicket && waitForDescriptionWrite(() => {
-            void openTaskDetail(taskId, commentTarget, search, updateLocation)
+            void openTaskDetail(taskId, commentTarget, search, updateLocation, opener)
           })) return
           if (sameTicket && pendingDescriptionSave) {
             const generation = detailGeneration
             await pendingDescriptionSave
             if (__signal.aborted || generation !== detailGeneration) return
-            return openTaskDetail(taskId, commentTarget, search, updateLocation)
+            return openTaskDetail(taskId, commentTarget, search, updateLocation, opener)
           }
-          if (waitForDetailWrites(() => { void openTaskDetail(taskId, commentTarget, search, updateLocation) })) return
-          if (waitForChecklistTextWrite(() => { void openTaskDetail(taskId, commentTarget, search, updateLocation) })) return
+          if (waitForDetailWrites(() => { void openTaskDetail(taskId, commentTarget, search, updateLocation, opener) })) return
+          if (waitForChecklistTextWrite(() => { void openTaskDetail(taskId, commentTarget, search, updateLocation, opener) })) return
           void flushPendingCustomFieldsSave?.()
           if (search) searchSession = { handoff: search, lifetime: new AbortController(), dirty: false, pending: 0 }
           detailGeneration++
@@ -768,7 +770,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
           deferral.opening(newSession)
           pins.opening()
           // P3-4: Store focus origin for restore on close
-          if (newSession) _previouslyFocused = search ? null : document.activeElement
+          if (newSession) _previouslyFocused = search ? null : opener?.dataset.dashboardTask ? opener : document.activeElement
           delete tdOverlay.dataset.openTaskId
           document.dispatchEvent(new CustomEvent("meitheal:ha-location-task"))
           currentTaskId = taskId
@@ -2772,7 +2774,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
             const id = link.dataset.taskDetailLink
             if (!id) return
             event.preventDefault()
-            void openTaskDetail(id, new URL(link.href).searchParams.get("comment"))
+            void openTaskDetail(id, new URL(link.href).searchParams.get("comment"), undefined, true, link)
             return
           }
           if (event instanceof KeyboardEvent && event.key !== "Enter" && event.key !== " ") return
