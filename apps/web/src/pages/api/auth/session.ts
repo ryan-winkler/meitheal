@@ -10,17 +10,28 @@ import { browserProblem } from "@lib/browser-admission"
 import { standaloneOrigin } from "../../../../scripts/installation-mode.mjs"
 
 const failures = new Map<string, { count: number, until: number }>()
-const messages: Record<string, string> = {
+const invalidCredentials = "Check your handle and password."
+const messages = new Map(Object.entries({
   invalid_handle: "Use 3–32 letters, numbers or internal hyphens.",
   invalid_display_name: "Enter a display name.",
   invalid_password: "Use a password of 15 to 256 characters.",
   invalid_code: "Check your handle and code, or request a new code.",
-  invalid_credentials: "Check your handle and password.",
+  invalid_credentials: invalidCredentials,
   handle_taken: "That handle is already in use.",
   last_admin: "Keep one administrator available.",
   assignee_changed: "Refresh the page and select an available person.",
   board_owner: "Transfer ownership of this person’s Boards first.",
   busy: "Please wait a moment and try again.",
+}))
+
+function adminVerb(action: AdminCommand["action"]) {
+  switch (action) {
+    case "invite": return "Invite"
+    case "enable": return "Enable"
+    case "disable": return "Disable"
+    case "reset": return "Reset access for"
+    case "assignee": return "Update assignment for"
+  }
 }
 
 const expired = () => browserProblem(409, "This confirmation expired. Start again.")
@@ -74,7 +85,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
       if (error.code === "identity_conflict") {
         return browserProblem(409, "This sign-in cannot be linked. Use the original provider account or ask your host to replace a lost sign-in.")
       }
-      return browserProblem(400, messages[error.code] ?? "Check your code and start again.")
+      return browserProblem(400, messages.get(error.code) ?? "Check your code and start again.")
     }
     if (!cookie) return expired()
     return clearPendingIdentity(request, Response.json({ ok: true, destination: takeDestination(request) },
@@ -130,8 +141,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
         (await listLocalAccounts(db, account.id, account.sessionId)).find(p => p.id === target)?.handle
       if (!person) return browserProblem(400, "Check the handle.")
       const operation: AdminCommand = { action, target, handle, previous: input.previous, assignee: input.assignee }
-      const verb = { invite: "Invite", enable: "Enable", disable: "Disable", reset: "Reset access for", assignee: "Update assignment for" }[action]
-      return await beginOpenId(db, { action: "manage", operation, sessionId: account.sessionId, title: verb + " @" + person + "?" })
+      return await beginOpenId(db, { action: "manage", operation, sessionId: account.sessionId, title: adminVerb(action) + " @" + person + "?" })
         .catch(() => null) ?? unavailable()
     }
     if (account && action === "password") {
@@ -142,7 +152,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
     const person = action === "redeem"
       ? await redeemLocalCode(db, input.code ?? "", handle, input.displayName ?? "", password)
       : await verifyLocalPassword(db, account?.handle ?? handle, password)
-    if (!person || (account && person.id !== account.id)) return browserProblem(401, messages.invalid_credentials!)
+    if (!person || (account && person.id !== account.id)) return browserProblem(401, invalidCredentials)
     failures.delete(key)
     if ((!account || action === "duration") && validDuration(duration)) {
       const secret = await issueBrowserSession(db, person, duration, account?.sessionId)
@@ -158,6 +168,6 @@ export const POST: APIRoute = async ({ request, locals }) => {
     return await administer(account, { action, target, handle, previous: input.previous, assignee: input.assignee })
   } catch (error) {
     if (!(error instanceof LocalAccountError)) throw error
-    return browserProblem(400, messages[error.code] ?? "That change is unavailable. Check your access and try again.")
+    return browserProblem(400, messages.get(error.code) ?? "That change is unavailable. Check your access and try again.")
   }
 }
