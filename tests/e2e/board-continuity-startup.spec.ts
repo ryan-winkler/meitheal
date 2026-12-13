@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { chmod, copyFile, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { chmod, copyFile, link, stat, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { spawnSync } from "node:child_process"
@@ -131,16 +131,32 @@ test("packaged migrator enrolls before separate server startup and retains the e
   try {
     const database = join(work, "packaged.db")
     const marker = join(work, "grants.json")
-    const result = spawnSync(process.execPath, ["scripts/migrate.mjs"], {
+    const migrate = () => spawnSync(process.execPath, ["scripts/migrate.mjs"], {
       cwd: resolve(import.meta.dirname, "../../apps/web"),
       env: { ...process.env, MEITHEAL_DB_URL: "file:" + database, MEITHEAL_BOARD_GRANT_PATH: marker },
       encoding: "utf8",
     })
+    const result = migrate()
     expect(result.status, result.stderr).toBe(0)
-    const published = JSON.parse(await readFile(marker, "utf8")).epoch
+    const bytes = await readFile(marker, "utf8")
+    const published = JSON.parse(bytes).epoch
+    // A native Supervisor restore can reset private files to mode 0644.
+    await chmod(marker, 0o644)
+    const restarted = migrate()
+    expect(restarted.status, restarted.stderr).toBe(0)
+    expect((await stat(marker)).mode & 0o777).toBe(0o600)
+    expect(await readFile(marker, "utf8")).toBe(bytes)
     const db = await start(database, marker)
     expect(await currentBoardGrantRevision(db)).toBe(published)
     db.close()
+
+    const alias = join(work, "unrelated.json")
+    await link(marker, alias)
+    await chmod(alias, 0o644)
+    const refused = migrate()
+    expect(refused.status).not.toBe(0)
+    expect(refused.stderr).toContain("Cannot secure the restored Board marker")
+    expect((await stat(alias)).mode & 0o777).toBe(0o644)
   } finally { await rm(work, { recursive: true, force: true }) }
 })
 
