@@ -1670,13 +1670,15 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
                 taskReactions.replaceChildren()
                 mountReactions(taskReactions, `/api/tasks/${encodeURIComponent(taskId)}/reactions`, signal, taskId)
               }
-              const read = async (target: string | null) => {
+              const target = signal === modalSignal ? commentTarget : null
+              const read = async () => {
+                byId("td-comment-link-status")?.replaceChildren()
                 if (commentButton) commentButton.disabled = true
                 await loadComments({ id: taskId, ticket_key: currentTicketKey }, signal, target)
                 if (commentButton && canComment(taskId, signal) && byId("td-retry-comments")?.hidden) commentButton.disabled = false
               }
-              byId("td-retry-comments")?.addEventListener("click", () => read(null), { signal })
-              void read(signal === modalSignal ? commentTarget : null)
+              byId("td-retry-comments")?.addEventListener("click", read, { signal })
+              void read()
             }
 
             // Load comments for the current task.
