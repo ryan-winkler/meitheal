@@ -33,7 +33,7 @@ async function main() {
     const applied = await withStartupWriteTransaction(client, async tx => {
       await checkInstallation(tx, launch)
       const result = await applyStartupBoardSchema(client, tx)
-      await checkInstallation(tx, launch, { enroll: true })
+      if (!result.pending.length) await checkInstallation(tx, launch, { enroll: true })
       initialRevision = result.revision
       return result
     })

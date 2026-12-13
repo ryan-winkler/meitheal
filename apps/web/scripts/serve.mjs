@@ -96,14 +96,14 @@ async function prepareDatabase() {
   }
   const client = await openDatabaseForStartup(url, { readOnly: migrated, markerPath: process.env.MEITHEAL_BOARD_GRANT_PATH })
   try {
-    await checkInstallation(client, launch, { required: migrated && !!launch })
     if (!migrated) {
+      await checkInstallation(client, launch)
       await autoBackupDb(client)
       let initialRevision = null
       await withStartupWriteTransaction(client, async tx => {
         await checkInstallation(tx, launch)
         const result = await applyStartupBoardSchema(client, tx)
-        await checkInstallation(tx, launch, { enroll: true })
+        if (!result.pending.length) await checkInstallation(tx, launch, { enroll: true })
         initialRevision = result.revision
       })
       await finalizeStartupBoardGrant(client, initialRevision)
@@ -112,7 +112,10 @@ async function prepareDatabase() {
     }
     const tx = await client.transaction("read")
     try {
-      await validateStartupTaskSchema(tx, { allowPending: true })
+      // A locked pre-0016 volume has no work installation ID yet. Keep
+      // diagnostics available without admitting it as an enrolled database.
+      const { ordinaryReady } = await validateStartupTaskSchema(tx, { allowPending: true })
+      await checkInstallation(tx, launch, { required: ordinaryReady && !!launch })
     } finally {
       tx.close()
     }

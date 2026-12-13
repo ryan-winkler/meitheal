@@ -210,7 +210,7 @@ async function initializeSchema(url: string, backupState: { attempted: boolean }
     await withStartupWriteTransaction(client, async tx => {
       await checkInstallation(tx, launch)
       const result = await applyStartupBoardSchema(client, tx, initializeRuntimeTables)
-      await checkInstallation(tx, launch, { enroll: true })
+      if (!result.pending.length) await checkInstallation(tx, launch, { enroll: true })
       initialRevision = result.revision
     })
     await finalizeStartupBoardGrant(client, initialRevision)

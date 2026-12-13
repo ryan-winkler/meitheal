@@ -1,10 +1,12 @@
 import { spawnSync } from "node:child_process"
+import { createHash } from "node:crypto"
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { fileURLToPath } from "node:url"
 import { expect, test } from "@playwright/test"
+import { enrollLegacyContinuity } from "../../apps/web/scripts/enroll-legacy-continuity.mjs"
 
 const web = fileURLToPath(new URL("../../apps/web/", import.meta.url))
 const standalone = { MEITHEAL_MODE: "standalone", MEITHEAL_ORIGIN: "https://home.example" }
@@ -32,6 +34,7 @@ function fixture() {
   `)
   return {
     db,
+    markerPath: join(root, "journal"),
     migrate(options: Record<string, string>, code = 0, check = false) {
       const result = spawnSync(process.execPath, ["--import", preload, "scripts/migrate.mjs", ...(check ? ["--check"] : [])], {
         cwd: web, encoding: "utf8", timeout: 8000, env: {
@@ -40,10 +43,60 @@ function fixture() {
       })
       expect(result.status, result.stderr).toBe(code)
       expect(result.stderr).not.toContain(ha.SUPERVISOR_TOKEN)
+      return result.stdout
     },
     close() { rmSync(root, { recursive: true, force: true }) },
   }
 }
+
+test("locked legacy App survives a restart and binds only on a verified launch after offline enrollment", async () => {
+  const f = fixture()
+  const custodyDirectory = mkdtempSync(join(tmpdir(), "meitheal-mode-custody-"))
+  const hash = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex")
+  try {
+    // An existing empty file cannot acquire first-installation authority.
+    writeFileSync(f.db, "")
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(f.migrate(ha)).toContain("pending: 0016_ordinary_boards.mjs")
+      expect(existsSync(f.markerPath)).toBe(false)
+    }
+    f.migrate(ha, 1, true)
+    const bytes = readFileSync(f.db)
+    const archivePath = join(custodyDirectory, "checkpoint.archive")
+    const manifestPath = join(custodyDirectory, "manifest.json")
+    const identity = {
+      installationId: "synthetic-installation", appSlug: "local_meitheal_canary",
+      image: "ghcr.io/example/meitheal@sha256:" + "a".repeat(64), source: "b".repeat(40),
+    }
+    const checkpointId = "current-checkpoint"
+    const manifest = JSON.stringify({
+      kind: "meitheal-current-legacy-checkpoint-v1", checkpointId, ...identity, archiveSha256: hash(bytes),
+      databaseFamily: { database: hash(bytes), wal: null, shm: null, journal: null },
+    })
+    writeFileSync(archivePath, bytes, { mode: 0o600 })
+    writeFileSync(manifestPath, manifest, { mode: 0o600 })
+    writeFileSync(join(custodyDirectory, "current.json"), JSON.stringify({
+      kind: "meitheal-current-continuity-attestation-v1", checkpointId, ...identity, manifestSha256: hash(manifest),
+      state: "current", coreOwnerVerified: true, appStopped: true, noNewerGrantOrLifecycleChange: true,
+      verificationId: "external-current-observation",
+    }), { mode: 0o600 })
+    const admitted = await enrollLegacyContinuity({
+      database: f.db, markerPath: f.markerPath, custodyDirectory, manifestPath, archivePath, ...identity,
+    })
+    expect(admitted.status).toBe("enrolled")
+    f.migrate({ ...ha, STATUS: "401" }, 1)
+    expect(f.migrate(ha)).toContain("Applied migration: 0020_local_accounts.mjs")
+    f.migrate(ha, 0, true)
+    const db = new DatabaseSync(f.db, { readOnly: true })
+    try {
+      expect(db.prepare("SELECT mode,authority FROM auth_installation").get()).toEqual({ mode: "ha", authority: identity.appSlug })
+      expect(db.prepare("SELECT revision FROM board_access_epoch").get()).toEqual({ revision: admitted.revision })
+    } finally { db.close() }
+  } finally {
+    rmSync(custodyDirectory, { recursive: true, force: true })
+    f.close()
+  }
+})
 
 test("missing and inconsistent launch proofs fail before creating a database", () => {
   const f = fixture()

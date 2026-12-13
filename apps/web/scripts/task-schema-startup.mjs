@@ -139,6 +139,7 @@ export async function validateStartupTaskSchema(tx, { allowPending = false } = {
     ].filter(Boolean)
     if (pending.length) throw new Error(`Pending migrations: ${pending.join(", ")}`)
   }
+  return { ordinaryReady }
 }
 
 /**
@@ -241,6 +242,8 @@ export async function applyStartupBoardSchema(client, tx, prepareRuntime, { oper
   if (await applyCustomBoardKeysMigration(tx)) applied.push(CUSTOM_BOARD_KEYS_MIGRATION)
   if (await applyTaskExperienceMigration(tx)) applied.push(TASK_EXPERIENCE_MIGRATION)
   if (await applyBoardBookmarksMigration(tx)) applied.push(BOARD_BOOKMARKS_MIGRATION)
-  if (await applyLocalAccountsMigration(tx)) applied.push(LOCAL_ACCOUNTS_MIGRATION)
+  // The stopped continuity helper has no live launch authority. Leave 0020
+  // and its installation binding for the same writer on the next launch.
+  if (!operatorAdmission && await applyLocalAccountsMigration(tx)) applied.push(LOCAL_ACCOUNTS_MIGRATION)
   return { applied, state: "ready", pending: [], revision: transition.revision }
 }
