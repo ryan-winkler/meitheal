@@ -189,8 +189,11 @@ async function executeOperation(op: PendingSyncOperation, signal: AbortSignal): 
       headers, ...(op.operation === "delete" ? {} : { body: op.payload }),
       signal: AbortSignal.any([signal, controller.signal]), cache: "no-store", redirect: "error", mode: "same-origin",
     }
-    if (op.operation === "create") return await fetch("/api/tasks", options)
-    return await fetch(`/api/tasks/${encodeURIComponent(op.entityId)}`, options)
+    // Pin the origin independently of any document base. The ingress wrapper
+    // prefixes same-origin Request objects before the browser sends them.
+    const endpoint = new URL("/api/tasks", window.location.origin)
+    if (op.operation !== "create") endpoint.pathname += "/" + encodeURIComponent(op.entityId)
+    return await window.fetch(new Request(endpoint), options)
   } finally { clearTimeout(timeout) }
 }
 
