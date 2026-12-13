@@ -514,7 +514,14 @@ test("pressing lowercase c on a grouped board collapses and expands swimlanes wi
     })
     const navigations = () => page.evaluate(() => (window as typeof window & { __cNavigations?: number }).__cNavigations)
 
-    await page.locator(`[data-task-id="${firstId}"] .card-open-btn`).focus()
+    const entry = page.locator(`[data-task-id="${firstId}"] .card-open-btn`)
+    await entry.focus()
+    for (const key of ["n", "c"]) {
+      await entry.dispatchEvent("keydown", { key, repeat: true, bubbles: true, cancelable: true })
+      await expect(page.locator("#new-task-overlay, #workspace-quick-add.show, .kanban-inline-add").filter({ visible: true })).toHaveCount(0)
+      await expect(page.locator(".swimlane-group.swimlane-collapsed")).toHaveCount(0)
+      expect(await navigations()).toBe(0)
+    }
     await page.keyboard.press("c")
     expect(await navigations()).toBe(0)
     await expect(page.locator(".swimlane-group:not([hidden]):not(.swimlane-collapsed)")).toHaveCount(0)

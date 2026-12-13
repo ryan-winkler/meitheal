@@ -28,13 +28,14 @@ export function initKeyboardAndSearch(signal: AbortSignal): void {
   // Keep single-letter shortcuts inside the board, away from forms and dialogs.
   board.addEventListener("keydown", (e) => {
     const target = e.target as HTMLElement
-    if (e.defaultPrevented || e.isComposing || e.repeat || e.ctrlKey || e.altKey || e.metaKey ||
+    if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.altKey || e.metaKey ||
         target.closest("input, textarea, select, [contenteditable]")) return
     if (!singleKeyShortcutsEnabled()) return
 
-    // N = open quick-add in first visible column
+    // Consume repeats of Board actions before they reach the global shortcuts.
     if (e.key === "n" || e.key === "N") {
       e.preventDefault()
+      if (e.repeat) return
       const column = target.closest(".kanban-column")
       column?.querySelector<HTMLButtonElement>(".kanban-column > .kanban-add-btn")?.click()
     }
@@ -45,6 +46,7 @@ export function initKeyboardAndSearch(signal: AbortSignal): void {
       // Without swimlanes, leave the key to the global shortcut instead of swallowing it.
       if (toggles.length === 0) return
       e.preventDefault()
+      if (e.repeat) return
       // Determine action: if most are open, collapse all; else expand all
       const openCount = board.querySelectorAll(".swimlane-group:not([hidden]):not(.swimlane-collapsed)").length
       const shouldCollapse = openCount > toggles.length / 2
