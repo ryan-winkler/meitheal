@@ -1413,9 +1413,9 @@ coreTest("verified members receive durable receipts and queue APIs fail closed",
     const agent = { authorization: `Bearer ${token}` }
     expect((await api.get(at("/api/feedback"), { headers: { ...admin, ...agent } })).status()).toBe(403)
     expect((await api.post(at("/api/export/database.sqlite"), { headers: { ...admin, ...agent } })).status()).toBe(403)
-    const tools = await api.post(at("/api/mcp"), {
-      headers: { ...agent, origin }, data: { jsonrpc: "2.0", id: 1, method: "tools/list" },
-    })
+    const listTools = { headers: { ...agent, origin }, data: { jsonrpc: "2.0", id: 1, method: "tools/list" } }
+    expect((await api.post(at("/api/mcp"), listTools)).status()).toBe(403)
+    const tools = await api.post(origin + "/api/mcp", listTools)
     expect(tools.status(), await tools.text()).toBe(200)
     const catalog = (await tools.json()).result.tools as { name: string }[]
     expect(catalog.some(tool => tool.name === "createTask")).toBe(true)
