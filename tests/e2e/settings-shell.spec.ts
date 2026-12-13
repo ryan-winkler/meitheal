@@ -98,6 +98,18 @@ test.describe("Settings Shell", () => {
     )
   })
 
+  test("report a problem opens the Help card without leaving Settings", async ({ page }) => {
+    await openSettings(page)
+    const search = await openSettingsSearch(page)
+    const input = search.getByRole("combobox")
+    await input.fill("report a problem")
+    await expect(search.locator(".search-hub-item.is-selected .search-hub-item-title")).toHaveText("Help & Support")
+    await input.press("Enter")
+    await expect(page).toHaveURL(/#help-support-card$/)
+    await expect(page.locator("#help-support-card")).toBeFocused()
+    await expect(page.getByRole("link", { name: "Report a problem", exact: true })).toBeVisible()
+  })
+
   test("dismissing Settings search resets the query and restores launcher focus", async ({ page }) => {
     await openSettings(page)
     const search = await openSettingsSearch(page)

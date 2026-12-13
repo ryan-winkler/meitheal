@@ -464,23 +464,25 @@ const aboutDocs = await readRepoAboutDocs()
         ><Icon name="file-text" size={14} sprite={true} /> <span>{t("settings.help_readme", locale)}</span></a
       >
       <a
-        href="https://github.com/ryan-winkler/meitheal/blob/main/docs/index.md"
+        href="https://github.com/ryan-winkler/meitheal/blob/dev/docs/index.md"
         target="_blank"
         rel="noopener noreferrer"
         class="btn btn-secondary settings-link"
         ><Icon name="book" size={14} sprite={true} /> <span>{t("settings.help_guides", locale)}</span></a
       >
       <a
-        href="https://github.com/ryan-winkler/meitheal/blob/main/CHANGELOG.md"
+        href="https://github.com/ryan-winkler/meitheal/blob/dev/CHANGELOG.md"
         target="_blank"
         rel="noopener noreferrer"
         class="btn btn-secondary settings-link"
         ><Icon name="clipboard-list" size={14} sprite={true} /> <span>{t("settings.help_changelog", locale)}</span></a
       >
     </SettingsActionRow>
+    <p id="public-report-help" class="mt-3 mb-0">{t("settings.help_public_report", locale)}</p>
     <SettingsActionRow class="mt-2">
       <a
-        href="https://github.com/ryan-winkler/meitheal/issues/new/choose"
+        aria-describedby="public-report-help"
+        href="https://github.com/ryan-winkler/meitheal-ha-addon/issues/new/choose"
         target="_blank"
         rel="noopener noreferrer"
         class="btn btn-secondary settings-link"
@@ -502,7 +504,7 @@ const aboutDocs = await readRepoAboutDocs()
       >
     </SettingsActionRow>
     <p class="mt-3 mb-0">
-      <a class="settings-security-link" href="mailto:hi@meitheal.io">
+      <a class="settings-security-link" href="mailto:hi@ryanw.eu">
         {t("settings.help_private_security", locale)}
       </a>
     </p>

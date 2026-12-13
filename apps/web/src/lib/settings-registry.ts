@@ -588,6 +588,13 @@ export const SETTINGS_FIELDS: SettingsFieldDescriptor[] = [
     keywords: ["companion", "url handler", "x-callback", "deeplink", "mobile app"],
   },
   {
+    id: "field-help",
+    label: "Help & Support",
+    anchorId: "help-support-card",
+    sectionId: "app-pwa-settings",
+    keywords: ["report a problem", "feedback", "bug", "guides", "issues", "private security report", "cabhair", "tuairiscigh fadhb"],
+  },
+  {
     id: "field-about-sponsors",
     label: "About & Sponsors",
     anchorId: "about-meitheal-card",
