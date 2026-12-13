@@ -193,7 +193,7 @@ const boardCustomFields = policy ? await readBoardCustomFieldDefs(getPersistence
                   <Icon name="alert-triangle" size={16} sprite />
                   <div>
                     <strong>Changing this key may break historical links.</strong>
-                    <p>Every ticket on this Board updates to the new prefix (for example <code>{view.board.ticketPrefix}-30</code>). Saved bookmarks, shared URLs, and external automations or webhooks referencing the old key may stop working. Search updates immediately.</p>
+                    <p>Tickets keep their numbers. Existing Board and ticket links stay valid for people with access. The old key stays reserved for this Board. Update automations and webhooks to use the new key.</p>
                   </div>
                 </div>
                 <p role="status" aria-live="polite" data-board-feedback class="board-feedback"></p>

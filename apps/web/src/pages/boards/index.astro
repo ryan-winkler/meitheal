@@ -130,7 +130,7 @@ if (directory) { try { await assertBoardDirectoryCurrent(directory) } catch(erro
                         <Icon name="layout-kanban" size={18} sprite />
                       </span>
                       <span class="board-card-titles">
-                        <a class="board-name" href={`/boards/${encodeURIComponent(board.id)}`} data-astro-prefetch="hover">{board.name}</a>
+                        <a class="board-name" href={`/boards/${encodeURIComponent(board.ticketPrefix)}`} data-astro-prefetch="hover">{board.name}</a>
                         <span class="board-card-meta">
                           <code class="board-key-code" title={`Ticket prefix: ${board.ticketPrefix}-1`}>{board.ticketPrefix}</code>
                           <span class:list={["board-role-badge", isArchived ? "board-role-badge--muted" : `board-role-badge--${board.role}`]}>
@@ -162,7 +162,7 @@ if (directory) { try { await assertBoardDirectoryCurrent(directory) } catch(erro
                   </p>
 
                   <nav class="board-card-footer" aria-label={`${board.name} workspace`}>
-                    <a href={`/boards/${encodeURIComponent(board.id)}`} class="board-card-link board-card-link--primary">
+                    <a href={`/boards/${encodeURIComponent(board.ticketPrefix)}`} class="board-card-link board-card-link--primary">
                       <Icon name="checkbox" size={15} sprite />
                       <span>Open {label("task", true).toLowerCase()}</span>
                     </a>
@@ -176,6 +176,9 @@ if (directory) { try { await assertBoardDirectoryCurrent(directory) } catch(erro
                       <Icon name="eisenhower" size={15} sprite />
                       <span>{label("planning", false)}</span>
                     </a>
+                    <button type="button" class="board-action-icon" data-copy-board={board.ticketPrefix} title="Copy Board link" aria-label={`Copy link to ${board.name}`}>
+                      <Icon name="link" size={16} sprite />
+                    </button>
                     {board.role === "owner" && (
                       <a href={`/boards/${encodeURIComponent(board.id)}?view=groups#settings`} class="board-card-link board-card-link--icon" title={`${board.name} settings`} aria-label={`${board.name} settings`}>
                         <Icon name="settings" size={15} sprite />
@@ -183,6 +186,7 @@ if (directory) { try { await assertBoardDirectoryCurrent(directory) } catch(erro
                       </a>
                     )}
                   </nav>
+                  <input hidden readonly data-board-link-value class="form-control" aria-label={`Link to ${board.name}`} />
                 </article>
               )
             })}

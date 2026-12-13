@@ -6,6 +6,7 @@ import { enhanceDescriptionEditor, renderMarkdownPreviewInto } from "./task-desc
 import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
         import { askAIForTask } from "@domains/ai/ai-context-service";
         import { createClientLogger } from "@lib/client-logger";
+        import { shareWorkLink } from "@lib/work-link"
         import { copyToClipboard } from "@lib/clipboard"
         import { singleKeyShortcutsEnabled } from "@lib/single-key-shortcuts"
         import {
@@ -2682,7 +2683,12 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
         byId("td-copy-link")?.addEventListener("click", async () => {
           if (!currentTaskId) return
           const taskId = currentTaskId
-          const link = buildTaskPermalink(currentTicketKey ?? taskId)
+          const link = await shareWorkLink(taskDetailPath(currentTicketKey ?? taskId), __signal)
+          if (__signal.aborted || currentTaskId !== taskId) return
+          if (!link) {
+            showToast("Open Meitheal in Home Assistant and try copying the link again.", "error")
+            return
+          }
           const copied = await copyToClipboard(link)
           if (__signal.aborted || currentTaskId !== taskId) return
           if (copied) {

@@ -11,7 +11,7 @@ import {
   type VerifiedPrincipal,
   type WorkOperation
 } from "@domains/tasks/board-scope"
-import { ensureSchema, getPersistenceClient, listSharedGoals } from "@domains/tasks"
+import { boardBookmarkId, ensureSchema, getPersistenceClient, listSharedGoals, TaskRepository, ticketBookmark } from "@domains/tasks"
 import { boardSessionProof } from "./named-board-request"
 import { canManageSystemSettings } from "./settings-security"
 import { verifiedIngressUser } from "./verified-ingress-user"
@@ -25,6 +25,8 @@ type RecordScope = {
 type RequestScopeOptions = {
   operation: WorkOperation
   boardId?: string | undefined
+  boardPath?: string | undefined
+  ticketPage?: boolean
   record?: RecordScope | undefined
   write?: boolean
 }
@@ -247,7 +249,7 @@ async function captureDefault(principal: VerifiedPrincipal): Promise<string | nu
 export async function resolveBoardRequestScope(
   context: RequestContext,
   options: RequestScopeOptions
-): Promise<ScopeResult> {
+): Promise<ScopeResult & { currentTicket?: string }> {
   await ensureSchema()
   const selected = selector(context.request, options.boardId)
   if (!selected.ok) return { ok: false, errorCode: "unavailable" }
@@ -257,8 +259,20 @@ export async function resolveBoardRequestScope(
   )
   if (!principal) return { ok: false, errorCode: "denied" }
   let boardId = selected.id
+  const db = getPersistenceClient()
+  if (options.boardPath !== undefined) {
+    const target = await boardBookmarkId(db, options.boardPath)
+    if (!target || (boardId && boardId !== target)) return { ok: false, errorCode: "unavailable" }
+    boardId = target
+  }
+  let previousTicket: { id: string, key: string } | undefined
   if (options.record) {
-    const actual = await recordBoard(options.record)
+    const key = options.ticketPage ? normalizeTaskLocatorKey(options.record.id) : null
+    const match = key ? await ticketBookmark(db, options.record.id, key) : null
+    const actual = key ? match?.boardId : await recordBoard(options.record)
+    if (match?.currentKey && match.id !== options.record.id && match.currentKey !== key) {
+      previousTicket = { id: match.id, key: match.currentKey }
+    }
     if (!actual) return { ok: false, errorCode: "unavailable" }
     if (boardId && boardId !== actual) {
       // Only an explicitly selected receiving Board may expose a shared Goal.
@@ -287,9 +301,10 @@ export async function resolveBoardRequestScope(
   }
   boardId ??= (await captureDefault(principal)) ?? undefined
   if (!boardId) return { ok: false, errorCode: "unavailable" }
-  return new BoardAccessService(getPersistenceClient()).resolve(
-    principal,
-    boardId,
-    options.operation
-  )
+  const result = await new BoardAccessService(db).resolve(principal, boardId, options.operation)
+  if (!result.ok || !previousTicket) return result
+  // Only disclose a new address for the same, currently readable ticket.
+  const current = await new TaskRepository(db, result.scope).resolveTaskId(previousTicket.key)
+  if (current?.id !== previousTicket.id) return { ok: false, errorCode: "unavailable" }
+  return { ...result, currentTicket: previousTicket.key }
 }

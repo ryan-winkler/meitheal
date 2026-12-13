@@ -30,7 +30,9 @@ export async function resolveBoardPageScope(context: Pick<APIContext, "request" 
   const resources = { areas: "area", projects: "project", goals: "goal", task: "task", tickets: "task" } as const
   const result = await resolveBoardRequestScope(context, {
     operation: { resource: "task", action: "read" },
-    ...(options.boardId || boardMatch ? { boardId: options.boardId ?? decodeURIComponent(boardMatch![1]!) } : {}),
+    ...(boardMatch ? { boardPath: decodeURIComponent(boardMatch[1]!) } : {}),
+    ...(options.boardId ? { boardId: options.boardId } : {}),
+    ticketPage: recordMatch?.[1] === "tickets",
     ...(options.record ? { record: options.record } : recordMatch ? {
       record: { resource: resources[recordMatch[1] as keyof typeof resources], id: decodeURIComponent(recordMatch[2]!) },
     } : {}),

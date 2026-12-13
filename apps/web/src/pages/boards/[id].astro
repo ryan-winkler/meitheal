@@ -5,12 +5,12 @@ import { boardScopeErrorResponse, boardScopeResponse, resolveBoardPageScope } fr
 import { readBoardWorkspaceSelection, readBoardPlanningSection } from "../../lib/board-workspace"
 
 Astro.response.headers.set("Cache-Control", "private, no-store")
-const boardId = Astro.params.id!
 const selection = readBoardWorkspaceSelection(Astro.url.searchParams)
 const record = selection.projectId ? { resource: "project" as const, id: selection.projectId }
   : selection.areaId ? { resource: "area" as const, id: selection.areaId } : undefined
-const resolved = await resolveBoardPageScope(Astro, { boardId, ...(record ? { record } : {}) })
+const resolved = await resolveBoardPageScope(Astro, record ? { record } : {})
 if (!resolved.ok) return boardScopeResponse(resolved.errorCode)
+const boardId = resolved.scope.boardId
 if (selection.projectId && selection.areaId) {
   try {
     const project = await new HierarchyRepository(getPersistenceClient(), resolved.scope).findProjectById(selection.projectId)

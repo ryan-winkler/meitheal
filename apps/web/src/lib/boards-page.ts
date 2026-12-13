@@ -1,4 +1,6 @@
 import { currentTaskApiContext } from "./task-api"
+import { copyToClipboard } from "./clipboard"
+import { shareWorkLink } from "./work-link"
 import { browserUuid } from "./browser-uuid"
 import { confirmDialog, type ConfirmOptions } from "./confirm-dialog"
 import { safeIngressHref, syncIngressDestination } from "./ingress-navigation"
@@ -298,6 +300,28 @@ export function bindBoardPage(signal: AbortSignal, host?: HTMLElement) {
     return { status: response.status, data }
   }
 
+  for (const button of root.querySelectorAll<HTMLButtonElement>("[data-copy-board]")) {
+    button.addEventListener("click", async () => {
+      if (expired || !root.isConnected) return
+      const link = await shareWorkLink(`/boards/${encodeURIComponent(button.dataset.copyBoard!)}`, signal)
+      if (signal.aborted || expired || !root.isConnected) return
+      if (!link) {
+        showToast("Open Meitheal in Home Assistant and try copying the link again.", "error")
+        return
+      }
+      const copied = await copyToClipboard(link)
+      if (signal.aborted || expired || !root.isConnected) return
+      const field = button.closest("[data-board-card]")?.querySelector<HTMLInputElement>("[data-board-link-value]")
+      if (field) field.hidden = copied
+      if (copied) showToast("Board link copied", "success")
+      else if (field) {
+        field.value = link
+        field.focus()
+        field.select()
+      }
+    }, { signal })
+  }
+
   const fragment = location.hash.slice(1)
   const initialSection = document.getElementById(fragment)
   if (initialSection instanceof HTMLDetailsElement) initialSection.open = true
@@ -443,7 +467,7 @@ export function bindBoardPage(signal: AbortSignal, host?: HTMLElement) {
           }
           const approved = await confirmBoard({
             title: "Change Board key?",
-            message: `Changing the Board key from ${previous} to ${checked.key} will rewrite every ticket number on this Board (for example ${previous}-30 becomes ${checked.key}-30). Saved links, bookmarks, and external automations using ${previous}-* may stop working. Continue?`,
+            message: `Tickets keep their numbers. For example, ${previous}-30 becomes ${checked.key}-30. Existing Board and ticket bookmarks will still open. Update automations that use ${previous}. Continue?`,
             confirmText: `Change to ${checked.key}`,
             variant: "danger",
           })
