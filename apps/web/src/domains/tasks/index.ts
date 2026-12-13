@@ -1,4 +1,5 @@
 /** Public task persistence and board-availability operations used across contexts. */
+export { boardBookmarkId, ticketBookmark } from "./persistence/board-bookmarks"
 export { BoardAccessService, validateBoardFeature, validateBoardPlacement } from "./board-access-service"
 export {
   createBoardAgentCredential,

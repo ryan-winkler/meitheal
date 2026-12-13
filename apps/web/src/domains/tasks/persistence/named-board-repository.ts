@@ -22,6 +22,7 @@ import {
   isNamedBoardPreset,
   type NamedBoardPreset
 } from "../named-board-presets"
+import { boardKeyTaken } from "./board-bookmarks"
 import { suggestBoardKey, validateBoardKey } from "../board-key"
 
 export type BoardActor = { kind: VerifiedPrincipal["kind"]; id: string }
@@ -148,11 +149,7 @@ export class NamedBoardRepository {
         if (!principalProof(owner)) throw new Error("Current Board creator proof expired")
         let resolvedPrefix = validatedKey
         if (resolvedPrefix) {
-          const { rows: existing } = await tx.execute({
-            sql: "SELECT 1 FROM task_boards WHERE UPPER(ticket_prefix) = ? LIMIT 1",
-            args: [resolvedPrefix]
-          })
-          if (existing.length > 0) return { unchanged: "duplicate-key" as const }
+          if (await boardKeyTaken(tx, resolvedPrefix, boardId)) return { unchanged: "duplicate-key" as const }
         } else {
           const base = suggestBoardKey(name)
           const candidates = [base]
@@ -160,16 +157,15 @@ export class NamedBoardRepository {
             candidates.push(`${base.slice(0, 9)}${suffix}`)
           }
           for (const candidate of candidates) {
-            const { rows: existing } = await tx.execute({
-              sql: "SELECT 1 FROM task_boards WHERE UPPER(ticket_prefix) = ? LIMIT 1",
-              args: [candidate]
-            })
-            if (existing.length === 0) {
+            if (!await boardKeyTaken(tx, candidate, boardId)) {
               resolvedPrefix = candidate
               break
             }
           }
-          resolvedPrefix ??= boardTicketPrefix()
+          if (!resolvedPrefix) {
+            resolvedPrefix = boardTicketPrefix()
+            if (await boardKeyTaken(tx, resolvedPrefix, boardId)) return { unchanged: "duplicate-key" as const }
+          }
         }
         const now = Date.now()
         await tx.batch([
@@ -275,11 +271,7 @@ export class NamedBoardRepository {
         if (!owner) return { unchanged: "unavailable" as const }
         if (owner.revision !== expected) return { unchanged: "stale" as const }
         if (owner.ticketPrefix.toUpperCase() === nextPrefix) return { unchanged: "saved" as const }
-        const { rows: conflicts } = await tx.execute({
-          sql: "SELECT 1 FROM task_boards WHERE id <> ? AND UPPER(ticket_prefix) = ? LIMIT 1",
-          args: [id, nextPrefix]
-        })
-        if (conflicts.length > 0) return { unchanged: "duplicate-key" as const }
+        if (await boardKeyTaken(tx, nextPrefix, id)) return { unchanged: "duplicate-key" as const }
         const {
           rows: [boardRow]
         } = await tx.execute({

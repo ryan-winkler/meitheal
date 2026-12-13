@@ -81,9 +81,10 @@ export async function validateTaskBoardTicketAllocator(db) {
     }
   }
 
+  // validateTaskBoardStorage checks the version-specific prefix. The counter belongs to the immutable ID.
   const { rows: [household] } = await db.execute(`${householdTicketEvidence} SELECT
     typeof(ticket_high_water) = 'integer' AND ticket_high_water BETWEEN 0 AND ${maxTicketNumber} AS valid,
     ticket_high_water < (SELECT value FROM ticket_floor) AS behind
-    FROM main.task_boards WHERE id = 'household' AND ticket_prefix = 'MTH'`)
+    FROM main.task_boards WHERE id = 'household'`)
   if (household?.valid !== 1 || household.behind !== 0) throw new Error("Invalid Household ticket high-water mark")
 }

@@ -15,6 +15,7 @@ import {
 import { ORDINARY_BOARD_MIGRATION } from "../../apps/web/drizzle/migrations/0016_ordinary_boards.mjs"
 import { CUSTOM_BOARD_KEYS_MIGRATION } from "../../apps/web/drizzle/migrations/0017_custom_board_keys.mjs"
 import { TASK_EXPERIENCE_MIGRATION } from "../../apps/web/drizzle/migrations/0018_task_experience.mjs"
+import { BOARD_BOOKMARKS_MIGRATION } from "../../apps/web/drizzle/migrations/0019_board_bookmarks.mjs"
 import { enrollCurrentOwnedLegacyFixture } from "../helpers/current-legacy-fixture"
 import { BOARD_LIFECYCLE_MIGRATION } from "../../apps/web/drizzle/migrations/0015_board_lifecycle.mjs"
 import { execFile, fork } from "../helpers/isolated-process"
@@ -529,7 +530,8 @@ for (const lock of ["reader", "writer"]) {
       BOARD_LIFECYCLE_MIGRATION,
       ORDINARY_BOARD_MIGRATION,
       CUSTOM_BOARD_KEYS_MIGRATION,
-      TASK_EXPERIENCE_MIGRATION
+      TASK_EXPERIENCE_MIGRATION,
+      BOARD_BOOKMARKS_MIGRATION
     ].sort())
     expect(ledger.rows.slice(0, predecessorMigrationNames.length).every((row) => row.applied_at === 1)).toBe(true)
     expect((await client.execute("SELECT title FROM tasks")).rows).toEqual([
