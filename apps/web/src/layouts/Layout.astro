@@ -25,6 +25,8 @@ import "../styles/global.css";
 import Confetti from "../components/gamification/Confetti.astro";
 import PomodoroTimer from "../components/pomodoro/PomodoroTimer.astro";
 import { getFeatureFlags } from "../lib/feature-flags";
+import { browserSessionAttributes, browserStreamView } from "@domains/auth"
+import browserLifetime from "../lib/browser-lifetime.js?raw"
 import { ClientRouter } from "astro:transitions";
 import { alternateClientTranslationJson, clientTranslationJson, t } from "../i18n/translations";
 import type { Locale } from "../lib/locale";
@@ -86,7 +88,10 @@ const [featureFlags, aiAssistDisabled, calendarPushPolicy, hasActivePlugins] = a
 const calendarManualPushVisible = shouldShowManualCalendarPush(calendarPushPolicy);
 const organizationState = await readRequestOrganizationLabels(Astro)
 const organizationUser = verifiedIngressUser(Astro.locals)
-const workspaceScope = organizationUser
+const localAccount = Astro.locals.localAccount
+const workspaceScope = localAccount
+  ? createHash("sha256").update("meitheal-browser\0").update(localAccount.installationId).update("\0").update(localAccount.id).digest("hex")
+  : organizationUser
   ? createHash("sha256").update("meitheal-workspace\0").update(organizationUser.id).digest("hex")
   : !Astro.locals.behindIngress && !Astro.locals.agentToken ? "browser" : undefined
 const dashboardEntry = Astro.url.pathname === "/"
@@ -165,7 +170,7 @@ if (!privatePageShell) {
     layoutTaskActions = taskActionHints(result.scope)
     const installationId = await readCachedWorkInstallationId(getPersistenceClient())
     const actorKey = installationId
-      ? createHash("sha256").update(JSON.stringify(["offline-v1", installationId, result.scope.principal.kind, result.scope.principal.id])).digest("hex") : undefined
+      ? createHash("sha256").update(JSON.stringify(["offline-v1", installationId, result.scope.principal.kind, result.scope.principal.id, ...(localAccount ? ["standalone", process.env.MEITHEAL_ORIGIN] : [])])).digest("hex") : undefined
     boardContext = { boardId: result.scope.boardId, session: boardSessionProof(result.scope.principal.id),
       boardName: scopeBoardAccess(result.scope).name, ...(actorKey ? { actorKey } : {}),
     }
@@ -218,6 +223,7 @@ const bottomChromeCacheKey = JSON.stringify([
 const urlNavCtx = readBoardNavigationContext(Astro.url)
 const localsRecord = Astro.locals as unknown as Record<string, unknown>
 const sidebarCacheKey =
+  !localAccount &&
   !privatePageShell &&
   workNavigation &&
   (workNavigation.dailyStreak !== undefined || featureFlags.gamification === false) &&
@@ -245,6 +251,7 @@ const sidebarCacheKey =
 
 const headCacheKey = JSON.stringify([
   "head-v2",
+  Boolean(localAccount),
   title,
   description,
   behindIngress,
@@ -262,8 +269,9 @@ Astro.response.headers.set("X-Content-Type-Options", "nosniff");
 ---
 
 <!doctype html>
-<html lang={locale} dir="ltr" data-workspace-scope={workspaceScope} data-custom-theme-admin={canManageSystemSettings(Astro.request, Astro.locals) ? "" : undefined} data-plugins-active={hasActivePlugins ? "1" : undefined} data-ai-assist-disabled={aiAssistDisabled ? "" : undefined}>
+<html data-stream-view={localAccount && browserStreamView(localAccount)} {...browserSessionAttributes(localAccount)} lang={locale} dir="ltr" data-workspace-scope={workspaceScope} data-custom-theme-admin={canManageSystemSettings(Astro.request, Astro.locals) ? "" : undefined} data-plugins-active={hasActivePlugins ? "1" : undefined} data-ai-assist-disabled={aiAssistDisabled ? "" : undefined}>
   <head>
+    {localAccount && <script is:inline set:html={browserLifetime} />}
     {layoutBoardKey && <meta name="meitheal-board-key" content={layoutBoardKey} />}
     {boardContext && <><meta name="meitheal-work-board" content={boardContext.boardId} /><meta name="meitheal-work-session" content={boardContext.session} /><meta name="meitheal-work-actor" content={boardContext.actorKey} /><meta name="meitheal-work-board-name" content={boardContext.boardName} />{layoutTaskCreate !== undefined && <meta name="meitheal-task-create" content={String(layoutTaskCreate)} />}{layoutTaskActions && <meta name="meitheal-task-actions" content={JSON.stringify(layoutTaskActions)} />}</>}
     <CachedHtmlSlot cacheKey={headCacheKey} asBytes={true}>
@@ -729,7 +737,7 @@ Astro.response.headers.set("X-Content-Type-Options", "nosniff");
     </script>
     </CachedHtmlSlot>
     {!privatePageShell && <meta property="og:url" content={Astro.url.href} />}
-    {!behindIngress && <ClientRouter fallback="swap" />}
+    {!localAccount && !behindIngress && <ClientRouter fallback="swap" />}
     {!privatePageShell && <JsonLd schema={jsonLd ?? {
       "@type": "SoftwareApplication",
       name: "Meitheal",
@@ -873,7 +881,7 @@ Astro.response.headers.set("X-Content-Type-Options", "nosniff");
         id="main-content"
         style="padding: 0 24px 24px;"
       >
-        {dashboardEntry && workspaceScope && (
+        {dashboardEntry && workspaceScope && (!localAccount || localAccount.isAdmin) && (
           <>
             <aside data-setup-invite hidden class="setup-invite" aria-label={t("setup.title", locale)}>
               <a href="/setup" class="btn btn-secondary"><Icon name="settings" size={16} /> {t("setup.open", locale)}</a>
@@ -978,6 +986,24 @@ Astro.response.headers.set("X-Content-Type-Options", "nosniff");
     <!-- Unified Toast & Growler Region (single root mount) -->
     <ToastRegion locale={locale} />
 
+    {!localAccount && workspaceScope && (behindIngress || canManageSystemSettings(Astro.request, Astro.locals)) && (
+      <dialog id="browser-pause" aria-labelledby="browser-pause-title" aria-describedby="browser-pause-message">
+        <h2 id="browser-pause-title">Meitheal paused</h2>
+        <p id="browser-pause-message">Your work is still here. Anyone using this browser can continue and restart the timer.</p>
+        <button type="button" class="btn btn-primary">Continue</button>
+      </dialog>
+    )}
+    <style is:inline>
+      #browser-pause {
+        width: min(26rem, calc(100% - 2rem));
+        padding: 1.5rem;
+        background: var(--bg-card);
+        color: var(--text-primary);
+        border-radius: var(--radius-md);
+      }
+      #browser-pause::backdrop { background: var(--bg-primary); animation: none; }
+    </style>
+
     <script>
       import "@lib/mobile-sidebar-controller"
     </script>
@@ -994,8 +1020,10 @@ Astro.response.headers.set("X-Content-Type-Options", "nosniff");
     <script>
       import "@lib/task-api";
       import { bindBoardPage } from "@lib/boards-page"
+      import { bindBrowserPause } from "@lib/browser-pause"
       import { pageLifecycle } from "@lib/page-lifecycle"
       pageLifecycle.onPageLoad(signal => {
+        bindBrowserPause(signal)
         const root = document.querySelector<HTMLElement>("[data-board-scope-root]")
         if (root) bindBoardPage(signal, root)
         else if (!document.querySelector("[data-board-directory]")) {

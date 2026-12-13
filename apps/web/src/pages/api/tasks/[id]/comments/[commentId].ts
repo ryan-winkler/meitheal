@@ -58,7 +58,7 @@ export const PATCH: APIRoute = withBoardScope({ resource: "task", action: "edit"
   }
 
   try {
-    const prepared = await prepareCommentMentions(content, parsedMentions, locals, request.signal)
+    const prepared = await prepareCommentMentions(content, parsedMentions, locals, request.signal, scope.boardId)
     if (prepared instanceof Response) return prepared
     await ensureSchema()
     const client = getPersistenceClient()

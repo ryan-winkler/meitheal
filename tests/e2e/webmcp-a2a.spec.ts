@@ -116,6 +116,7 @@ test.describe("A2A Route Availability", () => {
       const origin = `http://127.0.0.1:${info.port}`
       const ingress = origin + info.configuredPath
       const cards = ["/.well-known/agent-card.json", "/.well-known/agent.json", "/api/a2a/agent-card"] as const
+      const member = { cookie: "feedback-fixture=member" }
       const adminSession = { origin, cookie: "feedback-fixture=admin" }
       const admin = await currentBoardWriteHeaders(api, "household", adminSession, ingress)
       const enroll = async (...scopes: string[]) => {
@@ -130,7 +131,7 @@ test.describe("A2A Route Availability", () => {
       const authorized = await enroll("a2a:execute", "search:read", "tasks:read")
       const unrelated = await enroll("search:read")
       const call = (path: string, method: string, headers: Record<string, string> = authorized) =>
-        api.fetch(ingress + path, { method, headers, ...(method === "POST" ? { data: {} } : {}) })
+        api.fetch(ingress + path, { method, headers: { ...member, ...headers }, ...(method === "POST" ? { data: {} } : {}) })
       const save = (role: string, value: unknown) => api.put(ingress + "/api/settings", {
         headers: { origin, cookie: `feedback-fixture=${role}` },
         data: { key: "agent-protocols-a2a-enabled", value },
@@ -139,6 +140,7 @@ test.describe("A2A Route Availability", () => {
       expect((await api.get(origin + cards[0])).status()).toBe(403)
       expect((await api.get(origin + cards[0], { headers: authorized })).status()).toBe(200)
       expect((await api.get(origin + cards[0], { headers: unrelated })).status()).toBe(403)
+      expect((await api.get(ingress + cards[0], { headers: authorized })).status()).toBe(403)
       expect((await call(cards[0], "GET", unrelated)).status()).toBe(403)
       expect((await api.post(origin + "/api/a2a/message", {
         headers: { origin, "A2A-Token": "forged" },
@@ -247,11 +249,12 @@ test.describe("MCP Discovery", () => {
       ])
       const origin = `http://127.0.0.1:${info.port}`
       const ingress = origin + info.configuredPath
-      const discovery = await api.get(origin + info.configuredPath + "/.well-known/agent-card.json", { maxRedirects: 0 })
+      const member = { cookie: "feedback-fixture=member" }
+      const discovery = await api.get(ingress + "/.well-known/agent-card.json", { headers: member, maxRedirects: 0 })
       expect(discovery.status()).toBe(200)
       const card = await discovery.json()
       expect(card.documentationUrl).toBe(origin + info.configuredPath + "/openapi.yaml")
-      expect((await api.get(card.documentationUrl)).ok()).toBe(true)
+      expect((await api.get(card.documentationUrl, { headers: member })).ok()).toBe(true)
       const admin = await currentBoardWriteHeaders(api, "household", { origin, cookie: "feedback-fixture=admin" }, ingress)
       const adminPath = ingress + "/api/agent-tokens"
       const issueToken = async (scopes: string[]) => {
@@ -264,12 +267,12 @@ test.describe("MCP Discovery", () => {
         return { authorization: `Bearer ${token}` }
       }
       const send = (headers: Record<string, string>, method: string, params?: Record<string, unknown>) =>
-        api.post(ingress + "/api/mcp", { headers: { origin, ...headers }, data: { jsonrpc: "2.0", id: 1, method, params } })
+        api.post(origin + "/api/mcp", { headers: { origin, ...headers }, data: { jsonrpc: "2.0", id: 1, method, params } })
       const readHeaders = await issueToken(["mcp:execute", "tasks:read", "a2a:execute", "search:read"])
       const writeHeaders = await issueToken(["mcp:execute", "tasks:write"])
       const noMcpHeaders = await issueToken(["tasks:read"])
 
-      const manifest = await api.get(ingress + "/.well-known/mcp.json")
+      const manifest = await api.get(ingress + "/.well-known/mcp.json", { headers: member })
       expect(manifest.status()).toBe(200)
       expect(manifest.headers()["cache-control"]).toBe("no-store")
       expect(await manifest.json()).toMatchObject({
@@ -279,13 +282,13 @@ test.describe("MCP Discovery", () => {
       expect((await api.get(origin + "/.well-known/mcp.json")).status()).toBe(403)
       expect((await api.get(origin + "/.well-known/mcp.json", { headers: readHeaders })).status()).toBe(200)
       expect((await api.get(origin + "/.well-known/mcp.json", { headers: noMcpHeaders })).status()).toBe(403)
-      expect((await api.get(ingress + "/.well-known/mcp.json", { headers: noMcpHeaders })).status()).toBe(403)
+      expect((await api.get(ingress + "/.well-known/mcp.json", { headers: { ...member, ...noMcpHeaders } })).status()).toBe(403)
       expect((await send({}, "tools/list")).status()).toBe(401)
       for (const badHeaders of [
         { origin, "sec-fetch-site": "same-origin", ...readHeaders, "content-type": "text/plain" },
         { origin, ...readHeaders, "content-type": "application/octet-stream" },
       ]) {
-        expect((await api.post(ingress + "/api/mcp", {
+        expect((await api.post(origin + "/api/mcp", {
           headers: badHeaders,
           data: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
         })).status()).toBe(415)
@@ -300,14 +303,14 @@ test.describe("MCP Discovery", () => {
       })
       const negotiated = await send(readHeaders, "initialize", { protocolVersion: "2025-11-25" })
       expect(await negotiated.json()).toMatchObject({ result: { protocolVersion: "2025-11-25" } })
-      const initialized = await api.post(ingress + "/api/mcp", {
+      const initialized = await api.post(origin + "/api/mcp", {
         headers: { origin, ...readHeaders, "mcp-protocol-version": "2025-11-25" },
         data: { jsonrpc: "2.0", method: "notifications/initialized" },
       })
       expect(initialized.status()).toBe(202)
       expect(await initialized.text()).toBe("")
       const probe = (headers: Record<string, string>, method = "GET") =>
-        api.fetch(ingress + "/api/mcp", { method, headers: { origin, ...headers } })
+        api.fetch(origin + "/api/mcp", { method, headers: { origin, ...headers } })
       for (const method of ["GET", "HEAD"]) {
         expect((await probe({}, method)).status()).toBe(401)
         expect((await probe(noMcpHeaders, method)).status()).toBe(403)
@@ -355,7 +358,7 @@ test.describe("MCP Discovery", () => {
         required: expect.arrayContaining(["title"]),
       })
       const people = await api.post(ingress + "/api/comment-people", {
-        headers: { origin, ...readHeaders }, data: { q: "" },
+        headers: { origin, ...member, ...readHeaders }, data: { q: "" },
       })
       expect(people.status()).toBe(403)
       expect(people.headers()["cache-control"]).toBe("private, no-store")
@@ -407,7 +410,7 @@ test.describe("MCP Discovery", () => {
       })
       expect((await save(false, "member")).status()).toBe(403)
       expect((await save(false, "admin")).status()).toBe(200)
-      const hidden = await api.get(ingress + "/.well-known/mcp.json")
+      const hidden = await api.get(ingress + "/.well-known/mcp.json", { headers: member })
       expect(hidden.status()).toBe(404)
       expect(hidden.headers()["cache-control"]).toBe("no-store")
       expect(await hidden.json()).not.toHaveProperty("endpoint")
@@ -417,7 +420,7 @@ test.describe("MCP Discovery", () => {
       expect((await probe(noMcpHeaders)).status()).toBe(403)
       expect((await send(noMcpHeaders, "tools/list")).status()).toBe(403)
       expect((await save("true", "admin")).status()).toBe(200)
-      expect((await api.get(ingress + "/.well-known/mcp.json")).status()).toBe(200)
+      expect((await api.get(ingress + "/.well-known/mcp.json", { headers: member })).status()).toBe(200)
       expect((await send(readHeaders, "tools/list")).status()).toBe(200)
     } finally {
       if (server && server.exitCode === null && server.signalCode === null) {

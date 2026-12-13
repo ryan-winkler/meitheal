@@ -26,10 +26,13 @@ export class IdentityRepository {
   }
 
   /** List custom users (minimal: id, name, color, kind) for merge with HA users */
-  async listCustomUsersMinimal() {
-    const result = await this.client.execute(
-      "SELECT id, name, color, kind FROM custom_users ORDER BY name ASC"
-    )
+  async listCustomUsersMinimal(accountId?: string) {
+    const result = await this.client.execute(accountId ? {
+      sql: `SELECT id, name, color, kind, assignee_id IS NOT NULL AS mine
+        FROM custom_users LEFT JOIN local_assignees ON assignee_id = id AND account_id = ?
+        ORDER BY name ASC`,
+      args: [accountId]
+    } : "SELECT id, name, color, kind FROM custom_users ORDER BY name ASC")
     return result.rows
   }
 

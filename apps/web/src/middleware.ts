@@ -7,7 +7,9 @@ import { organizationRouteAvailable } from "./lib/organization-route-access"
 import type { MiddlewareHandler } from "astro"
 import { resolveAgentRouteAccess } from "@meitheal/domain-auth"
 import { createLogger, defaultRedactionPatterns } from "@meitheal/domain-observability"
-import { buildSecurityHeaders, isCsrfAllowed, resolveIngressContext } from "@domains/auth"
+import { installationMode, standaloneOrigin } from "../scripts/installation-mode.mjs"
+import { admitBrowser, browserProblem } from "./lib/browser-admission"
+import { browserCookie, isLocalSessionActive, buildSecurityHeaders, isCsrfAllowed, resolveIngressContext } from "@domains/auth"
 import { initHAIntegrations } from "@domains/ha"
 import {
   ensureSchema,
@@ -300,7 +302,9 @@ async function handleRequest({ request, locals, routePattern }: Parameters<Middl
   const logPath = participantRoute || pillarApiPath.test(routePattern) ? routePattern : url.pathname
   const requestId = (privateLog ? null : request.headers.get("x-request-id")) ?? crypto.randomUUID();
   locals.requestId = requestId
-  const supervisorMode = Boolean(process.env.SUPERVISOR_TOKEN);
+  const mode = installationMode()
+  const supervisorMode = mode === "ha"
+  const standalone = mode === "standalone"
   const transport = getIngressTransport();
   const { ingressPath, behindIngress, hassUserId, hassDisplayName, hassUserName, hassIsAdmin } = resolveIngressContext(request.headers, transport);
   if (transport) transport.behindIngress = behindIngress;
@@ -458,6 +462,9 @@ async function handleRequest({ request, locals, routePattern }: Parameters<Middl
   locals.agentToken = resolvedAgent ?? undefined
 
   const authenticatedTransport = behindIngress || trustedLocalCaller || resolvedAgent !== null;
+  if (supervisorMode && behindIngress && !hassUserId && !isHealthCheck) {
+    return browserProblem(403, "Reopen Meitheal through your Home Assistant account.")
+  }
   if (supervisorMode && !authenticatedTransport && !isHealthCheck) {
     return apiProblem({
       status: url.pathname.startsWith("/api/") ? 401 : 403,
@@ -522,6 +529,17 @@ async function handleRequest({ request, locals, routePattern }: Parameters<Middl
       extraHeaders: { "cache-control": "private, no-store" } })
   }
 
+  const sessionRoute = routePattern === "/api/auth/session"
+  if (!standalone && (sessionRoute || routePattern === "/sign-in" || routePattern.startsWith("/auth/oidc/"))) return browserProblem(404, "Use the configured sign-in method.")
+  let renewCookie: string | undefined
+  if (standalone && !isHealthCheck && !continuityRequestAllowed(url.pathname, routePattern)) {
+    if (behindIngress) return browserProblem(403, "Use the configured sign-in method.")
+    const access = await admitBrowser(request, url.pathname, routePattern, Boolean(resolvedAgent))
+    if (access instanceof Response) return access
+    if (access.account) locals.localAccount = access.account
+    renewCookie = access.renewCookie
+  }
+
   // Lazy-init only after accepting the caller. Do not block on the HA connection.
   if (databaseAvailable && !continuityLocked) {
     initHAIntegrations().catch(() => {})
@@ -565,7 +583,7 @@ async function handleRequest({ request, locals, routePattern }: Parameters<Middl
   }
 
   const principal = resolvedAgent ? `agent:${resolvedAgent.tokenId}` :
-    hassUserId ? `ha:${hassUserId}` : undefined
+    locals.localAccount ? `local:${locals.localAccount.id}` : hassUserId ? `ha:${hassUserId}` : undefined
   const replayBodySignal = commentRoute && request.headers.has("idempotency-key") ? taskParticipantBodySignal(request) : undefined
   // Recheck the rendered account before processing mention writes or returning a durable receipt.
   const commentMentionWrite = commentRoute && (
@@ -651,6 +669,20 @@ async function handleRequest({ request, locals, routePattern }: Parameters<Middl
     !continuityRequestAllowed(url.pathname, routePattern) &&
     (response.headers.get("content-type") ?? "").includes("text/html"))
 
+  if (standalone) {
+    response.headers.set("cache-control", "private, no-store")
+    // A successful duration change atomically replaces the old browser ID.
+    // The empty redirect carries the replacement cookie. The next GET checks it.
+    const rotated = routePattern === "/auth/oidc/callback" && response.status === 303 &&
+      response.headers.get("location") === "/settings#sign-in"
+    if (locals.localAccount && !sessionRoute && !rotated && !await isLocalSessionActive(getPersistenceClient(), locals.localAccount)) {
+      return browserProblem(401, "Sign in again.")
+    }
+    if (renewCookie && !response.headers.has("set-cookie") && !sessionRoute && !isApiRoute) {
+      response.headers.append("set-cookie", browserCookie(standaloneOrigin().startsWith("https:"), renewCookie, "unlimited"))
+    }
+  }
+
   // Service-Worker-Allowed: let SW claim scope broader than its script path.
   // Required for ingress: SW at /api/hassio_ingress/{token}/sw.js needs to
   // control scope /api/hassio_ingress/{token}/. Without this header, browsers
@@ -661,6 +693,7 @@ async function handleRequest({ request, locals, routePattern }: Parameters<Middl
   for (const [key, value] of Object.entries(securityHeaders)) {
     response.headers.set(key, value);
   }
+  if (standalone && routePattern.startsWith("/auth/oidc/")) response.headers.set("referrer-policy", "no-referrer")
   response.headers.set("x-request-id", requestId);
   response.headers.set("x-response-time", `${Date.now() - startTime}ms`);
   if (rateInfo) {

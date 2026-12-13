@@ -31,15 +31,18 @@ writeFileSync(
   JSON.stringify({ version: MEITHEAL_VERSION, generatedAt: new Date().toISOString() })
 );
 
-// The layout and sidebar already load these modules together. Share four
-// browser chunks to avoid a separate request and repeated imports for each
-// helper. Keep optional features and dynamic entry points outside the groups.
+// Layout loads these modules together. Use one static chunk so page scripts
+// import the shell just once. Keep offline sync and optional editors on demand.
+const shellModules = [
+  /\/src\/lib\/(?:page-lifecycle|page-shell-links|client-logger|ingress-navigation|ingress-state-persistence|workspace-preferences|safe-fetch|safe-html|dom-helpers|browser-uuid|task-api|task-api-client|task-page-url|task-detail-handoff|network-only-worker|board-workspace|online-search-client)\.ts$/,
+  /\/src\/lib\/(?:calendar-day|status-config|filter-state|filter-engine|table-registry|task-view-route|kanban-query)\.ts$/,
+  /\/src\/(?:generated\/icon-registry|lib\/(?:tabler-svg|dialog-overlay|focus-trap|layout-shortcuts-controller|single-key-shortcuts|confirm-dialog|prompt-dialog|toast|notification-preferences|swipe-dismiss))\.ts$/,
+  /\/src\/lib\/(?:work-link|custom-field-defs|boards-page|area-selector-controller|task-capture-placement|open-workspace-capture|deferral-client|workspace-entry)\.ts$/,
+  /\/src\/(?:domains\/navigation\/keyboard-shortcuts|lib\/(?:shortcut-tooltip|theme-watcher|ha-theme-bridge|mobile-sidebar-controller|webmcp-controller))\.ts$/,
+]
 const sharedBrowserGroups = [
-  { name: "shell", test: /\/src\/lib\/(?:page-lifecycle|page-shell-links|client-logger|ingress-navigation|ingress-state-persistence|workspace-preferences|safe-fetch|safe-html|dom-helpers|browser-uuid)\.ts$/ },
-  { name: "work", test: /\/src\/lib\/(?:task-api|task-api-client|task-page-url|task-detail-handoff)\.ts$/ },
-  { name: "dialogs", test: /\/src\/lib\/(?:dialog-overlay|focus-trap|layout-shortcuts-controller|single-key-shortcuts)\.ts$/ },
-  { name: "icons", test: /\/src\/(?:generated\/icon-registry|lib\/tabler-svg)\.ts$/ },
-];
+  { name: "shell", test: id => shellModules.some(pattern => pattern.test(id)) },
+]
 
 // A dynamic import runs after its host and all static imports have loaded.
 // Vite handles CSS separately. Keep the original order of all other preloads.
@@ -89,7 +92,8 @@ export default defineConfig({
           const source = readFileSync(target, "utf8")
           const result = await minify(source, {
             module: true,
-            compress: { passes: 3 },
+            ecma: 2020,
+            compress: { passes: 3, hoist_funs: true },
             mangle: true,
             format: { comments: false },
           })

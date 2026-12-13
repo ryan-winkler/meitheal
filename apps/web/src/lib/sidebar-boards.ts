@@ -4,7 +4,7 @@ import { bindSidebarHierarchyActions } from "./sidebar-hierarchy-actions"
 import { boardWorkspaceHref } from "./board-workspace"
 import { safeIngressHref } from "./ingress-navigation"
 import { createTablerSvgElement } from "./tabler-svg"
-import { SIDEBAR_CONFIG_UPDATED_EVENT, SIDEBAR_TOGGLE_SHORTCUT_PIN_EVENT } from "./sidebar-order"
+import { SIDEBAR_BOARD_DIRECTORY_EVENT, SIDEBAR_CONFIG_UPDATED_EVENT, SIDEBAR_TOGGLE_SHORTCUT_PIN_EVENT } from "./sidebar-order"
 
 interface BoardShortcut { id: string; name: string; hidden: boolean; state: string }
 interface GroupChoice { id: string; name: string; icon?: string; color?: string }
@@ -123,7 +123,15 @@ export function bindSidebarBoards(pageSignal: AbortSignal) {
     row.querySelector(":scope > [data-board-group-notice]")?.remove()
   }
 
+  const standalone = document.documentElement.hasAttribute("data-browser-session")
+  function syncDirectoryPins(boards: BoardShortcut[]) {
+    if (!standalone) return
+    const detail = new Set(boards.map(board => "board-" + board.id))
+    window.dispatchEvent(new CustomEvent(SIDEBAR_BOARD_DIRECTORY_EVENT, { detail }))
+  }
+
   function clear() {
+    syncDirectoryPins([])
     directoryRequest?.abort()
     directoryKey = ""
     for (const request of groupRequests.values()) request.abort()
@@ -412,6 +420,7 @@ export function bindSidebarBoards(pageSignal: AbortSignal) {
     if (request.signal.aborted || signal.aborted || document.hidden) return
     const needsRender = key !== directoryKey || (boards.length > 0 && !list.querySelector(":scope > [data-named-board-shortcut]"))
     if (needsRender) {
+      syncDirectoryPins(boards)
       loadPreference(session, boards)
       const active = boards.find(board => location.pathname.endsWith(boardWorkspaceHref(board.id)))
       if (active && (new URL(location.href).searchParams.has("area") || new URL(location.href).searchParams.has("from"))) openBoards.add(active.id)
@@ -475,7 +484,11 @@ export function bindSidebarBoards(pageSignal: AbortSignal) {
     actions?.dispose()
   }, { once: true })
   window.addEventListener(SIDEBAR_CONFIG_UPDATED_EVENT, syncBoardPinButtons, { signal })
-  document.addEventListener("visibilitychange", resume, { signal })
+  if (standalone) document.addEventListener("meitheal:board-revoked", clear, { signal })
+  document.addEventListener("visibilitychange", () => {
+    if (standalone && document.hidden) clear()
+    else resume()
+  }, { signal })
   window.addEventListener("focus", resume, { signal })
   window.addEventListener("offline", clear, { signal })
   window.addEventListener("online", resume, { signal })

@@ -592,6 +592,7 @@ const schemas = {
       meta: { type: "object", properties: {
         scope: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 12 },
         sort: { type: "string" }, include_completed: { type: "boolean" }, include_archived: { type: "boolean" },
+        board_id: { type: "string", description: "Resolved Board for a board_tasks lookup." },
         task_fields: { type: "array", items: { type: "string" } },
       } },
     },
@@ -1027,6 +1028,21 @@ const paths = {
     },
   },
   // ── Health ──
+  "/api/auth/session": {
+    get: {
+      operationId: "checkBrowserSession",
+      tags: ["System"],
+      summary: "Check the current standalone browser session",
+      responses: { 200: { description: "Current browser session" }, 401: { description: "Sign in again" } },
+    },
+    post: {
+      operationId: "manageBrowserSession",
+      tags: ["System"],
+      summary: "Sign in or manage this standalone browser and local accounts",
+      description: "Same-origin browser requests only. The session accepts browser, 1, 7, 30, 90, 365 or unlimited. Use the active browser proof for signed-in requests. A configured provider verifies enrolment, session changes and account administration by default. Local passwords are available without a provider or by explicit host choice. Linking an existing password requires proof of both identities. Board membership is separate. Never use automation credentials.",
+      responses: { 200: { description: "Action accepted" }, 400: { description: "Invalid request" }, 401: { description: "Sign in again" }, 403: { description: "Permission required" }, 409: { description: "Account or confirmation changed" }, 429: { description: "Try later" }, 503: { description: "Provider unavailable" } },
+    },
+  },
   "/api/health": {
     get: {
       operationId: "getHealth",
@@ -2011,7 +2027,7 @@ const paths = {
       description: "The primary search endpoint for all Meitheal content. Supports scoped search (tasks, views, settings, actions), field selection, and sorting. Use scope=tasks for task-specific searches, or scope=all for universal discovery.",
       parameters: [
         { name: "q", in: "query", schema: { type: "string" }, description: "Search text. Omit for recent tasks." },
-        { name: "scope", in: "query", schema: { type: "string", enum: ["all", "tasks", "views", "settings", "actions"], default: "all" } },
+        { name: "scope", in: "query", schema: { type: "string", enum: ["all", "tasks", "board_tasks", "views", "settings", "actions"], default: "all" }, description: "board_tasks searches open task titles and identifiers on the current Board only. It uses relevance and ignores other filters except limit." },
         { name: "limit", in: "query", schema: { type: "integer", default: 8, minimum: 1, maximum: Number.MAX_SAFE_INTEGER }, description: "Positive decimal integer. The effective per-section limit is capped at 12." },
         { name: "sort", in: "query", schema: { type: "string", enum: ["relevance", "updated"], default: "relevance" } },
         { name: "include_completed", in: "query", schema: { type: "boolean" } },

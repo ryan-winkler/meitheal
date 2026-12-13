@@ -63,7 +63,7 @@ export async function registerServiceWorker(): Promise<ServiceWorkerRegistration
   }
 
   // Never cache unhashed Vite/Astro modules in dev/preview; purge any previously registered SW.
-  if (import.meta.env.DEV) {
+  if (import.meta.env.DEV || document.documentElement.hasAttribute("data-browser-session")) {
     try {
       const existing = await getAppServiceWorkerRegistration()
       if (existing) await existing.unregister()

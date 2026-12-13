@@ -301,7 +301,7 @@ window.addEventListener("online", () => {
 }, options)
 
 window.addEventListener("meitheal:work-access-stale", () => {
-  if (document.body.dataset.workPaused || document.querySelector("#new-pwa-capture-form, #new-task-overlay.active, #workspace-quick-add.show")) return
+  if (document.body.dataset.workPaused || document.querySelector("#new-pwa-capture-form, #new-task-overlay.active, #workspace-quick-add")) return
   pushToast({
     id: "work-access-stale",
     type: "warning",

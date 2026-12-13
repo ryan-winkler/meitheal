@@ -126,9 +126,9 @@ export const HEAD = GET
 
 const patchBoard: APIRoute = async (context) => {
   const { locals, request, params } = context
-  const body = await readBoardRequest(request)
   const user = await currentBoardContext(context, true)
   if (!user || !params.id) return apiError("Board unavailable", 404)
+  const body = await readBoardRequest(request)
   if (!body) return apiError("Use a valid JSON request.", 400)
   await ensureSchema()
   const repository = new NamedBoardRepository(getPersistenceClient())

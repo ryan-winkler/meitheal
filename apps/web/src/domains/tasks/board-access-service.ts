@@ -381,6 +381,7 @@ export class BoardAccessService {
   ): Promise<ScopeResult | null> {
     const proof = principalProof(principal)
     if (!proof) return { ok: false, errorCode: "stale" }
+    if (proof.checkSession && !await proof.checkSession(db)) return { ok: false, errorCode: "stale" }
     const tokenState = useCache ? localReaderCacheToken(db) : undefined
     const { value: row, hit: policyHit } = await snapshotReadEntry(db, principal, `policy:${boardId}\0${revision}`, async () => {
       const {

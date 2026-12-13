@@ -13,7 +13,8 @@ import {
 import { formatVerifiedAgentAuthor, resolveVerifiedProvenanceLink } from "@lib/recent-activity-actor"
 import { taskDetailPath } from "@lib/task-page-url"
 import { formatTicketKey } from "@lib/ticket-key"
-import { verifiedIngressUser } from "@lib/verified-ingress-user"
+import { localBoardRoster } from "@lib/named-board-request"
+import { verifiedWorkspaceUser } from "@lib/verified-ingress-user"
 import Icon from "../components/ui/Icon.astro"
 import Layout from "../layouts/Layout.astro"
 import { t } from "../i18n/translations"
@@ -28,8 +29,10 @@ if (!workScopeResult.ok) {
 
 Astro.response.headers.set("cache-control", "private, no-store")
 const locale = Astro.cookies.get("meitheal-locale")?.value === "ga" ? "ga" : "en"
-const user = verifiedIngressUser(Astro.locals)
-const roster = workScope && user ? await getCurrentHAUserRoster(user.id, Astro.request.signal) : undefined
+const user = verifiedWorkspaceUser(Astro.locals)
+const roster = workScope && user
+  ? Astro.locals.localAccount ? await localBoardRoster(workScope.boardId) : await getCurrentHAUserRoster(user.id, Astro.request.signal)
+  : undefined
 const denied = !workScope || !roster
 if (workScope && !roster) Astro.response.status = 403
 

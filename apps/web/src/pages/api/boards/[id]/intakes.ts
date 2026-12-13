@@ -9,6 +9,7 @@ import { stripHtml } from "@lib/strip-html"
 const intakeManagement = { resource: "board", action: "manage" } as const
 
 export const POST: APIRoute = withBoardScope(intakeManagement, async (context, scope) => {
+  if (context.locals.localAccount) return apiError("Send-only destinations require Home Assistant.", 403)
   const { request, params } = context
   const body = await readBoardRequest(request)
   const user = await currentBoardContext(context, true)
@@ -35,6 +36,7 @@ export const POST: APIRoute = withBoardScope(intakeManagement, async (context, s
 }, { boardParam: "id" })
 
 export const PATCH: APIRoute = withBoardScope(intakeManagement, async (context, scope) => {
+  if (context.locals.localAccount) return apiError("Send-only destinations require Home Assistant.", 403)
   const { request, params } = context
   const body = await readBoardRequest(request)
   const user = await currentBoardContext(context, true)

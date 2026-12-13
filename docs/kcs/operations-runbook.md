@@ -59,6 +59,34 @@ Run the built App browser cases in `planning-ingress.spec.ts`, `named-board-veri
 
 Check `board-workspace-navigation.spec.ts` and `ordinary-sidebar-hierarchy-actions.spec.ts` for interrupted task entry. Save a second task while the first form is open. The first title and Project should return before a page refresh. A shared link with an unavailable parent must request a decision. A sidebar title on the current Board should return only to the same account, Board, Area and Project after verification. Check that the retry uses the original key and that revocation removes the form.
 
+### Launch the correct installation
+
+| Deployment | Entry point | Who may connect |
+| --- | --- | --- |
+| Home Assistant App | Default Supervisor service | Verified ingress users and authorized integrations |
+| Isolated operator | `/run-local.sh` with `MEITHEAL_MODE=local` | One trusted operator on loopback. Keep this port off shared hosts, tunnels and reverse proxies. |
+| Independent sign-in | `/run-local.sh` with `MEITHEAL_MODE=standalone` and `MEITHEAL_ORIGIN=https://tasks.example` | Local accounts on the exact configured origin. Use HTTPS at a dedicated reverse proxy and preserve the original Host. Only a loopback origin can use HTTP for testing. |
+
+Use a separate data volume per installation. On Linux, run an isolated local container with host networking, `MEITHEAL_HOST=127.0.0.1` and a free `PORT`. The packaged local launcher runs as user 10001. A new empty volume is prepared automatically. Existing data must already be writable by this account. Source development also defaults to loopback.
+
+If an older installation needs the stopped Board recovery procedure for migration 0016, expect it to finish at schema 29. Restart with the original installation settings. The verified writer applies migration 0020 and binds the installation in one transaction. If ownership is still unresolved, use the recovery diagnostics before retrying.
+
+For a local database from before schema 30, stop its previous writer and verify the volume, original operator and Board grants. Set `MEITHEAL_CONFIRM_LOCAL_OWNER=true` on the first local upgrade only. A change from local operator to independent sign-in requires the same confirmation. Remove this variable on the next launch. Run the host account setup before sharing the address. The App checks its installation identity on restart. A changed sign-in address, App slug, or attempt to reopen a standalone database as the local operator fails. Restore the original deployment settings. Never clear the identity row to force a migration.
+
+Check that `/api/health` reports both `status=ok` and `db_integrity=ok`. If the default service starts without verified Supervisor access it returns degraded liveness, denies private routes and skips migration and discovery. After a successful image check the locked service retries Supervisor access at increasing intervals up to one minute. When access returns, the service restarts and checks the installation again. If it stays locked, check the installed App version and Supervisor access, then restart through Home Assistant. Losing Supervisor authority during service stops the web process. A change to a standalone HA integration does not grant browser access. Run `tests/e2e/installation.spec.ts` against disposable data before a rollout.
+
+### Verify browser sign-in
+
+Check [local setup and recovery](local-accounts.md) and [browser sessions](browser-sessions.md) on a disposable volume. Use an owner and an invited person in separate browsers. Verify that only an explicit grant reveals a private Board. Select 365 days, then change to unlimited and sign out everywhere. Verify stale writes fail, including in another tab. Restart with the same volume and origin. Renew a revoked session only through a new sign-in. If the origin or installation does not match, correct the service configuration before retrying.
+
+On an HTTPS test installation, configure the issuer before setup. Verify that enrolment, invitation and session changes use the provider and show no local password fields. Check the same issuer and subject after callback. Test a different account and a cancelled attempt. Confirm neither can change duration. Remove the provider configuration and check that access stays closed. Restore it. Use explicit mixed mode to stage an upgrade from passwords. Switch back and verify the previous cookies and invitation codes stay invalid.
+
+In local operator mode and HA ingress, change **Pause Meitheal after**. Check Cancel, confirmation, reload and Continue with an unsaved draft. Verify that the warning explains who controls access.
+
+In the HA App, verify the existing ingress URL, Board membership and Companion entry. Direct sign-in routes must stay unavailable there. Check the no-credential startup separately from the isolated operator smoke test.
+
+Use the direct scoped agent connection for MCP tool calls. The HA ingress session includes a human principal that the internal tool transport cannot carry. Meitheal refuses execution there. Keep browser cookies off direct agent requests.
+
 ### Standalone Home Assistant startup
 
 When Home Assistant is unconfigured, startup checks retry at most once every five seconds for the same database, settings revision and environment. Normal settings saves, an environment change or a different database admit a new check immediately. An external database edit is discovered on the next request after that pause. Local due-date reminders start independently; configured connection failures retain the existing next-request retry.
@@ -206,6 +234,8 @@ Run `e2e/navigation-overflow-recovery.spec.ts`, `e2e/nav-overflow-hidden-links.s
 Use a disposable Board with an Area and Project. Check both a renamed Household Board and a new Board. Choose a Project manually, create two tasks in sequence, then confirm both appear once in the chosen Project. Include an email address and a weekday in the title. Check that the full form saves both literally. Repeat with a private draft through Home Assistant.
 
 Run the repeat capture cases in `board-workspace-navigation.spec.ts` against the built App. They check interrupted replies, connection recovery, a nested editor, and a copied template in an App frame. For an unknown result, use **Check save** before any retry. Verify the original receipt on the same Board as the same user. Do not copy session paths or template contents into support tickets.
+
+To check **Find existing** in [Quick Add](quick-add.md), open a named Board with two open tasks of the same name. Search for the title. Confirm distinct ticket numbers. Search for a ticket on another Board and confirm it stays out of the results. Close a matching task and check the draft selection and placement. If search is unavailable, verify that `GET /api/search?scope=board_tasks` returns the current Board in `meta.board_id` and uses `private, no-store`. Use the same build for the page and server. Check the service worker update if search remains unavailable. Do not copy private queries into logs.
 
 For [Quick Add](quick-add.md), Today and Dashboard, drop the first reply in a disposable signed-in session. Confirm one creation request and an automatic receipt check. Change the Board or account before the check returns. Verify that no link appears for the original task. See `tests/e2e/today-capture.spec.ts`.
 
@@ -473,7 +503,7 @@ Leave `LOKI_URL` unset whenever an external Alloy collector scrapes container st
 3. If health is failing:
 
 - verify `MEITHEAL_DB_URL` and add-on write permissions.
-- for a manual migration check in the add-on shell, use `s6-setuidgid meitheal node scripts/migrate.mjs --check` from `/opt/meitheal/apps/web` with the configured database URL.
+- for a manual migration check in the add-on shell, use `MEITHEAL_MODE=ha s6-setuidgid meitheal node scripts/migrate.mjs --check` from `/opt/meitheal/apps/web` with the configured database URL.
 
 The check reports pending migrations without creating the database or migration ledger. SQLite can create WAL support files when it opens an existing database for a read-only check. If startup reports that the stored schema version requires a newer App, use an App that supports that version. Retain the older App and its matching cold backup as historical rollback material. Before any restore or start, follow the [current operator checkpoint procedure](home-assistant-backup-and-restore.md#recover-governed-access-from-a-current-operator-checkpoint); an incapable predecessor must stay stopped and an unknown snapshot remains locked. Startup checks the stored version before App schema changes, backup rotation or authentication writes. SQLite may still need to recover its own journal after an interrupted process.
 
@@ -481,7 +511,7 @@ Stop App writers before replacing or upgrading their database, including Apps sh
 
 The migration command and web startup share the Board and Personal Pillar migrations. One transaction reconciles task prerequisites and activity triggers, scopes Household lanes and drafts, and commits `app_settings.schema_version` together with the `0009_task_boards.mjs` ledger entry. Existing tasks, Areas, drafts, publication receipts, and ticket numbers are retained. New Household tickets advance from the highest valid number in retained tasks or task creation events. Deleting a task leaves the counter intact.
 
-Run `node scripts/migrate.mjs --check` after the upgrade. A valid result confirms the marker pair, task prerequisites, activity triggers and Household storage. The same transaction installs immutable Personal Pillar ownership and records `0010_personal_pillars.mjs`. Pre-`0016` databases retain compatibility for the four-alias `tasks_stall_transition` trigger during validation and replace that trigger and `vikunja_labels_title_idx` during `0016_ordinary_boards.mjs`, reaching schema `29` after `0019_board_bookmarks.mjs`. The retained example uses the same access, task and planning model as every other Board. If SQLite reports a busy writer, let that writer finish before restarting. If the check reports mismatched markers or an unexpected table or index, retain the database and inspect it in a disposable copy. To prepare a rollback, stop the candidate and keep its closed database separately with the exact predecessor image and matching cold backup. Follow the [current operator checkpoint procedure](home-assistant-backup-and-restore.md#recover-governed-access-from-a-current-operator-checkpoint) before replacing data or starting an image. Historical image/data identity alone does not authorize recovery, and an incapable predecessor stays stopped.
+Run the migration check above with the original launch settings after the upgrade. A valid result confirms the marker pair, task prerequisites, activity triggers and Household storage. The same transaction installs immutable Personal Pillar ownership and records `0010_personal_pillars.mjs`. Pre-`0016` databases retain compatibility for the four-alias `tasks_stall_transition` trigger during validation and replace that trigger and `vikunja_labels_title_idx` during `0016_ordinary_boards.mjs`, reaching schema `30` after `0020_local_accounts.mjs`. The retained example uses the same access, task and planning model as every other Board. If SQLite reports a busy writer, let that writer finish before restarting. If the check reports mismatched markers or an unexpected table or index, retain the database and inspect it in a disposable copy. To prepare a rollback, stop the candidate and keep its closed database separately with the exact predecessor image and matching cold backup. Follow the [current operator checkpoint procedure](home-assistant-backup-and-restore.md#recover-governed-access-from-a-current-operator-checkpoint) before replacing data or starting an image. Historical image/data identity alone does not authorize recovery, and an incapable predecessor stays stopped.
 
 Schema 18 tokens created before assignee identities were stored retain their existing scopes on the Household Board after a verified upgrade. Assigned-only writes require an approved assignee identity.
 
@@ -604,6 +634,8 @@ The first source release serves the native task and label APIs. An installation 
 The `schema-drift` CI job validates migration SQL against runtime schema expectations.
 
 The `perf-budgets` job and local `pnpm --filter @meitheal/web perf:budget` command read [the same thresholds](../../apps/web/scripts/perf-budget-baseline.json). Run the web build first. The check starts its own production web process on an available loopback port assigned by the operating system. The check measures:
+
+Layout groups its static shell, filters and dialog dependencies to reduce repeated imports. Keep optional editors on demand. Check Quick Add, search, setup and ticket entry when changing these groups.
 
 - Up to 2,000,000 bytes for all generated Astro build assets and the service worker. Within that aggregate, common assets are capped at 1,950,000 bytes and the optional Setup, Quick Add and Dashboard customization assets at 50,000 bytes. The full public directory, including install screenshots and API specifications, is reported separately.
 - Up to 224 MiB (`229,376 KiB`) of web process RSS after five warmup writes. This is a single process measurement on the CI host.

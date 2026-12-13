@@ -76,6 +76,7 @@ test("filter-state and appearance-preferences cover filtering, serialization, gr
       },
     },
     body: {
+      dataset: { workAuthority: "test-board" },
       classList: {
         toggle: (cls: string, force?: boolean) => {
           if (force === undefined) {

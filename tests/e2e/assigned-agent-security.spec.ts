@@ -831,6 +831,7 @@ test.describe("Live Built HTTP & MCP Assigned-Agent Contract", () => {
     child.stderr?.resume()
     let adminCtx: APIRequestContext | undefined
     let agentCtx: APIRequestContext | undefined
+    let directCtx: APIRequestContext | undefined
 
     try {
       const [info] = await once(child, "message", { signal: AbortSignal.timeout(10_000) })
@@ -915,10 +916,16 @@ test.describe("Live Built HTTP & MCP Assigned-Agent Contract", () => {
         extraHTTPHeaders: { ...memberHeaders, authorization: `Bearer ${token}`, "content-type": "application/json" },
       })
 
+      // A tool call uses only the scoped agent connection. Ingress also carries a human identity.
+      directCtx = await playwright.request.newContext({
+        baseURL: origin,
+        extraHTTPHeaders: { authorization: `Bearer ${token}`, "x-meitheal-board-id": "household" },
+      })
+      const directTool = (name: string, args: Record<string, unknown>) => directCtx!.post("/api/mcp", {
+        data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } },
+      })
       const rpc = async (name: string, args: Record<string, unknown>) => {
-        const res = await agentCtx!.post(p("/api/mcp"), {
-          data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } },
-        })
+        const res = await directTool(name, args)
         expect(res.status()).toBe(200)
         const json = await res.json()
         expect(json.error).toBeUndefined()
@@ -993,9 +1000,7 @@ test.describe("Live Built HTTP & MCP Assigned-Agent Contract", () => {
       expect(badDefer.status()).toBe(404)
 
       // MCP completeTask preserves the scoped unavailable response for a foreign task
-      const deniedCompleteRes = await agentCtx.post(p("/api/mcp"), {
-        data: { jsonrpc: "2.0", id: 102, method: "tools/call", params: { name: "completeTask", arguments: { id: foreignTask.id } } },
-      })
+      const deniedCompleteRes = await directTool("completeTask", { id: foreignTask.id })
       expect(deniedCompleteRes.status()).toBe(200)
       const deniedCompleteJson = await deniedCompleteRes.json()
       expect(String(deniedCompleteJson.error?.message ?? "")).toContain("Tool request failed with HTTP 404:")
@@ -1149,6 +1154,7 @@ test.describe("Live Built HTTP & MCP Assigned-Agent Contract", () => {
         await writeOnlyCtx.dispose()
       }
     } finally {
+      await directCtx?.dispose()
       await agentCtx?.dispose()
       await adminCtx?.dispose()
       if (child.exitCode === null && child.signalCode === null) {

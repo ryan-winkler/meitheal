@@ -22,6 +22,9 @@ export async function fetchOnlineSearch(params: URLSearchParams, scope: URL, sig
   if (!response.ok || response.url !== new URL(endpoint, scope).href ||
       !response.headers.get("cache-control")?.includes("no-store")) {
     void response.body?.cancel()
+    if (!signal.aborted && params.get("scope") === "board_tasks" && [401, 403, 404, 409].includes(response.status)) {
+      window.dispatchEvent(new Event("meitheal:work-access-stale"))
+    }
     throw new Error(`Search failed: ${response.status}`)
   }
   return response.json() as Promise<SearchResponse>

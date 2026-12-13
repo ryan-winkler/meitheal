@@ -10,6 +10,7 @@ import {
   type DatabaseStartupOptions,
 } from "../../../../scripts/database-client.mjs"
 import { boardGrantPath, finalizeStartupBoardGrant } from "../../../../scripts/board-grant-journal.mjs"
+import { checkInstallation, launchAuthority } from "../../../../scripts/installation.mjs"
 import { autoBackupDb } from "../../../../scripts/startup-backup.mjs"
 import { applyStartupBoardSchema } from "../../../../scripts/task-schema-startup.mjs"
 import { taskTemplateTableSql } from "../../../../drizzle/migrations/task-template-schema.mjs"
@@ -195,9 +196,11 @@ export function ensureSchema(options: Omit<DatabaseStartupOptions, "readOnly"> =
 }
 
 async function initializeSchema(url: string, backupState: { attempted: boolean }, options: Omit<DatabaseStartupOptions, "readOnly">): Promise<{ client: Client; integrityOk: boolean; schemaVersion: number }> {
+  const launch = await launchAuthority()
   ensureFileDbDirectory(url)
   const client = await openDatabaseForStartup(url, { ...options, markerPath: options.markerPath ?? process.env.MEITHEAL_BOARD_GRANT_PATH })
   try {
+    await checkInstallation(client, launch)
     if (!backupState.attempted && process.env.MEITHEAL_STARTUP_BACKUP_HANDLED !== "1") {
       backupState.attempted = true
       await autoBackupDb(client)
@@ -205,7 +208,9 @@ async function initializeSchema(url: string, backupState: { attempted: boolean }
 
     let initialRevision: string | null = null
     await withStartupWriteTransaction(client, async tx => {
+      await checkInstallation(tx, launch)
       const result = await applyStartupBoardSchema(client, tx, initializeRuntimeTables)
+      if (!result.pending.length) await checkInstallation(tx, launch, { enroll: true })
       initialRevision = result.revision
     })
     await finalizeStartupBoardGrant(client, initialRevision)

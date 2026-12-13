@@ -11,7 +11,7 @@ test.skip(process.env.MEITHEAL_TEST_BROWSER !== "1", "Needs the isolated built a
 async function createTask(request: APIRequestContext, title: string, status = "backlog") {
   const response = await request.post("/api/tasks", { headers: boardHeaders, data: { title, status } })
   expect(response.ok()).toBe(true)
-  const task = await response.json() as { id: string; ticket_key: string; title: string }
+  const task = await response.json() as { id: string; ticket_key: string; title: string; created_by: string }
   const detail = await request.get(`/api/tasks/${task.id}`)
   expect(detail.ok()).toBe(true)
   return { ...task, updated_at: Number((await detail.json()).task_version) }
@@ -61,10 +61,11 @@ test("defer through a ticket key, refresh on conflict, and keep a searchable tas
   expect(replay.status()).toBe(409)
   expect(await replay.json()).toMatchObject({ errorCode: "TASK_VERSION_CONFLICT" })
   const timeline = await request.get(`/api/tasks/${task.id}/timeline?actor_type=human&event_type=field_change`)
+  expect(task.created_by).toMatch(/^[a-f0-9-]{36}$/)
   expect(await timeline.json()).toMatchObject({
     total: 2,
     events: expect.arrayContaining([
-      expect.objectContaining({ field: "deferred_at", actor: "user", correlation_id: correlation }),
+      expect.objectContaining({ field: "deferred_at", actor: task.created_by, actor_type: "human", correlation_id: correlation }),
     ]),
   })
 })

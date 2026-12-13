@@ -84,11 +84,20 @@ export async function searchMeithealCatalog(
   const taskRepo = new TaskRepository(client, scope)
   // Search-only credentials use the existing title lookup, never the rich catalog
   // or planning/settings sources. Task read remains a separate capability.
-  if (!scopePermits(scope, { resource: "task", action: "read" })) {
+  // Quick Add also needs only open titles on this Board. A ticket prefix
+  // must never expand a draft lookup to another Board.
+  const boardOnly = options.scope === "board_tasks"
+  if (boardOnly || !scopePermits(scope, { resource: "task", action: "read" })) {
     const rows =
-      options.scope === "all" || options.scope === "tasks"
-        ? await taskRepo.searchTaskTitles({ query: options.query, limit: options.limit })
+      boardOnly || options.scope === "all" || options.scope === "tasks"
+        ? await taskRepo.searchTaskTitles({ query: options.query, limit: options.limit, openOnly: boardOnly })
         : []
+    // Older Household records can lack ticket numbers. Use the same short
+    // reference as global search unless two results share that prefix.
+    const legacyReference = (row: (typeof rows)[number]) => {
+      const short = row.id.slice(0, 8)
+      return rows.some(other => other !== row && other.id.startsWith(short)) ? row.id : short
+    }
     return {
       query: options.query,
       sections: rows.length
@@ -102,13 +111,14 @@ export async function searchMeithealCatalog(
                 taskId: row.id,
                 title: row.title,
                 href: `/tasks?board_id=${encodeURIComponent(scope.boardId)}&task=${encodeURIComponent(row.id)}`,
-                ...(row.ticket_key ? { subtitle: row.ticket_key } : {})
+                ...(row.ticket_key || boardOnly ? { subtitle: row.ticket_key ?? legacyReference(row) } : {})
               }))
             }
           ]
         : [],
       meta: {
-        scope: "tasks",
+        scope: boardOnly ? "board_tasks" : "tasks",
+        ...(boardOnly ? { board_id: scope.boardId } : {}),
         limit: options.limit,
         include_completed: false,
         include_archived: false,

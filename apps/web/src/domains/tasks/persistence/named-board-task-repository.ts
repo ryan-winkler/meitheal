@@ -5,7 +5,7 @@ import type { BoardWorkspaceSelection } from "../../../lib/board-workspace"
 import { isClosedStatus, normalizeStatus, STATUS } from "../../../lib/status-config"
 import { projectPublicTaskFields } from "../task-projection"
 import { prepareTaskCreation } from "../task-creation-service"
-import { requireBoardScope, scopeBoardAccess, scopePermits, validateBoardScope, type BoardScope } from "../board-scope"
+import { principalProof, requireBoardScope, scopeBoardAccess, scopePermits, validateBoardScope, type BoardScope } from "../board-scope"
 import { boardOperationClient, boardReadTransactionClient, BoardOperationError } from "./board-operation-client"
 import { HierarchyRepository } from "./hierarchy-repository"
 import { ROUTINE_NEWLY_COMPLETED, TemplateRepository } from "./template-repository"
@@ -97,7 +97,7 @@ export class NamedBoardTaskRepository {
       const lanes = await repo.getKanbanLanes()
       const access = scopeBoardAccess(this.scope)
       const [members, intakes, agents] = access.role === "owner" ? await tx.batch([
-        sql`SELECT principal_id, role, deny_completion, deny_deletion FROM board_access_grants WHERE board_id = ${boardId} AND principal_type = 'ha_user' ORDER BY principal_id`,
+        sql`SELECT principal_id, role, deny_completion, deny_deletion FROM board_access_grants WHERE board_id = ${boardId} AND principal_type = ${principalProof(this.scope.principal)?.checkSession ? "local_operator" : "ha_user"} ORDER BY principal_id`,
         sql`SELECT id, label, enabled FROM board_intakes WHERE board_id = ${boardId} ORDER BY label COLLATE NOCASE, id`,
         sql`SELECT principal_id FROM board_access_grants WHERE board_id = ${boardId} AND principal_type = 'agent' ORDER BY principal_id`,
       ]) : []

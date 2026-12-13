@@ -122,7 +122,7 @@ export class NamedBoardRepository {
       : []
   }
 
-  /** The caller verifies that the creator is the current active Home Assistant user. */
+  /** The caller verifies that the creator is a current household user. */
   async create(
     owner: VerifiedPrincipal,
     name: string,
@@ -323,6 +323,8 @@ export class NamedBoardRepository {
         const owner = await this.getOwner(tx, actor, id, epoch)
         if (!owner) return { unchanged: "unavailable" as const }
         if (owner.revision !== expected) return { unchanged: "stale" as const }
+        // Shared access belongs only to Home Assistant. Local users always need a grant.
+        if (principalProof(actor)?.checkSession) return { unchanged: "unavailable" as const }
         if (value.visibility === "restricted" || !value.sharedAdminManagement) {
           const { rows } = await tx.execute({
             sql: `SELECT 1 FROM board_access_grants WHERE board_id = ? AND role = 'owner'
@@ -440,20 +442,27 @@ export class NamedBoardRepository {
       async (tx, revision) => {
         const owner = await this.getOwner(tx, ownerId, id, revision)
         if (!owner) return { unchanged: "unavailable" as const }
-        if (next && !activeUsers.includes(memberId)) return { unchanged: "unavailable" as const }
+        const local = ownerId.kind === "local_operator" && principalProof(ownerId)?.checkSession
+        const kind = local ? "local_operator" : "ha_user"
+        // Re-read local membership inside this writer. A concurrent disable
+        // must never leave a Board with only inactive owners.
+        const eligible = local
+          ? (await tx.execute("SELECT id FROM local_accounts WHERE disabled_at IS NULL")).rows.map(row => String(row.id))
+          : activeUsers
+        if (next && !eligible.includes(memberId)) return { unchanged: "unavailable" as const }
         const {
           rows: [previous]
         } = await tx.execute({
           sql: `SELECT role FROM board_access_grants
-          WHERE board_id = ? AND principal_type = 'ha_user' AND principal_id = ?`,
-          args: [id, memberId]
+          WHERE board_id = ? AND principal_type = ? AND principal_id = ?`,
+          args: [id, kind, memberId]
         })
         if (previous?.role === "owner" && next?.role !== "owner") {
           const { rows: remaining } = await tx.execute({
             sql: `SELECT 1 FROM board_access_grants
-            WHERE board_id = ? AND principal_type = 'ha_user' AND role = 'owner' AND principal_id <> ?
+            WHERE board_id = ? AND principal_type = ? AND role = 'owner' AND principal_id <> ?
               AND principal_id IN (SELECT value FROM json_each(?)) LIMIT 1`,
-            args: [id, memberId, JSON.stringify(activeUsers)]
+            args: [id, kind, memberId, JSON.stringify(eligible)]
           })
           if (!remaining.length) return { unchanged: "last-owner" as const }
         }
@@ -461,15 +470,15 @@ export class NamedBoardRepository {
         const outcome = next
           ? await tx.execute({
               sql: `INSERT INTO board_access_grants (board_id, principal_type, principal_id, role, deny_completion, deny_deletion)
-          VALUES (?, 'ha_user', ?, ?, ?, ?)
+          VALUES (?, ?, ?, ?, ?, ?)
           ON CONFLICT(board_id, principal_type, principal_id) DO UPDATE SET
             role = excluded.role, deny_completion = excluded.deny_completion, deny_deletion = excluded.deny_deletion
           WHERE (role, deny_completion, deny_deletion) IS NOT (excluded.role, excluded.deny_completion, excluded.deny_deletion)`,
-              args: [id, memberId, next.role, next.denyCompletion, next.denyDeletion]
+              args: [id, kind, memberId, next.role, next.denyCompletion, next.denyDeletion]
             })
           : await tx.execute({
-              sql: `DELETE FROM board_access_grants WHERE board_id = ? AND principal_type = 'ha_user' AND principal_id = ?`,
-              args: [id, memberId]
+              sql: `DELETE FROM board_access_grants WHERE board_id = ? AND principal_type = ? AND principal_id = ?`,
+              args: [id, kind, memberId]
             })
         return outcome.rowsAffected ? { next: "saved" as const } : { unchanged: "saved" as const }
       },

@@ -1,4 +1,4 @@
-import { BOARD_BOOKMARKS_SCHEMA_VERSION } from "./0019_board_bookmarks.mjs"
+import { LOCAL_ACCOUNTS_SCHEMA_VERSION } from "./0020_local_accounts.mjs"
 import { BOARD_LIFECYCLE_SCHEMA_VERSION, householdRetirementTriggers } from "./0015_board_lifecycle.mjs"
 import { applyTaskBoardStorage, taskBoardStorageObjectNames, validateTaskBoardStorage } from "./0009_task_boards.mjs"
 import { assertNoInboundReferences } from "./board-storage-schema.mjs"
@@ -65,8 +65,8 @@ export function* taskBoardMigrationStateSteps() {
         throw new Error("The Meitheal database has an invalid schema version marker")
       }
       version = Number(value)
-      if (version > BOARD_BOOKMARKS_SCHEMA_VERSION) {
-        throw new Error(`Meitheal database schema ${version} requires a newer App (this App supports ${BOARD_BOOKMARKS_SCHEMA_VERSION})`)
+      if (version > LOCAL_ACCOUNTS_SCHEMA_VERSION) {
+        throw new Error(`Meitheal database schema ${version} requires a newer App (this App supports ${LOCAL_ACCOUNTS_SCHEMA_VERSION})`)
       }
       if (version >= TASK_BOARD_SCHEMA_VERSION && value !== String(version)) {
         throw new Error("The Meitheal database has an invalid Board schema version marker")

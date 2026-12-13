@@ -18,6 +18,7 @@ import { evaluateFilterGroup, extractDataFromElement, normalizeStatusRuleValue, 
 import { normalizeStatus } from "./status-config"
 import { TABLE_COLUMNS } from "./table-registry"
 import { replaceTaskBackgroundUrl, taskBackgroundUrl } from "./task-page-url"
+import { boardPreference } from "./workspace-preferences"
 
 // =============================================================================
 // Types
@@ -399,7 +400,7 @@ export function loadTableFilterState(): Partial<FilterState> {
   if (TABLE_KEYS.some(key => params.has(key))) return readTableFilterParams(params)
   const shared = loadFilterState()
   try {
-    const stored = decodeFilterJson(localStorage.getItem(TABLE_GROUPING_STORAGE_KEY))
+    const stored = decodeFilterJson(boardPreference(TABLE_GROUPING_STORAGE_KEY))
     if (isPlainRecord(stored)) {
       const grouping = normalizeTableValues({ groupBy: stored.groupBy, subGroupBy: stored.subGroupBy })
       if (grouping.groupBy === "epic" || grouping.subGroupBy === "epic") {
@@ -424,10 +425,10 @@ export function saveTableFilterState(state: Partial<FilterState>, page?: number)
     } else if (sharedState.subGroupBy === "workflow" || sharedState.subGroupBy === "epic") {
       delete sharedState.subGroupBy
     }
-    localStorage.setItem(FILTER_STORAGE_KEY, JSON.stringify(sharedState))
+    boardPreference(FILTER_STORAGE_KEY, JSON.stringify(sharedState))
     if (state.groupBy === "epic" || state.subGroupBy === "epic") {
-      localStorage.setItem(TABLE_GROUPING_STORAGE_KEY, JSON.stringify({ groupBy: state.groupBy, subGroupBy: state.subGroupBy }))
-    } else localStorage.removeItem(TABLE_GROUPING_STORAGE_KEY)
+      boardPreference(TABLE_GROUPING_STORAGE_KEY, JSON.stringify({ groupBy: state.groupBy, subGroupBy: state.subGroupBy }))
+    } else boardPreference(TABLE_GROUPING_STORAGE_KEY, null)
   } catch { /* storage unavailable */ }
   const url = taskBackgroundUrl()
   writeTableFilterParams(url.searchParams, state)
@@ -443,7 +444,7 @@ export function saveTableFilterState(state: Partial<FilterState>, page?: number)
  * Keeps the URL in sync for deep-linking / share support.
  */
 export function saveFilterState(state: Partial<FilterState>): void {
-  localStorage.setItem(FILTER_STORAGE_KEY, JSON.stringify(state))
+  boardPreference(FILTER_STORAGE_KEY, JSON.stringify(state))
 
   const url = taskBackgroundUrl()
   for (const key of SCALAR_KEYS) {
@@ -499,7 +500,7 @@ export function loadFilterState(): Partial<FilterState> {
   }
 
   try {
-    const stored = JSON.parse(localStorage.getItem(FILTER_STORAGE_KEY) ?? "{}")
+    const stored = JSON.parse(boardPreference(FILTER_STORAGE_KEY) ?? "{}")
     // Ensure array fields are arrays after parse
     if (stored.types && !Array.isArray(stored.types)) stored.types = []
     else if (Array.isArray(stored.types)) stored.types = normalizeTaskKindAliases(stored.types)
@@ -515,8 +516,8 @@ export function loadFilterState(): Partial<FilterState> {
  * Clear all filter state from localStorage and URL params.
  */
 export function clearFilterState(): void {
-  localStorage.removeItem(FILTER_STORAGE_KEY)
-  localStorage.removeItem(TABLE_GROUPING_STORAGE_KEY)
+  boardPreference(FILTER_STORAGE_KEY, null)
+  boardPreference(TABLE_GROUPING_STORAGE_KEY, null)
   const url = taskBackgroundUrl()
   for (const key of ALL_KEYS) {
     url.searchParams.delete(key)

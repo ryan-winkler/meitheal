@@ -14,6 +14,14 @@ Try `shopping: 2x milk, eggs` to make a shopping list with a quantity of two for
 
 Choose **Open full task form** to check dates, priority, tags, assignment and individual list items before saving. To save directly from Quick Add, choose **Add task** or press Enter.
 
+## Find an existing task
+
+Choose **Find existing** beside the Board name. If you selected part of the draft, Quick Add searches for those words. Otherwise it starts with the parsed title. You can also start with an empty field to see recent open tasks. Type a different title or a ticket number such as `DIY-12` without changing the draft.
+
+Check the ticket number when two tasks have the same title. An older task without a ticket number shows a short task ID. Only open tasks on this Board appear. Use the arrow keys and Enter or select a result to inspect it. Close the ticket to return to the draft. From search, choose **Back to draft** or press Escape. The original text, selection, preview, Area and Project stay in the form. Pressing Enter in the draft still adds a task.
+
+If search is unavailable, retry or return to the draft. Looking up a task does not submit the form or confirm an interrupted save. A failed access check hides the draft until you verify the Board again. If Board access is revoked or the account changes, the app discards the results and the draft. Close an already docked inspector before starting a new lookup.
+
 ## Check an interrupted save
 
 On a verified Board, Quick Add, Today and the Dashboard check the original save automatically after a lost reply. This check does not send another task. If Quick Add cannot confirm the save, check the same Board. Keep the dialog open. You can copy the title or select **Add task** again to retry the same request. The title and full form stay locked until you confirm the result or close the dialog. Closing the dialog ends that attempt. If the reply has no task ID or names a different Board, only a successful check of the original save can confirm it.
