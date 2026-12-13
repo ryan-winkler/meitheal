@@ -881,7 +881,7 @@ Astro.response.headers.set("X-Content-Type-Options", "nosniff");
         id="main-content"
         style="padding: 0 24px 24px;"
       >
-        {dashboardEntry && workspaceScope && (
+        {dashboardEntry && workspaceScope && (!localAccount || localAccount.isAdmin) && (
           <>
             <aside data-setup-invite hidden class="setup-invite" aria-label={t("setup.title", locale)}>
               <a href="/setup" class="btn btn-secondary"><Icon name="settings" size={16} /> {t("setup.open", locale)}</a>

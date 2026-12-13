@@ -170,6 +170,7 @@ try {
 
 const eligibleBuiltInKeys = Object.keys(NAV_ITEMS).filter(key => {
   if (key === "planning" && ff.planning === false) return false
+  if (key === "progress" && Astro.locals.localAccount && !Astro.locals.localAccount.isAdmin && !boardContext) return false
   if (key === "progress" && ff.pillars === false && ff.goals === false && ff.habits === false && ff.gamification === false) return false
   if (key === "boards" && !hierarchyEnabled) return false
   if ((key === "activity" || key === "mentionInbox") && !Astro.locals.hassUserId && !Astro.locals.localAccount) return false

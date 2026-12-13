@@ -40,6 +40,7 @@ test("two browsers share a Board only after an owner grants access", async ({ br
     expect(await updateFeature(owner)).toBe(200)
     const board = origin + "/api/boards/household"
     expect((await invited.request.get(board)).status()).toBe(404)
+    expect((await invited.request.get(origin + "/progress?board_id=household")).status()).toBe(404)
     const names = await owner.evaluate(async () => {
       const response = await fetch("/api/users/custom", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "Sam" }) })
       return response.status
@@ -60,6 +61,31 @@ test("two browsers share a Board only after an owner grants access", async ({ br
     await member.locator("select[name=role]").selectOption("member")
     await member.locator("button[type=submit]").click()
     await expect.poll(async () => (await invited.request.get(board)).status()).toBe(200)
+    // A standalone member can follow the Progress links for an admitted Board.
+    await invited.goto(origin + "/goals?board_id=household")
+    await expect(invited.locator("#progress-section-goals")).toBeVisible()
+    await invited.goto(origin + "/progress?board_id=household#routines")
+    await expect(invited.locator("#progress-section-routines")).toBeVisible()
+    await expect(invited.locator("#pillar-audience")).toHaveCount(0)
+
+    // The unfiltered Progress page also lets this person keep private Pillars.
+    await invited.goto(origin + "/progress#pillars")
+    const audienceProof = await invited.locator("#pillar-audience").getAttribute("data-audience-proof")
+    const created = await invited.evaluate(async proof => {
+      const response = await fetch("/api/pillars", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "Sam private pillar", audience: "personal", audienceProof: proof }),
+      })
+      return { status: response.status, id: (await response.json()).pillar?.id }
+    }, audienceProof)
+    expect(created.status).toBe(201)
+    const detail = origin + "/api/pillars/" + created.id
+    expect((await invited.request.get(detail)).status()).toBe(200)
+    expect((await owner.request.get(detail)).status()).toBe(404)
+    expect(await (await owner.request.get(origin + "/progress")).text()).not.toContain("Sam private pillar")
+    await invited.reload()
+    await expect(invited.locator("#progress-section-pillars")).toContainText("Sam private pillar")
+
     await invited.goto(origin + "/boards/household")
     for (const resource of ["custom-fields", "saved-filters"]) {
       expect(await invited.evaluate(async name => (await fetch("/api/" + name)).status, resource)).toBe(200)
@@ -83,6 +109,55 @@ test("two browsers share a Board only after an owner grants access", async ({ br
     await invited.locator("#nt-draft-toggle").click()
     await invited.locator("#nt-draft-save").click()
     await expect(invited.locator("#nt-draft-status")).toHaveText("Draft saved.")
+
+    // Personal shortcuts must follow the person on a shared browser.
+    await invited.goto(origin + "/settings#sign-in")
+    const pin = invited.locator('[data-sidebar-pin-board="household"]')
+    const pinned = invited.locator('[data-sidebar-item-key="board-household"]')
+    const privateLink = invited.locator('#sidebar a[href="/today?search=sam-private"]')
+    await pin.dispatchEvent("click")
+    await expect(pinned).toHaveCount(1)
+    await invited.locator("#nav-utility-trigger").click()
+    await invited.locator('[data-utility-action="add-link"]').click()
+    const custom = invited.locator("#sidebar-add-link-form")
+    await custom.locator("[name=label]").fill("Sam’s private notes")
+    await custom.locator("[name=href]").fill("/today?search=sam-private")
+    await custom.locator("[type=submit]").click()
+    await expect(privateLink).toHaveText(/Sam’s private notes/)
+    await invited.locator("#sidebar-leave-edit").click()
+    await invited.reload()
+    await expect(pinned).toHaveCount(1)
+    await expect(privateLink).toHaveCount(1)
+
+    const switchTo = async (handle: string) => {
+      await invited.getByRole("button", { name: "Sign out", exact: true }).click()
+      await expect(invited).toHaveURL(origin + "/sign-in")
+      const login = invited.locator("form[data-session-form=login]")
+      await login.locator("[name=handle]").fill(handle)
+      await login.locator("[name=password]").fill(password)
+      await login.locator("button[type=submit]").first().click()
+      await expect(invited).toHaveURL(origin + "/boards")
+      await invited.goto(origin + "/settings#sign-in")
+    }
+    await switchTo("alex")
+    await expect(pin).toHaveAttribute("aria-pressed", "false")
+    await expect(pinned).toHaveCount(0)
+    await expect(privateLink).toHaveCount(0)
+
+    // Access can change while a saved menu is dormant.
+    await owner.goto(origin + "/boards/household?view=groups#settings")
+    const sam = owner.locator("form[data-board-form=member]").filter({ has: owner.getByRole("heading", { name: "sam (@sam)" }) })
+    const samId = await sam.locator("input[name=memberId]").inputValue()
+    await sam.locator("select[name=role]").selectOption("remove")
+    await sam.locator("button[type=submit]").click()
+    await expect.poll(async () => (await owner.request.get(board)).json().then(data =>
+      data.members.some((item: { id: string }) => item.id === samId))).toBe(false)
+    await switchTo("sam")
+    expect((await invited.request.get(origin + "/progress?board_id=household")).status()).toBe(404)
+    await expect(invited.locator('#sidebar [data-page="progress"]')).toHaveCount(0)
+    await expect(privateLink).toHaveCount(1)
+    await expect(pinned).toHaveCount(0)
+    await expect(pin).toHaveCount(0)
   } finally {
     await owner.close()
     await invited.close()

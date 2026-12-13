@@ -7,8 +7,8 @@ export function browserProblem(status: number, detail: string) {
   return Response.json({ ok: false, detail }, { status, headers: { "cache-control": "private, no-store" } })
 }
 
-const memberApi = /^\/api\/(?:auth\/session|users$|custom-fields$|saved-filters$|boards|board-intake|tasks|comment-people|task-drafts|task-inactivity|task-pins|mention-inbox|lanes|search|sse|labels|features|settings|calendar|areas|projects|goals|routines|organization-labels|organization-features)(?:\/|$)/
-const memberPage = /^\/(?:$|sign-in$|auth\/oidc\/confirm$|settings$|boards|activity|kanban|task|tasks|table|today|upcoming|timeline|calendar|tickets|t|new|pinned|inactivity|mention-inbox|planning|projects|areas|goals|routines|deferred|eisenhower|triage|manifest.webmanifest)(?:\/|$)/
+const memberApi = /^\/api\/(?:auth\/session|users$|custom-fields$|saved-filters$|boards|board-intake|tasks|comment-people|task-drafts|task-inactivity|task-pins|mention-inbox|lanes|search|sse|labels|features|settings|calendar|areas|projects|goals|routines|pillars(?:\/[^/]+(?:\/principles)?)?$|organization-labels|organization-features)(?:\/|$)/
+const memberPage = /^\/(?:$|sign-in$|auth\/oidc\/confirm$|settings$|boards|activity|kanban|task|tasks|table|today|upcoming|timeline|calendar|tickets|t|new|pinned|inactivity|mention-inbox|planning|projects|areas|progress$|goals|routines|habits$|deferred|eisenhower|triage|manifest.webmanifest)(?:\/|$)/
 
 type Admission = { account?: BrowserAccount, renewCookie?: string }
 
