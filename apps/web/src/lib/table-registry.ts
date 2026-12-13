@@ -46,29 +46,37 @@ export interface TableColumnDef {
   defaultVisible?: boolean
 }
 
+function coreColumn(id: string, label: string, icon: CanonicalIconName): TableColumnDef {
+  return { id, label, icon, group: "core", defaultVisible: true }
+}
+
+function planningColumn(id: string, label: string, icon: CanonicalIconName): TableColumnDef {
+  return { id, label, icon, group: "planning", defaultVisible: false }
+}
+
 export const TABLE_COLUMNS: readonly TableColumnDef[] = [
   // Core task columns (visible by default)
-  { id: "key", label: "Key", icon: "hash", group: "core", defaultVisible: true },
-  { id: "title", label: "Title", icon: "file-text", group: "core", required: true, defaultVisible: true },
-  { id: "type", label: "Type", icon: "tag", group: "core", defaultVisible: true },
-  { id: "status", label: "Status", icon: "checkbox", group: "core", defaultVisible: true },
-  { id: "priority", label: "Priority", icon: "flame", group: "core", defaultVisible: true },
-  { id: "due-date", label: "Due Date", icon: "calendar-due", group: "core", defaultVisible: true },
-  { id: "rice", label: "Score", icon: "target", group: "core", defaultVisible: true },
-  { id: "calendar", label: "Calendar", icon: "calendar-event", group: "core", defaultVisible: true },
-  { id: "custom-fields", label: "Custom Fields", icon: "list", group: "core", defaultVisible: true },
-  { id: "assigned", label: "Assigned", icon: "user", group: "core", defaultVisible: true },
-  { id: "labels", label: "Labels", icon: "tag", group: "core", defaultVisible: true },
+  coreColumn("key", "Key", "hash"),
+  { ...coreColumn("title", "Title", "file-text"), required: true },
+  coreColumn("type", "Type", "tag"),
+  coreColumn("status", "Status", "checkbox"),
+  coreColumn("priority", "Priority", "flame"),
+  coreColumn("due-date", "Due Date", "calendar-due"),
+  coreColumn("rice", "Score", "target"),
+  coreColumn("calendar", "Calendar", "calendar-event"),
+  coreColumn("custom-fields", "Custom Fields", "list"),
+  coreColumn("assigned", "Assigned", "user"),
+  coreColumn("labels", "Labels", "tag"),
   // Planning & Strategy columns (opt-in via Columns customizer)
-  { id: "start-date", label: "Start Date", icon: "calendar", group: "planning", defaultVisible: false },
-  { id: "effort", label: "Effort", icon: "clock", group: "planning", defaultVisible: false },
-  { id: "story-points", label: "Story Points", icon: "bolt", group: "planning", defaultVisible: false },
-  { id: "eisenhower", label: "Eisenhower", icon: "layout-grid", group: "planning", defaultVisible: false },
-  { id: "progress", label: "Progress", icon: "chart-bar", group: "planning", defaultVisible: false },
-  { id: "area", label: "Area", icon: "folder", group: "planning", defaultVisible: false },
-  { id: "project", label: "Project", icon: "package", group: "planning", defaultVisible: false },
-  { id: "epic", label: "Epic", icon: "rocket", group: "planning", defaultVisible: false },
-  { id: "created", label: "Created", icon: "clock", group: "planning", defaultVisible: false },
+  planningColumn("start-date", "Start Date", "calendar"),
+  planningColumn("effort", "Effort", "clock"),
+  planningColumn("story-points", "Story Points", "bolt"),
+  planningColumn("eisenhower", "Eisenhower", "layout-grid"),
+  planningColumn("progress", "Progress", "chart-bar"),
+  planningColumn("area", "Area", "folder"),
+  planningColumn("project", "Project", "package"),
+  planningColumn("epic", "Epic", "rocket"),
+  planningColumn("created", "Created", "clock"),
 ] as const
 
 export const TABLE_COLUMN_PREFS_KEY = "meitheal-column-preferences"
