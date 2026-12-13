@@ -25,7 +25,7 @@ import "../styles/global.css";
 import Confetti from "../components/gamification/Confetti.astro";
 import PomodoroTimer from "../components/pomodoro/PomodoroTimer.astro";
 import { getFeatureFlags } from "../lib/feature-flags";
-import { browserStreamView } from "@domains/auth"
+import { browserSessionAttributes, browserStreamView } from "@domains/auth"
 import browserLifetime from "../lib/browser-lifetime.js?raw"
 import { ClientRouter } from "astro:transitions";
 import { alternateClientTranslationJson, clientTranslationJson, t } from "../i18n/translations";
@@ -90,7 +90,7 @@ const organizationState = await readRequestOrganizationLabels(Astro)
 const organizationUser = verifiedIngressUser(Astro.locals)
 const localAccount = Astro.locals.localAccount
 const workspaceScope = localAccount
-  ? createHash("sha256").update("meitheal-browser\0").update(localAccount.id).digest("hex")
+  ? createHash("sha256").update("meitheal-browser\0").update(localAccount.installationId).update("\0").update(localAccount.id).digest("hex")
   : organizationUser
   ? createHash("sha256").update("meitheal-workspace\0").update(organizationUser.id).digest("hex")
   : !Astro.locals.behindIngress && !Astro.locals.agentToken ? "browser" : undefined
@@ -269,7 +269,7 @@ Astro.response.headers.set("X-Content-Type-Options", "nosniff");
 ---
 
 <!doctype html>
-<html data-stream-view={localAccount && browserStreamView(localAccount)} data-browser-session={localAccount?.sessionId} data-browser-remaining={localAccount?.expiresAt ? Math.max(0, localAccount.expiresAt - Date.now()) : undefined} lang={locale} dir="ltr" data-workspace-scope={workspaceScope} data-custom-theme-admin={canManageSystemSettings(Astro.request, Astro.locals) ? "" : undefined} data-plugins-active={hasActivePlugins ? "1" : undefined} data-ai-assist-disabled={aiAssistDisabled ? "" : undefined}>
+<html data-stream-view={localAccount && browserStreamView(localAccount)} {...browserSessionAttributes(localAccount)} lang={locale} dir="ltr" data-workspace-scope={workspaceScope} data-custom-theme-admin={canManageSystemSettings(Astro.request, Astro.locals) ? "" : undefined} data-plugins-active={hasActivePlugins ? "1" : undefined} data-ai-assist-disabled={aiAssistDisabled ? "" : undefined}>
   <head>
     {localAccount && <script is:inline set:html={browserLifetime} />}
     {layoutBoardKey && <meta name="meitheal-board-key" content={layoutBoardKey} />}

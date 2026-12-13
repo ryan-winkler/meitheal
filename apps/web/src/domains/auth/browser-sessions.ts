@@ -4,17 +4,18 @@ import { accountWrite, recordAccountEvent } from "../../../scripts/local-account
 import type { LocalAccount } from "./local-accounts"
 
 const day = 86_400_000
-export const sessionDurations = {
-  browser: "Browser session · up to 12h",
-  "1": "1 day",
-  "7": "7 days",
-  "30": "30 days",
-  "90": "90 days",
-  "365": "365 days",
-  unlimited: "Unlimited",
-} as const
-export type SessionDuration = keyof typeof sessionDurations
+export const sessionDurations = [
+  ["browser", "Browser session · up to 12h"],
+  ["1", "1 day"],
+  ["7", "7 days"],
+  ["30", "30 days"],
+  ["90", "90 days"],
+  ["365", "365 days"],
+  ["unlimited", "Unlimited"],
+] as const
+export type SessionDuration = typeof sessionDurations[number][0]
 export type BrowserAccount = LocalAccount & {
+  installationId: string
   sessionId: string
   duration: SessionDuration
   expiresAt: number | null
@@ -23,11 +24,18 @@ export type BrowserAccount = LocalAccount & {
 type Reader = Pick<Client, "execute">
 
 export function validDuration(value: unknown): value is SessionDuration {
-  return typeof value === "string" && Object.hasOwn(sessionDurations, value)
+  return sessionDurations.some(([duration]) => duration === value)
 }
 
 function credentialHash(secret: string): string {
   return createHash("sha256").update(secret).digest("hex")
+}
+
+export function browserSessionAttributes(account: BrowserAccount | undefined) {
+  return {
+    "data-browser-session": account?.sessionId,
+    "data-browser-remaining": account?.expiresAt == null ? undefined : Math.max(0, account.expiresAt - Date.now()),
+  }
 }
 
 export function browserStreamView(account: BrowserAccount) {
@@ -66,13 +74,14 @@ export async function readBrowserSession(db: Reader, secret: string | undefined,
   if (!secret || !/^[\w-]{43}$/.test(secret)) return null
   const { rows } = await db.execute({
     sql: `SELECT a.id, a.handle, a.display_name, a.is_admin, s.id AS session_id, s.duration,
-      s.expires_at, s.renewed_at ${liveSession} AND s.token_hash = ?`,
+      s.expires_at, s.renewed_at, (SELECT installation_id FROM auth_installation WHERE singleton = 1) AS installation_id
+      ${liveSession} AND s.token_hash = ?`,
     args: [now, credentialHash(secret)],
   })
   const row = rows[0]
-  if (!row || !validDuration(row.duration) || (row.duration === "unlimited") !== (row.expires_at === null)) return null
+  if (!row || typeof row.installation_id !== "string" || !validDuration(row.duration) || (row.duration === "unlimited") !== (row.expires_at === null)) return null
   const account: BrowserAccount = {
-    id: String(row.id), handle: String(row.handle), displayName: String(row.display_name),
+    installationId: row.installation_id, id: String(row.id), handle: String(row.handle), displayName: String(row.display_name),
     isAdmin: row.is_admin === 1, sessionId: String(row.session_id), duration: row.duration,
     expiresAt: row.expires_at === null ? null : Number(row.expires_at),
   }

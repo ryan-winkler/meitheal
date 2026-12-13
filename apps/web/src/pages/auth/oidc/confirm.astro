@@ -1,5 +1,5 @@
 ---
-import { openIdConfirmation, signInRedirect } from "@domains/auth"
+import { browserSessionAttributes, openIdConfirmation, signInRedirect } from "@domains/auth"
 import browserLifetime from "../../../lib/browser-lifetime.js?raw"
 import "../../../styles/global.css"
 const account = Astro.locals.localAccount
@@ -8,7 +8,7 @@ if (!pending || !account) return signInRedirect("/sign-in")
 const link = pending.intent.action === "link"
 ---
 <!doctype html>
-<html lang="en" data-browser-session={account.sessionId} data-browser-expiry={account.expiresAt ?? undefined}>
+<html lang="en" {...browserSessionAttributes(account)}>
   <head>
     <title>Confirm sign-in method · Meitheal</title>
     <meta charset="utf-8" />

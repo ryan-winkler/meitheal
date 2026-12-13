@@ -25,7 +25,13 @@ const peopleNotificationsSection = SETTINGS_SECTIONS.find((section) => section.i
 >
   <SettingsSectionIntro section={peopleNotificationsSection} />
   <div class="settings-grid">
-    {Astro.locals.localAccount && <SettingsSignIn />}
+    {Astro.locals.localAccount ? <SettingsSignIn /> : (
+      <SettingsPanelCard id="sign-in" title="Sign-in & security" icon="shield-check" collapsible={false}>
+        <p class="settings-hint--sm">{Astro.locals.behindIngress
+          ? "Home Assistant signs you in automatically. To end this session, sign out of Home Assistant. Browser session lengths apply only to standalone Meitheal accounts."
+          : "This local operator session uses the host account. Set up standalone accounts to choose a sign-in duration for each browser."}</p>
+      </SettingsPanelCard>
+    )}
     <!-- Personal Browser Notification Preferences (prominent above-the-fold card) -->
     <div style="grid-column: 1 / -1;">
       <SettingsPanelCard

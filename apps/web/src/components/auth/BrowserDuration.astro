@@ -6,7 +6,7 @@ const { current = "browser" } = Astro.props
 <label class="session-duration">
   <span class="form-label">Stay signed in on this browser</span>
   <select name="duration" class="form-select" aria-describedby="duration-hint">
-    {Object.entries(sessionDurations).map(([value, name]) =>
+    {sessionDurations.map(([value, name]) =>
       <option value={value} selected={current === value}>{name}</option>
     )}
   </select>

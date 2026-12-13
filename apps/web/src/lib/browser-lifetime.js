@@ -75,6 +75,7 @@
       }
     }
     signal.addEventListener("abort", () => clearTimeout(timer), { once: true })
-    check()
+    if (document.body) check()
+    else document.addEventListener("DOMContentLoaded", check, { once: true, signal })
   }
 })()

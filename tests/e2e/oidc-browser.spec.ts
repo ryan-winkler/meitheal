@@ -120,6 +120,9 @@ test("a proven OIDC identity can use a separate browser session until the owner 
     }
     await manage("link")
     await expect(page).toHaveURL(origin + "/auth/oidc/confirm")
+    const remaining = Number(await page.locator("html").getAttribute("data-browser-remaining"))
+    expect(remaining).toBeGreaterThan(0)
+    expect(remaining).toBeLessThanOrEqual(12 * 60 * 60 * 1000)
     const previous = await page.locator("[name=confirmation]").inputValue()
     await manage("link")
     await expect(page).toHaveURL(origin + "/auth/oidc/confirm")
