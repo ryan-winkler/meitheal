@@ -30,6 +30,8 @@ Use **Read Tasks** and **Create & Update Tasks** for built-in voice capture and 
 
 ## Rotate or recover
 
+If the list loads but completing a task reports **Supervisor did not provide this App's ingress route**, update the Meitheal Core integration and restart Core. Supervisor can append the App's root entry to a path that already ends with a slash. The integration accepts both forms of the verified root and sends each request with a single separator. Keep the existing token and Board selection. Confirm the same ticket changes to Done in Meitheal after you complete it in Home Assistant To-do.
+
 When access to the task list is rejected, **Settings → Devices & services** offers **Reauthenticate**. Create a replacement at the existing Meitheal address, submit it, and verify the task entity and any required action. Then revoke the previous token. If only a write, search or delete action receives HTTP 403, use **Reconfigure** with a token that carries the missing scope.
 
 If a Core delete still returns 403 with **Delete Tasks** enabled, update the Core integration and restart Home Assistant. The current integration uses the bearer token for those calls. Older copies can send a browser Origin header that the App rejects for requests with no body.
