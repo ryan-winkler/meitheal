@@ -677,6 +677,11 @@ const problemContent = (desc) => ({
   content: { "application/problem+json": { schema: ref("ProblemDetail") } },
 })
 
+const workBlockConflict = {
+  type: "object", required: ["code", "timezone"],
+  properties: { code: { const: "TASK_WORK_BLOCK_CONTEXT_CHANGED" }, timezone: { type: "string" } },
+}
+
 const err400 = problemContent("Validation error (RFC 9457 — read invalidParams to self-correct)")
 const err500 = problemContent("Internal server error (RFC 9457)")
 
@@ -1402,6 +1407,7 @@ const paths = {
           description: "Task version, intake state or checklist changed, dependencies remain open, or the destination is unavailable",
           content: {
             "application/json": { schema: { oneOf: [
+              workBlockConflict,
               {
                 type: "object",
                 required: ["error", "code", "checklists"],
@@ -1786,7 +1792,14 @@ const paths = {
           } },
         } }, "Visible conflicts and calendar coverage"),
         400: problemContent("Invalid interval"), 403: problemContent("Board editor required"),
-        404: problemContent("Task unavailable"), 409: problemContent("Task or calendar access changed"),
+        404: problemContent("Task unavailable"),
+        409: {
+          description: "Task, schedule or calendar access changed. Check again before saving.",
+          content: {
+            "application/json": { schema: workBlockConflict },
+            "application/problem+json": { schema: ref("ProblemDetail") },
+          },
+        },
       },
     },
   },

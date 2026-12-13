@@ -1025,21 +1025,24 @@ function setupReopenedTodayTasks(
   const lists = container.querySelectorAll<HTMLElement>("[data-today-task-list]")
   const shell = container.querySelector<HTMLElement>("#page-shell")
   const signal = lm.signal
-  const reopened = new Set<string>()
+  const pendingRows = new Set<string>()
+  const movedDeadlines = new Set<string>()
   let request: AbortController | undefined
   let refreshNumber = 0
 
   return (id: string, status: string, movedDeadline = false) => {
     if (!shell) return
-    if (isClosedStatus(status)) {
-      if (!reopened.delete(id)) return
+    // Completion must replace an in-flight deadline read, even when the row now disappears.
+    if (movedDeadline) movedDeadlines.add(id)
+    if (isClosedStatus(status) && !movedDeadlines.has(id)) {
+      if (!pendingRows.delete(id)) return
     } else {
       const row = container.querySelector<HTMLElement>(`.tli[data-id="${CSS.escape(id)}"]`)
-      if (!movedDeadline && !reopened.has(id) && row && !isClosedStatus(row.dataset.status ?? "")) return
-      reopened.add(id)
+      if (!movedDeadline && !pendingRows.has(id) && row && !isClosedStatus(row.dataset.status ?? "")) return
+      pendingRows.add(id)
     }
     request?.abort()
-    if (!reopened.size) return
+    if (!pendingRows.size) return
     request = new AbortController()
     const current = request
     const url = taskBackgroundUrl()
@@ -1061,7 +1064,7 @@ function setupReopenedTodayTasks(
         for (const list of lists) {
           const refreshedRows = incoming.querySelectorAll<HTMLElement>(`#${CSS.escape(list.id)} .tli[data-id]`)
           const currentRows = Array.from(list.querySelectorAll<HTMLElement>(".tli[data-id]"))
-          const affected = (row: HTMLElement) => reopened.has(row.dataset.id ?? "")
+          const affected = (row: HTMLElement) => pendingRows.has(row.dataset.id ?? "")
           const section = list.closest<HTMLElement>(".today-section")
           if (!section || (!Array.from(refreshedRows).some(affected) && !currentRows.some(affected))) continue
           const suggested = list.id === "today-suggested-list"
@@ -1088,7 +1091,7 @@ function setupReopenedTodayTasks(
           }
           updateTodaySection(container, list)
         }
-        for (const id of reopened) restoreFocusCard(id, focusRows.get(id))
+        for (const id of pendingRows) restoreFocusCard(id, focusRows.get(id))
         const unscheduled = container.querySelector<HTMLElement>("#section-unscheduled")
         const refreshedUnscheduled = incoming.querySelector<HTMLElement>("#section-unscheduled")
         if (unscheduled && refreshedUnscheduled) {
@@ -1102,7 +1105,8 @@ function setupReopenedTodayTasks(
           container.querySelector<HTMLElement>(`.tli [data-work-block-task="${CSS.escape(id)}"]`)?.focus()
         }
       }
-      reopened.clear()
+      pendingRows.clear()
+      movedDeadlines.clear()
     }).catch(() => {
       if (!signal.aborted && !current.signal.aborted) {
         showToast("Couldn’t refresh Today’s tasks. Reload Today to see the saved changes.", "warning")

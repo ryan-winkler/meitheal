@@ -68,7 +68,7 @@ The plan is visible to people who can read the task. The calendar check stays pr
 
 A task planned for Tuesday and due on Friday appears on both days. On Tuesday, look in **Work → Planned work**. A promoted, overdue or due task shows its plan on the existing row. A block that ends exactly at midnight ends on the previous day. **Unscheduled** lists work without a deadline or a valid plan.
 
-**Snooze** changes the deadline. An open task with time reserved for today can stay in **Planned work**. Snoozing a completed row removes it from the list and updates the section count. If no tasks are due, the list shows its empty state.
+**Snooze** changes the deadline. An open task with time reserved for today can stay in **Planned work**. Snoozing a completed row removes it from the list and updates the section count. If you complete the task while Today refreshes, the new deadline stays saved and Today removes the old row. If no tasks are due, the list shows its empty state.
 
 ### Read the daily counters
 

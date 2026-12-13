@@ -2,6 +2,7 @@ import { expect } from "@playwright/test"
 
 import { currentBoardWriteHeaders } from "../helpers/current-board-http"
 import { test } from "../scripts/settings-persistence-fixture"
+import { deferred } from "./_helpers"
 
 test("Plan time keeps the Board and deadline, checks time changes and clears one block", async ({ household, page, request }) => {
   const { origin } = household
@@ -237,27 +238,50 @@ test("an interrupted work block save is checked on reload and viewers only see t
   await expect(page.locator("#td-work-block-status")).toContainText("17:00–17:30")
 })
 
-test("snoozing a completed row with retained planned hours removes it from Today", async ({ household, page, request }) => {
-  const headers = await currentBoardWriteHeaders(request, "household", { origin: household.origin })
-  const day = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Dublin" }).format(new Date())
-  const created = await request.post("/api/tasks", { headers, data: { title: "Test doorbell", due_date: day } })
-  expect(created.status()).toBe(201)
-  const { id, task_version } = await created.json()
-  const plan = await request.put("/api/tasks/" + id, { headers, data: {
-    updated_at: task_version, time_block_start: day + "T10:00:00.000Z", time_block_end: day + "T10:15:00.000Z",
-  } })
-  expect(plan.status()).toBe(200)
-  await page.goto("/today")
-  const row = page.locator(`#today-due-list .tli[data-id="${id}"]`)
-  await row.locator(".tli__checkbox").press("Space")
-  await expect(row).toHaveAttribute("data-status", "complete")
-  await expect(row.locator(".tli__planned")).toHaveCount(1)
-  await row.locator(".tli__snooze-btn").press("Enter")
-  await page.locator('.snooze-option[data-snooze="1"]').press("Enter")
-  await expect(row).toHaveCount(0)
-  await expect(page.locator("#today-due-list-count")).toHaveText("0")
-  await expect(page.locator("[data-today-due-empty]")).toBeVisible()
-  const saved = await (await request.get("/api/tasks/" + id, { headers })).json()
-  expect(saved.status).toBe("complete")
-  expect(saved.due_date > day).toBe(true)
-})
+for (const when of ["before", "during"]) {
+  test(`completing a planned task ${when} the snooze refresh removes it from Today`, async ({ household, page, request }) => {
+    const headers = await currentBoardWriteHeaders(request, "household", { origin: household.origin })
+    const day = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Dublin" }).format(new Date())
+    const created = await request.post("/api/tasks", { headers, data: { title: "Test doorbell", due_date: day } })
+    expect(created.status()).toBe(201)
+    const { id, task_version } = await created.json()
+    const plan = await request.put("/api/tasks/" + id, { headers, data: {
+      updated_at: task_version, time_block_start: day + "T10:00:00.000Z", time_block_end: day + "T10:15:00.000Z",
+    } })
+    expect(plan.status()).toBe(200)
+    await page.goto("/today")
+    const row = page.locator(`#today-due-list .tli[data-id="${id}"]`)
+    const finish = () => row.locator(".tli__checkbox").press("Space")
+    const held = deferred<void>()
+    const release = deferred<void>()
+    if (when === "before") {
+      await finish()
+      await expect(row).toHaveAttribute("data-status", "complete")
+    } else {
+      await page.route(url => url.searchParams.has("todayRefresh"), async route => {
+        const response = await route.fetch()
+        held.resolve()
+        await release.promise
+        await route.fulfill({ response }).catch(() => undefined)
+      }, { times: 1 })
+    }
+    try {
+      await expect(row.locator(".tli__planned")).toHaveCount(1)
+      await row.locator(".tli__snooze-btn").press("Enter")
+      await page.locator('.snooze-option[data-snooze="1"]').press("Enter")
+      if (when === "during") {
+        await held.promise
+        await finish()
+      }
+      await expect(row).toHaveCount(0)
+    } finally {
+      release.resolve()
+    }
+    await expect(page.locator(`#today-work-blocks-list .tli[data-id="${id}"]`)).toHaveCount(0)
+    await expect(page.locator("#today-due-list-count")).toHaveText("0")
+    await expect(page.locator("[data-today-due-empty]")).toBeVisible()
+    const saved = await (await request.get("/api/tasks/" + id, { headers })).json()
+    expect(saved.status).toBe("complete")
+    expect(saved.due_date > day).toBe(true)
+  })
+}

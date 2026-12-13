@@ -480,7 +480,7 @@ components:
           maxItems: 50
         next_cursor:
           anyOf:
-            - &a58
+            - &a59
               type: string
               pattern: ^[1-9][0-9]*$
             - type: "null"
@@ -3703,6 +3703,17 @@ paths:
             application/json:
               schema:
                 oneOf:
+                  - &a54
+                    type: object
+                    required:
+                      - code
+                      - timezone
+                    properties:
+                      code:
+                        const: TASK_WORK_BLOCK_CONTEXT_CHANGED
+                      timezone:
+                        type: string
+                    additionalProperties: false
                   - type: object
                     required:
                       - error
@@ -4926,8 +4937,10 @@ paths:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
         "409":
-          description: Task or calendar access changed
+          description: Task, schedule or calendar access changed. Check again before saving.
           content:
+            application/json:
+              schema: *a54
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
@@ -5108,7 +5121,7 @@ paths:
           in: header
           schema:
             type: string
-      requestBody: &a56
+      requestBody: &a57
         required: true
         content:
           application/json:
@@ -5179,14 +5192,14 @@ paths:
         - Tasks
       summary: Get one comment on a task
       description: If Home Assistant cannot verify current membership, mention selectors are hidden.
-      parameters: &a57
-        - &a54
+      parameters: &a58
+        - &a55
           name: id
           in: path
           required: true
           schema:
             type: string
-        - &a55
+        - &a56
           name: commentId
           in: path
           required: true
@@ -5215,13 +5228,13 @@ paths:
         it. A display name does not grant ownership. Home Assistant edits containing mentions require the
         rendered-account context.
       parameters:
-        - *a54
         - *a55
+        - *a56
         - name: X-Meitheal-Mention-Context
           in: header
           schema:
             type: string
-      requestBody: *a56
+      requestBody: *a57
       responses:
         "200":
           description: The updated comment
@@ -5272,7 +5285,7 @@ paths:
         - Tasks
       summary: Delete your comment
       description: Permanently remove a comment created by the same currently active Home Assistant user or automation credential.
-      parameters: *a57
+      parameters: *a58
       responses:
         "204":
           description: Comment deleted
@@ -5302,14 +5315,14 @@ paths:
       summary: List reactions on a task card
       description: Returns up to 50 reactions, newest first. Home Assistant ingress requires current membership. Automation
         tokens need tasks:read.
-      security: &a59
+      security: &a60
         - *a12
         - bearerAuth: []
       parameters:
-        - *a54
+        - *a55
         - name: cursor
           in: query
-          schema: *a58
+          schema: *a59
       responses:
         "200":
           description: Reactions and continuation cursor
@@ -5318,19 +5331,19 @@ paths:
               schema:
                 $ref: "#/components/schemas/TaskReactionPage"
         "400": *a31
-        "401": &a60
+        "401": &a61
           description: An ingress session or a valid automation token is required.
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
-        "403": &a61
+        "403": &a62
           description: An active, nonsystem Home Assistant account or an automation token with the required task scope is needed.
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
-        "404": &a62
+        "404": &a63
           description: The task or comment does not exist.
           content:
             application/problem+json:
@@ -5345,9 +5358,9 @@ paths:
       description: The same reaction by the same caller on the same target returns the existing reaction. The JSON body is
         limited to 1 KiB. Home Assistant ingress requires a fresh membership check before writing. Automation tokens
         need tasks:write.
-      security: *a59
+      security: *a60
       parameters:
-        - *a54
+        - *a55
       requestBody:
         required: true
         content:
@@ -5367,9 +5380,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/TaskReaction"
         "400": *a31
-        "401": *a60
-        "403": *a61
-        "404": *a62
+        "401": *a61
+        "403": *a62
+        "404": *a63
         "408":
           description: The request body did not arrive in time.
           content:
@@ -5397,9 +5410,9 @@ paths:
       summary: Remove your reaction from a task card
       description: Only the creator can remove a reaction. Home Assistant ingress requires a fresh membership check.
         Automation tokens need tasks:write.
-      security: *a59
+      security: *a60
       parameters:
-        - *a54
+        - *a55
         - name: reactionId
           in: path
           required: true
@@ -5409,8 +5422,8 @@ paths:
       responses:
         "204":
           description: Reaction removed
-        "401": *a60
-        "403": *a61
+        "401": *a61
+        "403": *a62
         "404":
           description: The reaction was not found on this target or is owned by a different caller.
           content:
@@ -5426,13 +5439,13 @@ paths:
       summary: List reactions on a task comment
       description: Returns up to 50 reactions, newest first. Home Assistant ingress requires current membership. Automation
         tokens need tasks:read.
-      security: *a59
+      security: *a60
       parameters:
-        - *a54
         - *a55
+        - *a56
         - name: cursor
           in: query
-          schema: *a58
+          schema: *a59
       responses:
         "200":
           description: Reactions and continuation cursor
@@ -5441,9 +5454,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/TaskReactionPage"
         "400": *a31
-        "401": *a60
-        "403": *a61
-        "404": *a62
+        "401": *a61
+        "403": *a62
+        "404": *a63
         "500": *a33
     post:
       operationId: addTaskCommentReaction
@@ -5453,8 +5466,8 @@ paths:
       description: The same reaction by the same caller on the same target returns the existing reaction. The JSON body is
         limited to 1 KiB. Home Assistant ingress requires a fresh membership check before writing. Automation tokens
         need tasks:write.
-      security: *a59
-      parameters: *a57
+      security: *a60
+      parameters: *a58
       requestBody:
         required: true
         content:
@@ -5474,9 +5487,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/TaskReaction"
         "400": *a31
-        "401": *a60
-        "403": *a61
-        "404": *a62
+        "401": *a61
+        "403": *a62
+        "404": *a63
         "408":
           description: The request body did not arrive in time.
           content:
@@ -5504,10 +5517,10 @@ paths:
       summary: Remove your reaction from a task comment
       description: Only the creator can remove a reaction. Home Assistant ingress requires a fresh membership check.
         Automation tokens need tasks:write.
-      security: *a59
+      security: *a60
       parameters:
-        - *a54
         - *a55
+        - *a56
         - name: reactionId
           in: path
           required: true
@@ -5517,8 +5530,8 @@ paths:
       responses:
         "204":
           description: Reaction removed
-        "401": *a60
-        "403": *a61
+        "401": *a61
+        "403": *a62
         "404":
           description: The reaction was not found on this target or is owned by a different caller.
           content:
@@ -5534,7 +5547,7 @@ paths:
       summary: Count card reactions for a batch of tasks
       description: Returns positive counts keyed by task ID. Comment reactions are excluded. Home Assistant ingress requires
         current membership. Automation tokens need tasks:read.
-      security: *a59
+      security: *a60
       parameters:
         - name: ids
           in: query
@@ -5551,8 +5564,8 @@ paths:
               schema:
                 $ref: "#/components/schemas/TaskReactionCounts"
         "400": *a31
-        "401": *a60
-        "403": *a61
+        "401": *a61
+        "403": *a62
         "500": *a33
   /api/tasks/{id}/links:
     get:
@@ -6948,7 +6961,7 @@ paths:
         malformed selections commit nothing. Color-only edits do not scan private selections. Body limit is 4 KiB with a
         five-second read bound. Responses are private and no-store. Existing middleware authentication, CSRF and rate
         limits still apply.
-      parameters: &a63
+      parameters: &a64
         - name: id
           in: path
           required: true
@@ -6998,7 +7011,7 @@ paths:
               schema:
                 type: string
                 const: private, no-store
-        "400": &a64
+        "400": &a65
           description: Invalid ID, label change or unexpected deletion body
           content:
             application/json:
@@ -7023,7 +7036,7 @@ paths:
               schema:
                 type: string
                 const: private, no-store
-        "403": &a65
+        "403": &a66
           description: Current HA administrator or local standalone operator required; agent tokens denied
           content:
             application/json:
@@ -7048,7 +7061,7 @@ paths:
               schema:
                 type: string
                 const: private, no-store
-        "404": &a66
+        "404": &a67
           description: Label no longer available
           content:
             application/json:
@@ -7073,7 +7086,7 @@ paths:
               schema:
                 type: string
                 const: private, no-store
-        "409": &a67
+        "409": &a68
           description: "No change committed: ambiguous/conflicting names or malformed stored selections"
           content:
             application/json:
@@ -7149,7 +7162,7 @@ paths:
               schema:
                 type: string
                 const: private, no-store
-        "499": &a68
+        "499": &a69
           description: Request cancelled before repository work
           content:
             application/json:
@@ -7174,7 +7187,7 @@ paths:
               schema:
                 type: string
                 const: private, no-store
-        "503": &a69
+        "503": &a70
           description: Current administrator verification, bounded body read or storage unavailable
           content:
             application/json:
@@ -7209,7 +7222,7 @@ paths:
         selections; deleting one duplicate retains their shared name references. The selected ID's legacy junctions and
         definition are removed in the same writer transaction. Private no-store responses contain no draft/template
         bodies. Middleware authentication, CSRF and rate limits still apply.
-      parameters: *a63
+      parameters: *a64
       responses:
         "200":
           description: Committed deletion
@@ -7232,12 +7245,12 @@ paths:
               schema:
                 type: string
                 const: private, no-store
-        "400": *a64
-        "403": *a65
-        "404": *a66
-        "409": *a67
-        "499": *a68
-        "503": *a69
+        "400": *a65
+        "403": *a66
+        "404": *a67
+        "409": *a68
+        "499": *a69
+        "503": *a70
   /api/habits:
     get:
       operationId: listHabits
