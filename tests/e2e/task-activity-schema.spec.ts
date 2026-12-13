@@ -66,6 +66,8 @@ async function qualifyOwnedPredecessor(databasePath: string) {
   const proof = await enrollCurrentOwnedLegacyFixture({ database: databasePath, markerPath: databasePath + ".board-grants.json",
     provenance: "created-in-this-test-and-never-restored" })
   try {
+    await expect(migrate(databasePath, "--check")).rejects.toThrow("Pending migrations: " + LOCAL_ACCOUNTS_MIGRATION)
+    await migrate(databasePath)
     await migrate(databasePath, "--check")
   } finally {
     await rm(proof.custodyDirectory, { recursive: true, force: true })

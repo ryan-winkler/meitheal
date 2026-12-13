@@ -13,8 +13,8 @@ okf_version: "0.2"
 
 # Sign-in and recovery
 
-- [Set up standalone accounts](kcs/local-accounts.md)
-- [Choose a browser session length and connect Pocket ID](kcs/browser-sessions.md)
+- [Set up standalone accounts](kcs/local-accounts.md) - Invite people and recover a lost sign-in.
+- [Choose a browser session length and connect Pocket ID](kcs/browser-sessions.md) - Manage provider access, expiry and device timers.
 
 # Tasks and planning
 

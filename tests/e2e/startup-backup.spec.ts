@@ -187,6 +187,8 @@ async function admitOwnedColdFixture() {
     provenance: "created-in-this-test-and-never-restored"
   })
   custodyDirectories.push(proof.custodyDirectory)
+  // The stopped continuity helper leaves account storage to the next startup writer.
+  await expect(migrate("--check")).rejects.toThrow("Pending migrations: " + LOCAL_ACCOUNTS_MIGRATION)
 }
 
 test.beforeEach(async () => {
@@ -285,17 +287,14 @@ test("the migration command snapshots before writing the ledger and managed star
     }
     writer.close()
     await admitOwnedColdFixture()
-    await execFileAsync(process.execPath, ["scripts/migrate.mjs", "--check"], {
-      cwd: webRoot,
-      timeout: 20_000
-    })
     process.env.MEITHEAL_STARTUP_BACKUP_HANDLED = "1"
     await ensureSchema()
+    await migrate("--check")
     const ledger = await getPersistenceClient().execute("SELECT name FROM __meitheal_migrations")
     expect(ledger.rows.length).toBeGreaterThan(0)
     expect(await readdir(backupDir)).toEqual(names)
   } finally {
-    getPersistenceClient().close()
+    resetPersistenceForTests()
     writer.close()
   }
 })
@@ -378,6 +377,7 @@ test("migration check leaves missing storage and an untracked legacy database al
   await migrate()
   await expect(migrate("--check")).rejects.toThrow(/Pending migrations:.*0016/)
   await admitOwnedColdFixture()
+  await migrate()
   const migrated = await readFile(dbPath)
   await expect(migrate("--check")).resolves.toMatchObject({
     stdout: expect.stringContaining("Migration check passed")
