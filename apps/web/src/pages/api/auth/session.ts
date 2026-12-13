@@ -1,0 +1,103 @@
+import type { APIRoute } from "astro"
+import {
+  takeDestination, beginOpenId, clearPendingIdentity, confirmOpenId, browserCookie, changeLocalPassword, endBrowserSessions, isLocalSessionActive, issueBrowserSession,
+  issueLocalInvite, issueLocalReset, LocalAccountError, redeemLocalCode,
+  setLocalAccountDisabled, setLocalAssignee, validDuration, verifyLocalPassword,
+} from "@domains/auth"
+import { getPersistenceClient } from "@domains/tasks"
+import { browserProblem } from "@lib/browser-admission"
+import { standaloneOrigin } from "../../../../scripts/installation-mode.mjs"
+
+const failures = new Map<string, { count: number, until: number }>()
+const messages: Record<string, string> = {
+  invalid_handle: "Use 3–32 letters, numbers or internal hyphens.",
+  invalid_display_name: "Enter a display name.",
+  invalid_password: "Use a password of 15 to 256 characters.",
+  invalid_code: "Check your handle and code, or request a new code.",
+  invalid_credentials: "Check your handle and password.",
+  handle_taken: "That handle is already in use.",
+  last_admin: "Keep one administrator available.",
+  assignee_changed: "Refresh the page and select an available person.",
+  board_owner: "Transfer ownership of this person’s Boards first.",
+  busy: "Please wait a moment and try again.",
+}
+
+export const GET: APIRoute = ({ locals }) =>
+  locals.localAccount ? Response.json({ ok: true }) : browserProblem(401, "Sign in again.")
+
+export const POST: APIRoute = async ({ request, locals }) => {
+  const account = locals.localAccount
+  const size = Number(request.headers.get("content-length"))
+  if (!Number.isInteger(size) || size < 2 || size > 8192 ||
+      request.headers.get("content-type")?.split(";")[0] !== "application/json") {
+    return browserProblem(400, "Send a short JSON request.")
+  }
+  const input = await request.json().catch(() => null)
+  if (!input || typeof input !== "object" || Array.isArray(input) ||
+      Object.values(input).some(value => typeof value !== "string")) return browserProblem(400, "Check the form.")
+  const { action, duration, handle = "", password = "", target = "" } = input as Record<string, string>
+  const secure = standaloneOrigin().startsWith("https:")
+  const db = getPersistenceClient()
+  const end = () => clearPendingIdentity(request,
+    Response.json({ ok: true, signedOut: true }, { headers: { "set-cookie": browserCookie(secure) } }))
+  if (account && (action === "logout" || action === "logout-all" || action === "logout-others")) {
+    if (!await endBrowserSessions(db, account, action)) return browserProblem(401, "Sign in again.")
+    return action === "logout-others" ? Response.json({ ok: true }) : end()
+  }
+  if (account && (action === "confirm-link" || action === "confirm-unlink" || action === "cancel-link")) {
+    if (!await confirmOpenId(db, request, account, action, input.confirmation).catch(() => false)) return browserProblem(409, "This confirmation expired or is unavailable. Restart from Settings.")
+    return action === "cancel-link" ? clearPendingIdentity(request, Response.json({ cancelled: true })) : end()
+  }
+  if (!account && action === "oidc" && validDuration(duration)) {
+    const expected = input.automatic === "on" ? handle.trim().toLowerCase().replace(/^@/, "") : ""
+    if (input.automatic === "on" && !expected) return browserProblem(400, "Enter your handle for automatic sign-in.")
+    return await beginOpenId(db, { action, duration, ...(expected ? { expected } : {}) }).catch(() => null) ??
+      browserProblem(503, "Provider unavailable. Use your Meitheal password.")
+  }
+  if (!account && action !== "login" && action !== "redeem") return browserProblem(401, "Sign in again.")
+  if (account && (action === "login" || action === "redeem")) return browserProblem(409, "Sign out before switching accounts.")
+  if ((!account || action === "duration") && !validDuration(duration)) return browserProblem(400, "Choose a session length.")
+  const now = Date.now()
+  for (const [key, bucket] of failures) if (bucket.until <= now) failures.delete(key)
+  const key = account?.id ?? handle.trim().toLowerCase().replace(/^@/, "").slice(0, 32)
+  const bucket = failures.get(key) ?? { count: 0, until: now + 60_000 }
+  if (bucket.count >= 6 || failures.size >= 1000) return browserProblem(429, "Wait a minute before trying again.")
+  bucket.count++
+  failures.set(key, bucket)
+  try {
+    if (account && action === "password") {
+      await changeLocalPassword(db, account.id, password, input.newPassword ?? "", account.sessionId)
+      failures.delete(key)
+      return end()
+    }
+    const person = action === "redeem"
+      ? await redeemLocalCode(db, input.code ?? "", handle, input.displayName ?? "", password)
+      : await verifyLocalPassword(db, account?.handle ?? handle, password)
+    if (!person || (account && person.id !== account.id)) return browserProblem(401, messages.invalid_credentials!)
+    failures.delete(key)
+    if ((!account || action === "duration") && validDuration(duration)) {
+      const secret = await issueBrowserSession(db, person, duration, account?.sessionId)
+      if (!secret) return browserProblem(401, "Sign in again.")
+      return clearPendingIdentity(request, Response.json({ ok: true, destination: takeDestination(request) }, { headers: { "set-cookie": browserCookie(secure, secret, duration) } }))
+    }
+    if (account && (action === "link" || action === "unlink")) {
+      return await beginOpenId(db, { action, person, sessionId: account.sessionId }).catch(() => null) ??
+        browserProblem(503, "Check the provider configuration and try again.")
+    }
+    if (!account?.isAdmin || !await isLocalSessionActive(db, account)) return browserProblem(403, "Administrator access required.")
+    if (action === "assignee" && typeof input.previous === "string" && typeof input.assignee === "string") {
+      await setLocalAssignee(db, account.id, account.sessionId, target, input.previous, input.assignee)
+      return Response.json({ ok: true })
+    }
+    if (action === "invite") return Response.json(await issueLocalInvite(db, account.id, handle, account.sessionId))
+    if (action === "reset") return Response.json(await issueLocalReset(db, account.id, target, account.sessionId))
+    if (action === "disable" || action === "enable") {
+      await setLocalAccountDisabled(db, account.id, target, action === "disable", account.sessionId)
+      return Response.json({ ok: true })
+    }
+    return browserProblem(400, "Check the form.")
+  } catch (error) {
+    if (!(error instanceof LocalAccountError)) throw error
+    return browserProblem(400, messages[error.code] ?? "That change is unavailable. Check your access and try again.")
+  }
+}

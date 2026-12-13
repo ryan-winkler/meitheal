@@ -9,7 +9,7 @@ import { apiError } from "@lib/api-response"
 import { requireAssignedTaskWriteAccess, restrictedAssigneeId } from "@lib/agent-token-guard"
 import { checkCommentMentionWriteContext, commentAttempt, legacyCommentAttempt, commentMentionProblem, prepareCommentMentions } from "@lib/comment-mention-request"
 import { commentAttemptHorizonMs, commentMentions, hasCommentMentionSelector, redactCommentMentionSelectors } from "@lib/comment-mentions"
-import { verifiedIngressUser } from "@lib/verified-ingress-user"
+import { verifiedWorkspaceUser } from "@lib/verified-ingress-user"
 import { notifyAgentComment } from "@domains/notifications"
 import { activeParticipantRequired, commentFailure, commentJson, hasCurrentTaskParticipant, readComment, resolveCommentAuthor } from "@lib/task-comment-request"
 
@@ -50,7 +50,7 @@ export const POST: APIRoute = withBoardScope({ resource: "task", action: "edit" 
   const content = await readComment(request)
   if (content instanceof Response) return content
 
-  const explicitAttempt = verifiedIngressUser(locals) ? commentAttempt(request) : null
+  const explicitAttempt = verifiedWorkspaceUser(locals) ? commentAttempt(request) : null
   if (explicitAttempt instanceof Response) return explicitAttempt
   let attempt: { key: string; issuedAt: number; legacyPlain?: boolean } | null = explicitAttempt
   const parsedMentions = commentMentions(content)
@@ -95,7 +95,7 @@ export const POST: APIRoute = withBoardScope({ resource: "task", action: "edit" 
         return attemptResponse(prior ?? { state: "gone" })
       }
     }
-    const prepared = await prepareCommentMentions(content, parsedMentions, locals, request.signal)
+    const prepared = await prepareCommentMentions(content, parsedMentions, locals, request.signal, scope.boardId)
     if (prepared instanceof Response) return prepared
     if (prepared.recipients.length && !attempt) return commentMentionProblem("Start this comment again to send its mentions.", 400)
     if (attempt && actor.owner) {

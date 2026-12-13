@@ -85,6 +85,7 @@ type CustomToolHandler = (
 
 /** Operations to exclude from MCP tools (internal/system endpoints) */
 const EXCLUDED_OPS = new Set([
+  "checkBrowserSession", "manageBrowserSession",
   "getAgentContext", "getWorkDestinations", "saveWorkDestination", // Credential bootstrap and human Board configuration
   "reviewTaskProposal", "acceptTaskProposal", // Human-only proposal decisions
   "createRule", "replaceRules", "updateRule", "deleteRule", "restoreRuleDefaults",
@@ -815,6 +816,8 @@ export const POST: APIRoute = async context => {
 
     // Execute tool
     if (method === "tools/call") {
+      // The internal tool request carries the bearer, but cannot preserve a Supervisor user.
+      if (locals.behindIngress) return rpcError(reqId, -32600, "Use the direct agent connection for tool calls.")
       const toolName = typeof params.name === "string" ? params.name : ""
       const args = params.arguments ?? {}
       if (!toolName || !isRecord(args)) return rpcError(reqId, -32602, "Expected a tool name and arguments object")

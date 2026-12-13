@@ -9,7 +9,7 @@ import {
   type VerifiedActivityProvenance,
 } from "@domains/tasks"
 import type { Locale } from "./locale"
-import { verifiedIngressUser } from "./verified-ingress-user"
+import { verifiedWorkspaceUser } from "./verified-ingress-user"
 
 export interface ProvenanceLink {
   href: string
@@ -33,7 +33,7 @@ export function resolveRecentActivityActor(locals: App.Locals, request?: Request
     }
     return { kind: "agent", personKey: null, provenance }
   }
-  const user = verifiedIngressUser(locals)
+  const user = verifiedWorkspaceUser(locals)
   if (user) return { kind: "human", personKey: recentActivityPersonKey(user.id) }
   return { kind: "system", personKey: null }
 }

@@ -2,6 +2,7 @@
 import { t } from "../../i18n/translations"
 import type { Locale } from "../../lib/locale"
 import { SETTINGS_SECTIONS } from "../../lib/settings-registry"
+import SettingsSignIn from "./SettingsSignIn.astro"
 import SettingsActionRow from "./SettingsActionRow.astro"
 import SettingsPanelCard from "./SettingsPanelCard.astro"
 import SettingsSectionIntro from "./SettingsSectionIntro.astro"
@@ -24,6 +25,7 @@ const peopleNotificationsSection = SETTINGS_SECTIONS.find((section) => section.i
 >
   <SettingsSectionIntro section={peopleNotificationsSection} />
   <div class="settings-grid">
+    {Astro.locals.localAccount && <SettingsSignIn />}
     <!-- Personal Browser Notification Preferences (prominent above-the-fold card) -->
     <div style="grid-column: 1 / -1;">
       <SettingsPanelCard

@@ -11,6 +11,11 @@ okf_version: "0.2"
 - [Settings troubleshooting](kcs/settings-troubleshooting.md) - Find settings and diagnose navigation problems.
 - [Custom themes](kcs/custom-themes.md) - Build custom CSS themes and verify WCAG AA contrast tokens.
 
+# Sign-in and recovery
+
+- [Set up standalone accounts](kcs/local-accounts.md)
+- [Choose a browser session length and connect Pocket ID](kcs/browser-sessions.md)
+
 # Tasks and planning
 
 - [Task lifecycle glossary](kcs/task-lifecycle-glossary.md) - Understand task status and transitions.

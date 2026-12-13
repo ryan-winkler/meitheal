@@ -7,6 +7,7 @@ import path from "node:path"
 import { finalizeStartupBoardGrant } from "./board-grant-journal.mjs"
 import { boardRouteSelection } from "./board-route-selection.mjs"
 import { isMemoryDatabase, openDatabaseForStartup, withStartupWriteTransaction } from "./database-client.mjs"
+import { checkInstallation, launchAuthority, protectsIdentityHeaders, SUPERVISOR_ADDRESS } from "./installation.mjs"
 import { runWithIngressTransport, waitForDownloadDrain } from "./ingress-transport.mjs"
 import { DEFAULT_WEBSERVER_PORT, parsePortSpec } from "./port-spec.mjs"
 import { recordIngressStreamAbort } from "./runtime-counters.mjs"
@@ -15,7 +16,6 @@ import { applyStartupBoardSchema, validateStartupTaskSchema } from "./task-schem
 
 // Home Assistant's documented ingress transport peer. Forwarding headers and
 // Astro's clientAddress can describe the client, so neither establishes this.
-const SUPERVISOR_ADDRESS = "172.30.32.2"
 const supervisorToken = process.env.SUPERVISOR_TOKEN
 const configuredPath = process.env.INGRESS_PATH
 const databaseExportPath = "/api/export/database.sqlite"
@@ -86,18 +86,24 @@ process.on("SIGINT", () => shutdown("SIGINT"))
 async function prepareDatabase() {
   const url = process.env.MEITHEAL_DB_URL ?? "file:./.data/meitheal.db"
   // Astro initializes the process-owned in-memory database before serving its first request.
-  if (isMemoryDatabase(url)) return
+  if (isMemoryDatabase(url)) {
+    if (launch) throw new Error("Use a persistent local database for this installation.")
+    return
+  }
   const migrated = process.env.MEITHEAL_STARTUP_BACKUP_HANDLED === "1"
   if (!migrated && url.startsWith("file:")) {
     await mkdir(path.dirname(path.resolve(url.slice("file:".length))), { recursive: true })
   }
   const client = await openDatabaseForStartup(url, { readOnly: migrated, markerPath: process.env.MEITHEAL_BOARD_GRANT_PATH })
   try {
+    await checkInstallation(client, launch, { required: migrated && !!launch })
     if (!migrated) {
       await autoBackupDb(client)
       let initialRevision = null
       await withStartupWriteTransaction(client, async tx => {
+        await checkInstallation(tx, launch)
         const result = await applyStartupBoardSchema(client, tx)
+        await checkInstallation(tx, launch, { enroll: true })
         initialRevision = result.revision
       })
       await finalizeStartupBoardGrant(client, initialRevision)
@@ -146,17 +152,17 @@ async function supervisorProtectsIdentityHeaders() {
     })
     if (!response.ok) return false
     const { data } = await response.json()
-    const version = typeof data?.supervisor === "string" && data.supervisor.match(/^(\d{4})\.(\d{1,2})\.(\d+)$/)
-    if (!version) return false
-    const [, year, month, patch] = version.map(Number)
-    // Earlier versions may forward a caller-supplied groups header unchanged.
-    return year > 2026 || (year === 2026 && (month > 10 || (month === 10 && patch >= 4)))
+    return protectsIdentityHeaders(data?.supervisor)
   } catch {
     return false
   }
 }
 
-const identityHeadersSafe = await supervisorProtectsIdentityHeaders()
+const launch = await launchAuthority()
+const host = process.env.MEITHEAL_HOST?.trim() || process.env.HOST?.trim() || (supervisorToken ? "0.0.0.0" : "127.0.0.1")
+const isolated = (!launch && !supervisorToken) || launch?.mode === "local" || (launch?.mode === "standalone" && launch.authority.startsWith("http:"))
+if (isolated && host !== "127.0.0.1" && host !== "::1") throw new Error("Use a loopback listener for local access.")
+const identityHeadersSafe = launch ? launch.mode === "ha" : await supervisorProtectsIdentityHeaders()
 if (supervisorToken && !identityHeadersSafe) {
   console.warn("Supervisor identity headers disabled. Check Supervisor connectivity and version (2026.10.4 or later).")
 }
@@ -189,12 +195,16 @@ if (shuttingDown) process.exit(0)
 const ephemeralPort = !process.env.MEITHEAL_PORTS && process.env.PORT?.trim() === "0"
 const parsedPorts = parsePortSpec(process.env.MEITHEAL_PORTS ?? process.env.PORT ?? DEFAULT_WEBSERVER_PORT)
 const ports = ephemeralPort ? [0] : parsedPorts.ok ? parsedPorts.ports : [DEFAULT_WEBSERVER_PORT]
-const host = process.env.MEITHEAL_HOST?.trim() || process.env.HOST?.trim() || "0.0.0.0"
 
 function createRequestListener(boundServer) {
   return (req, res) => {
   // An IPv4 connection to an IPv6 listener may have a mapped address.
   const peer = req.socket.remoteAddress?.replace(/^::ffff:/, "") ?? ""
+  if (isolated && ((peer !== "127.0.0.1" && peer !== "::1") ||
+      !/^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/i.test(req.headers.host ?? ""))) {
+    res.writeHead(403, { "cache-control": "private, no-store" }).end()
+    return
+  }
   const fromSupervisor = Boolean(supervisorToken) && peer === SUPERVISOR_ADDRESS
 
   // Normalize only the path. Preserve the query string exactly.
@@ -305,6 +315,18 @@ function createRequestListener(boundServer) {
 
   runWithIngressTransport(transportContext, () => handler(req, res))
   }
+}
+
+// Do not keep an old App identity alive after removal or replacement. The
+// supervisor restarts this process and checks both proofs before reopening.
+if (launch?.mode === "ha") {
+  setInterval(async () => {
+    try {
+      if ((await launchAuthority())?.authority === launch.authority) return
+    } catch { /* treat a failed proof as lost authority */ }
+    writeJsonLine(2, { event: "web.supervisor_access_lost", level: "error", time: new Date().toISOString() })
+    process.exit(1)
+  }, 60_000).unref()
 }
 
 for (const listenPort of ports) {

@@ -196,6 +196,7 @@ const { personalForm } = Astro.props
 
 <script>
   import { showToast } from "@lib/toast"
+  import { workspaceStorageKey } from "@lib/workspace-preferences"
   import { createClientLogger } from "@lib/client-logger"
   import { pageLifecycle } from "@lib/page-lifecycle"
   import { initIconPicker } from "@lib/controllers/icon-picker-controller"
@@ -223,10 +224,10 @@ const { personalForm } = Astro.props
     let editingPillarId: string | null = null
     let editingPersonal = false
     let opener: HTMLElement | null = null
-    const savedMessageKey = "meitheal-pillar-saved"
+    const savedMessageKey = workspaceStorageKey("meitheal-pillar-saved:")
     try {
-      const saved = sessionStorage.getItem(savedMessageKey)
-      if (saved) {
+      const saved = savedMessageKey && sessionStorage.getItem(savedMessageKey)
+      if (saved && savedMessageKey) {
         sessionStorage.removeItem(savedMessageKey)
         showToast(saved, "success")
       }
@@ -500,7 +501,10 @@ const { personalForm } = Astro.props
             ? (form.dataset.updatedToast || '"{name}" updated')
             : (form.dataset.createdToast || 'Pillar "{name}" created')
           const message = isPersonal ? "Personal Pillar saved." : toastTemplate.replace("{name}", name)
-          try { sessionStorage.setItem(savedMessageKey, message) } catch { showToast(message, "success") }
+          try {
+            if (savedMessageKey) sessionStorage.setItem(savedMessageKey, message)
+            else showToast(message, "success")
+          } catch { showToast(message, "success") }
           closePillarModal(true)
           window.location.reload()
         } else {

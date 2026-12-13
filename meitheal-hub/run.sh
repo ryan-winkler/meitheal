@@ -99,6 +99,16 @@ if [ -z "${MEITHEAL_VERSION:-}" ]; then
   export MEITHEAL_VERSION="0.0.3"
 fi
 export NODE_ENV="production"
+cd /opt/meitheal/apps/web
+test -f scripts/check-launch.mjs && test -f scripts/serve.mjs && test -f dist/server/entry.mjs || exit 1
+if [ "${MEITHEAL_MODE-ha}" != "ha" ]; then
+  echo "The Supervisor service requires HA mode. Use /run-local.sh for a separate installation." >&2
+  exit 1
+fi
+export MEITHEAL_MODE=ha
+if ! s6-setuidgid meitheal node scripts/check-launch.mjs; then
+  exec s6-setuidgid meitheal node scripts/locked.mjs
+fi
 STARTUP_TS=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 echo "{\"event\":\"addon.startup\",\"version\":\"${MEITHEAL_VERSION}\",\"time\":\"${STARTUP_TS}\"}"
 
@@ -261,11 +271,7 @@ if [ -f /opt/meitheal/apps/web/package.json ]; then
   fi
   echo "{\"event\":\"web.starting\",\"host\":\"${HOST}\",\"port\":\"${PORT}\",\"time\":\"$(date -u +"%Y-%m-%dT%H:%M:%SZ")\"}"
   # Normalize double slashes from HA Supervisor before routing the request.
-  if [ -f scripts/serve.mjs ]; then
-    start_child node scripts/serve.mjs
-  else
-    start_child node dist/server/entry.mjs
-  fi
+  start_child node scripts/serve.mjs
 
   for attempt in $(seq 1 45); do
     if ! signal_child 0; then

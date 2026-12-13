@@ -1,0 +1,43 @@
+---
+import { openIdConfirmation, signInRedirect } from "@domains/auth"
+import browserLifetime from "../../../lib/browser-lifetime.js?raw"
+import "../../../styles/global.css"
+const account = Astro.locals.localAccount
+const pending = account && openIdConfirmation(Astro.request, account)
+if (!pending || !account) return signInRedirect("/sign-in")
+const link = pending.intent.action === "link"
+---
+<!doctype html>
+<html lang="en" data-browser-session={account.sessionId} data-browser-expiry={account.expiresAt ?? undefined}>
+  <head>
+    <title>Confirm sign-in method · Meitheal</title>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <script is:inline set:html={browserLifetime} />
+  </head>
+  <body>
+    <main>
+      <h1>{link ? "Link this account?" : "Remove this sign-in method?"}</h1>
+      <p><strong>{account.displayName}</strong> · @{account.handle}</p>
+      <p><strong>{pending.label}</strong> · {new URL(pending.config.serverMetadata().issuer).host}</p>
+      <p>{link ? "Both sign-in methods will open the same profile." : "Use your Meitheal password next time."} This signs you out on all devices.</p>
+      <form method="post" data-session-form={link ? "confirm-link" : "confirm-unlink"}>
+        <input type="hidden" name="confirmation" value={pending.confirmation} />
+        <button class="btn-primary">{link ? "Confirm link" : "Confirm unlink"}</button>
+        <button type="submit" class="btn-secondary" value="cancel-link">Cancel</button>
+        <p role="status"></p>
+      </form>
+    </main>
+    <script>
+      import { bindSessionForms } from "@lib/session-forms"
+      const lifecycle = new AbortController()
+      bindSessionForms(lifecycle.signal)
+      window.addEventListener("pagehide", event => { if (!event.persisted) lifecycle.abort() }, { signal: lifecycle.signal })
+    </script>
+  </body>
+</html>
+<style>
+  main { width: min(100%, 28rem); padding: 1.5rem; margin: auto; overflow-wrap: anywhere }
+  h1 { font-size: 1.5rem; font-weight: 600 }
+  p { margin-block: 1rem }
+</style>

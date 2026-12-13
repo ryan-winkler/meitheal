@@ -392,6 +392,13 @@ export const SETTINGS_FIELDS: SettingsFieldDescriptor[] = [
     keywords: ["features", "modules", "toggles", "gamification", "streaks"],
   },
   {
+    id: "field-sign-in",
+    label: "Sign-in & security",
+    anchorId: "sign-in",
+    sectionId: "people-notifications-settings",
+    keywords: ["session length", "browser", "365 days", "unlimited", "sign out", "password", "local accounts"],
+  },
+  {
     id: "field-people",
     label: "Household People",
     anchorId: "default-assignee-select",

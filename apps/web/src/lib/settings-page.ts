@@ -57,6 +57,10 @@ function bootSettingsPage(): void {
 
   shell.dataset.settingsBooted = "true"
 
+  if (document.querySelector("[data-session-form]")) {
+    const signal = pageLifecycle.signal
+    void import("./session-forms").then(({ bindSessionForms }) => bindSessionForms(signal))
+  }
   initSettingsController()
   initSettingsShell()
   initSettingsLabels(pageLifecycle.signal)

@@ -31,15 +31,20 @@ writeFileSync(
   JSON.stringify({ version: MEITHEAL_VERSION, generatedAt: new Date().toISOString() })
 );
 
-// The layout and sidebar already load these modules together. Share four
-// browser chunks to avoid a separate request and repeated imports for each
-// helper. Keep optional features and dynamic entry points outside the groups.
+// Layout already imports these modules on every page. Group their static
+// dependencies in load order so that filters and dialogs share the shell.
+// Leave optional editors, overlays and dynamic entry points on demand.
 const sharedBrowserGroups = [
-  { name: "shell", test: /\/src\/lib\/(?:page-lifecycle|page-shell-links|client-logger|ingress-navigation|ingress-state-persistence|workspace-preferences|safe-fetch|safe-html|dom-helpers|browser-uuid)\.ts$/ },
-  { name: "work", test: /\/src\/lib\/(?:task-api|task-api-client|task-page-url|task-detail-handoff)\.ts$/ },
-  { name: "dialogs", test: /\/src\/lib\/(?:dialog-overlay|focus-trap|layout-shortcuts-controller|single-key-shortcuts)\.ts$/ },
-  { name: "icons", test: /\/src\/(?:generated\/icon-registry|lib\/tabler-svg)\.ts$/ },
+  { name: "shell", test: /\/src\/lib\/(?:page-lifecycle|page-shell-links|client-logger|ingress-navigation|ingress-state-persistence|workspace-preferences|safe-fetch|safe-html|dom-helpers|browser-uuid|task-api|task-api-client|task-page-url|task-detail-handoff|network-only-worker|board-workspace|online-search-client)\.ts$/ },
+  { name: "filters", test: /\/src\/lib\/(?:calendar-day|status-config|filter-state|filter-engine|table-registry|task-view-route|kanban-query)\.ts$/ },
+  { name: "dialogs", test: /\/src\/(?:generated\/icon-registry|lib\/(?:tabler-svg|dialog-overlay|focus-trap|layout-shortcuts-controller|single-key-shortcuts|confirm-dialog|prompt-dialog|toast|notification-preferences|swipe-dismiss))\.ts$/ },
 ];
+
+// Group the controllers loaded by Layout. Keep offline sync independent.
+sharedBrowserGroups.push(
+  { name: "workspace", test: /\/src\/lib\/(?:work-link|custom-field-defs|boards-page|area-selector-controller|task-capture-placement|open-workspace-capture|deferral-client|workspace-entry)\.ts$/ },
+  { name: "layout", test: /\/src\/(?:domains\/navigation\/keyboard-shortcuts|lib\/(?:theme-watcher|ha-theme-bridge|mobile-sidebar-controller|webmcp-controller))\.ts$/ },
+);
 
 // A dynamic import runs after its host and all static imports have loaded.
 // Vite handles CSS separately. Keep the original order of all other preloads.

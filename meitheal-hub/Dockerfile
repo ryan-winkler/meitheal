@@ -79,7 +79,9 @@ COPY --from=builder /build/apps/web/drizzle/ apps/web/drizzle/
 # Copy entrypoints from builder (not from build context)
 COPY --from=builder /build/meitheal-hub/run.sh /run.sh
 COPY --from=builder /build/meitheal-hub/run-local.sh /run-local.sh
-RUN chmod +x /run.sh /run-local.sh
+RUN chmod +x /run.sh /run-local.sh \
+    && printf '%s\n' "$MEITHEAL_VERSION" > /opt/meitheal/app-version \
+    && chmod 0444 /opt/meitheal/app-version
 
 # Copy rootfs overlay (backup scripts, service definitions)
 COPY --from=builder /build/meitheal-hub/rootfs/ /

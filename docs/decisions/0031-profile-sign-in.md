@@ -7,7 +7,7 @@ description: "Keep automatic Home Assistant access and permit an independent sig
 # ADR 0031: Sign in to one profile through separate trusted entry points
 
 - **Date** 2026-12-13
-- **Status** Accepted for implementation. Independent sign-in and account linking remain unavailable.
+- **Status** Accepted. Standalone accounts and optional OpenID Connect use a separate service. HA profile linking still requires a verified authority and isolated entry point.
 - **Deciders** Meitheal maintainers
 
 ## Context

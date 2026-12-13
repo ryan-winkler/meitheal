@@ -150,7 +150,7 @@ export class CommentMentionRepository {
         rows: [comment]
       } =
         await tx.execute(sql`INSERT INTO comments(task_id,content,author,owner_key,inactivity_spike_human)
-        SELECT id,${content},${author},${owner},${verifiedHuman && this.scope.principal.kind === "ha_user" ? 1 : 0} FROM tasks WHERE id=${taskId} AND ${taskOwnedBy(this.scope)} RETURNING ${sourceSql(commentColumns)}`)
+        SELECT id,${content},${author},${owner},${verifiedHuman && scopeMentionRecipientKey(this.scope) ? 1 : 0} FROM tasks WHERE id=${taskId} AND ${taskOwnedBy(this.scope)} RETURNING ${sourceSql(commentColumns)}`)
       if (!comment) return { state: "missing" } as const
       if (!attempt.legacyPlain)
         await tx.execute(

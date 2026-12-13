@@ -129,3 +129,11 @@ This file is the canonical design-engineering specification and `learn-taste` le
 | --- | --- | --- |
 | The frequency and end controls could extend beyond the right edge at 320 pixels. | The label sits above the frequency. End choices can wrap. The middle of the dialog scrolls between the title and actions. | People can inspect the complete rule and confirm it with one hand in either orientation. |
 | A repeating task always looked tied to a fixed date. | The date choice appears when a local repeat rule is active. Managed schedules identify the calendar or Routine that controls them. | A household can choose a fixed schedule or a gap after completion without adding another field to one-off tasks. |
+
+### Browser sign-in on shared devices
+
+**Before** · The initial duration label clipped at 320 px. Updating a session at the same Settings anchor left the old tab proof in memory.
+
+**After** · Use the same short duration choices at sign-in and in Settings. Explain unlimited access next to the selector and identify the current deadline separately. Reload Settings with the new session after password confirmation.
+
+**Why** · People can see the duration on a phone, tell when the current session expires and use the new session immediately.

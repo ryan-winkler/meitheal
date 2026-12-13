@@ -30,12 +30,13 @@ let seen: { board: string | null, authorization: string | null, admin: string | 
 function ctx(request: Request, params = {}): APIContext {
   return { request, url: new URL(request.url), params, locals: {} } as APIContext
 }
-async function call(name: string, args: Record<string, unknown>, selection: string | null = board, query = "") {
+async function call(name: string, args: Record<string, unknown>, selection: string | null = board, query = "", ingress = false) {
   const request = new Request(`http://127.0.0.1/api/mcp${query}`, { method: "POST", headers: {
     "content-type": "application/json", authorization: `Bearer ${token}`,
     ...(selection === null ? {} : { "x-meitheal-board-id": selection }),
   }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) })
   const context = ctx(request)
+  context.locals.behindIngress = ingress
   context.locals.agentToken = (await resolveAgentAuth(request))!
   const response = await rpc(context)
   const body = await response.json()
@@ -214,4 +215,9 @@ test("generated MCP update uses the canonical writer without a task-read upgrade
   expect(seen).toEqual([{ board, authorization: `Bearer ${token}`, admin: null }])
   const row = (await getPersistenceClient().execute({ sql: "SELECT title FROM tasks WHERE id = ?", args: [task.id] })).rows[0]
   expect(row?.title).toBe("Edited by assigned-only tool")
+})
+
+test("an ingress tool request cannot drop the human authority at loopback", async () => {
+  expect(await call("completeTask", { id: "MTH-1" }, board, "", true)).toHaveProperty("error")
+  expect(seen).toHaveLength(0)
 })

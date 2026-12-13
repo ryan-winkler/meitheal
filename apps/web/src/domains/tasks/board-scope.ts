@@ -69,6 +69,7 @@ export type WorkspaceContext = { boardId: string; areaId?: string; projectId?: s
 type PrincipalProof = {
   expiresAt: number
   administrator: boolean
+  checkSession?: (db: Pick<Client, "execute">) => Promise<boolean>
   tokenScopes?: readonly string[]
   assignedTo?: string | null | undefined
   ingressPrincipal?: VerifiedPrincipal
@@ -248,6 +249,9 @@ export function scopeIntakeSubmission(scope: BoardScope): ScopeState["intakeSubm
 /** Existing comment/reaction ownership keys retain their durable actor identity. */
 export function scopeCommentOwnerKey(scope: BoardScope): string | null {
   requireBoardScope(scope)
+  if (scope.principal.kind === "local_operator" && principalProof(scope.principal)?.checkSession) {
+    return createHash("sha256").update(`comment-owner:local:${scope.principal.id}`).digest("hex")
+  }
   if (scope.principal.kind !== "ha_user" && scope.principal.kind !== "agent") return null
   const kind = scope.principal.kind === "ha_user" ? "home-assistant" : "automation"
   return createHash("sha256").update(`comment-owner:${kind}:${scope.principal.id}`).digest("hex")
@@ -255,7 +259,7 @@ export function scopeCommentOwnerKey(scope: BoardScope): string | null {
 
 export function scopeMentionRecipientKey(scope: BoardScope): string | null {
   requireBoardScope(scope)
-  return scope.principal.kind === "ha_user"
+  return scope.principal.kind === "ha_user" || principalProof(scope.principal)?.checkSession
     ? createHash("sha256")
         .update(`comment-mention:${scope.principal.id}`)
         .digest("hex")

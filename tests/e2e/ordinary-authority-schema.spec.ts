@@ -32,9 +32,10 @@ import {
 import { resolveIntakeSubmissionScope } from "../../apps/web/src/domains/tasks/intake-scope"
 import { CUSTOM_BOARD_KEYS_MIGRATION } from "../../apps/web/drizzle/migrations/0017_custom_board_keys.mjs"
 import { TASK_EXPERIENCE_MIGRATION } from "../../apps/web/drizzle/migrations/0018_task_experience.mjs"
-import { BOARD_BOOKMARKS_MIGRATION, BOARD_BOOKMARKS_SCHEMA_VERSION } from "../../apps/web/drizzle/migrations/0019_board_bookmarks.mjs"
+import { BOARD_BOOKMARKS_MIGRATION } from "../../apps/web/drizzle/migrations/0019_board_bookmarks.mjs"
+import { LOCAL_ACCOUNTS_MIGRATION, LOCAL_ACCOUNTS_SCHEMA_VERSION } from "../../apps/web/drizzle/migrations/0020_local_accounts.mjs"
 
-const schema25Upgrade = ["0016_ordinary_boards.mjs", CUSTOM_BOARD_KEYS_MIGRATION, TASK_EXPERIENCE_MIGRATION, BOARD_BOOKMARKS_MIGRATION]
+const schema25Upgrade = ["0016_ordinary_boards.mjs", CUSTOM_BOARD_KEYS_MIGRATION, TASK_EXPERIENCE_MIGRATION, BOARD_BOOKMARKS_MIGRATION, LOCAL_ACCOUNTS_MIGRATION]
 
 let directory: string
 let db: Awaited<ReturnType<typeof openDatabaseForStartup>>
@@ -215,7 +216,7 @@ test("an eligible local schema25 upgrade enrolls Board authority and applies the
   })
   expect(
     (await db.execute("SELECT value FROM app_settings WHERE key = 'schema_version'")).rows[0]?.value
-  ).toBe(String(BOARD_BOOKMARKS_SCHEMA_VERSION))
+  ).toBe(String(LOCAL_ACCOUNTS_SCHEMA_VERSION))
   expect(
     (await db.execute("PRAGMA table_info(task_boards)")).rows.some(
       (row) => row.name === "storage_encoding"

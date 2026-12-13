@@ -1027,6 +1027,21 @@ const paths = {
     },
   },
   // ── Health ──
+  "/api/auth/session": {
+    get: {
+      operationId: "checkBrowserSession",
+      tags: ["System"],
+      summary: "Check the current standalone browser session",
+      responses: { 200: { description: "Current browser session" }, 401: { description: "Sign in again" } },
+    },
+    post: {
+      operationId: "manageBrowserSession",
+      tags: ["System"],
+      summary: "Sign in or manage this standalone browser and local accounts",
+      description: "Same-origin browser requests only. The session accepts browser, 1, 7, 30, 90, 365 or unlimited. Use the active browser proof for signed-in requests. Confirm the local password to change duration, manage accounts, link an assignee or start a provider link. Board membership is separate. Never use automation credentials.",
+      responses: { 200: { description: "Action accepted" }, 400: { description: "Invalid request" }, 401: { description: "Sign in again" }, 403: { description: "Permission required" }, 429: { description: "Try later" } },
+    },
+  },
   "/api/health": {
     get: {
       operationId: "getHealth",

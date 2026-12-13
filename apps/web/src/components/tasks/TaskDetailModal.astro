@@ -3,7 +3,7 @@ import { isOrganizationFeatureAvailable as available } from "@lib/organization-r
 import HomeAssistantAreaField from "./HomeAssistantAreaField.astro"
 import { organizationLabelsFor } from "@lib/organization-labels"
 import { mentionInboxContext } from "@lib/mention-inbox-context"
-import { verifiedIngressUser } from "@lib/verified-ingress-user"
+import { verifiedWorkspaceUser } from "@lib/verified-ingress-user"
 // Task Detail Modal Component
 import TaskDetailSection from "./TaskDetailSection.astro"
 import WorkBlockDialog from "./WorkBlockDialog.astro"
@@ -24,7 +24,7 @@ const commentEmoji = [
   ["👀", "eyes"], ["😊", "smile"], ["🙏", "thanks"], ["😂", "laugh"],
   ["🙌", "raised_hands"], ["🛒", "shopping"], ["🏠", "home"], ["⏰", "alarm"],
 ] as const
-const mentionUser = verifiedIngressUser(Astro.locals)
+const mentionUser = verifiedWorkspaceUser(Astro.locals)
 let serverLayoutJson: string | null = null
 try {
   const client = getPersistenceClient()
