@@ -34,12 +34,18 @@ test("a proven OIDC identity can use a separate browser session until the owner 
   const client = "meitheal"
   const secret = randomBytes(32).toString("hex")
   const codes = new Map<string, URLSearchParams>()
-  let target = ""
+  let port = 0
   let exchanges = 0
   let wrongClaim = ""
   const prompts: string[] = []
   const proxy = createServer(tls, (req, res) => {
-    const upstream = request(new URL(req.url!, target), { method: req.method, headers: req.headers }, reply => {
+    if (!port || !req.url?.startsWith("/") || req.url.startsWith("//")) {
+      res.writeHead(400).end()
+      return
+    }
+    const upstream = request({
+      hostname: "127.0.0.1", port, path: req.url, method: req.method, headers: req.headers,
+    }, reply => {
       res.writeHead(reply.statusCode!, reply.headers)
       reply.pipe(res)
     })
@@ -103,9 +109,9 @@ test("a proven OIDC identity can use a separate browser session until the owner 
       MEITHEAL_OIDC_CLIENT_SECRET: secret, NODE_EXTRA_CA_CERTS: cert,
     })
     directory = local.folder
-    target = local.origin
+    port = Number(new URL(local.origin).port)
     app = spawn(process.execPath, ["scripts/serve.mjs"], { cwd: web, env: local.env, stdio: ["ignore", "ignore", "inherit"] })
-    await expect.poll(() => fetch(target + "/api/health").then(res => res.status).catch(() => 0)).toBe(200)
+    await expect.poll(() => fetch(local.origin + "/api/health").then(res => res.status).catch(() => 0)).toBe(200)
     const page = await context.newPage()
     await page.goto(origin + "/sign-in?use=code")
     const setup = page.locator("form[data-session-form=redeem]")
