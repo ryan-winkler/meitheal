@@ -10,7 +10,8 @@
 
 import type { ListenerManager } from "../managed-listeners"
 import { resolveTimezone } from "../date"
-import { loadCalendarDay } from "../calendar-feed-client"
+import { calendarContextCurrent, loadCalendarDay } from "../calendar-feed-client"
+import { currentTaskApiContext } from "../task-api"
 import { householdToday } from "../quick-add"
 
 export async function setupCalendarEvents(lm: ListenerManager): Promise<void> {
@@ -22,12 +23,19 @@ export async function setupCalendarEvents(lm: ListenerManager): Promise<void> {
   const timeZone = resolveTimezone(typeof window !== "undefined" ? window.mSettings?.timezone : undefined)
   const todayStr = householdToday()
 
+  const context = currentTaskApiContext()
+  const warn = (partial: boolean) => {
+    const message = document.createElement("p")
+    message.setAttribute("role", "status")
+    message.textContent = window.mI18n?.get(partial ? "today_calendar.partial" : "today_calendar.unavailable") ?? ""
+    list.prepend(message)
+  }
   try {
-    const { events: allEvents } = await loadCalendarDay(todayStr, timeZone, 100, lm.signal)
-    if (!allEvents.length) return
+    const { events: allEvents, partial, available } = await loadCalendarDay(todayStr, timeZone, 100, lm.signal)
+    if (lm.signal.aborted || !calendarContextCurrent(context) || (!allEvents.length && !partial && available)) return
 
     // Render
-    countEl.textContent = `(${allEvents.length})`
+    countEl.textContent = available ? `(${allEvents.length})` : ""
     section.style.display = ""
     list.replaceChildren(
       ...allEvents.map(evt => {
@@ -58,7 +66,12 @@ export async function setupCalendarEvents(lm: ListenerManager): Promise<void> {
         return card
       }),
     )
+    if (partial || !available) warn(available)
   } catch {
-    /* HA not available — fail silently */
+    if (lm.signal.aborted || !calendarContextCurrent(context)) return
+    list.replaceChildren()
+    countEl.textContent = ""
+    section.style.display = ""
+    warn(false)
   }
 }

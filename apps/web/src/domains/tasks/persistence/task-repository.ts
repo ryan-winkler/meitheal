@@ -44,11 +44,11 @@ import { logApiError, logApiWarn } from "../../../lib/api-logger"
 import { EXACT_TASK_IDENTIFIER_SCORE } from "../../../lib/task-search-score"
 import { readStoredCalendarDay } from "../../../lib/calendar-day"
 import { calendarDayFromInput, calendarEventDay, calendarEventInterval, calendarEventSpanDays, calendarIntervalOverlaps, linkedCalendarOccurrenceKey, calendarToday, compareCalendarStarts, householdDayRanges, householdTimeCandidates, isValidTimezone, timezoneOffsetAt, isTaskOverdue, shiftCalendarDay } from "../../../lib/date"
-import { todayCompletionFilter } from "../../../lib/task-queries"
+import { readStoredHouseholdTimezone, todayCompletionFilter } from "../../../lib/task-queries"
 import { MAX_TASK_HIERARCHY_DEPTH, VALID_TASK_TYPES, validateParentChildType } from "@meitheal/domain-tasks"
 import { formatTicketKey, parseTicketKey } from "../../../lib/ticket-key"
 import { getNextOccurrence, parseRRule, toRRuleString } from "../recurrence"
-import { routinePeriod } from "../routine-period"
+import { isRoutineActiveForPeriod, routinePeriod } from "../routine-period"
 import type { TaskEpicLink } from "../task-epic-groups"
 import { workBlockDays, eligibleWorkBlockTask, taskWorkBlockCandidates, taskWorkBlockColumns, taskWorkBlockInRanges } from "./task-work-block-query"
 import { parseTaskWorkBlock } from "../task-work-block"
@@ -571,7 +571,7 @@ export type SyncTaskMutation = (
       taskId: string
       title?: string | undefined
       description?: string | null | undefined
-      eventLocation?: { previous: string | null, next: string | null }
+      eventLocation?: { previous: string | null, next: string | null, legacy?: boolean }
       replaceDescription?: boolean | undefined
       status?: string | undefined
       openEcho?: boolean | undefined
@@ -635,10 +635,40 @@ export function defaultTaskSortOrder(sort: string): "ASC" | "DESC" {
   return ASC_DEFAULT_SORTS.has(sort) ? "ASC" : "DESC"
 }
 
-// Keep the stored deadline key stable across upgrades. Floating timestamps are wall
-// times, so resolve the actual notification instant separately from this key.
+// SQLite returns an instant for explicit offsets and only a wall-clock value for floating timestamps.
 const reminderDueMs = sourceSql(`CASE WHEN due_date NOT GLOB '*[^0-9]*' AND length(due_date) >= 12 THEN CAST(due_date AS INTEGER)
-      ELSE CAST(ROUND((julianday(due_date) - 2440587.5) * 86400000) AS INTEGER) END`)
+      ELSE CAST(ROUND((julianday(replace(due_date,'t','T')) - 2440587.5) * 86400000) AS INTEGER) END`)
+
+const reminderSchedule = sql`due_date, ${reminderDueMs} AS clock_ms,
+  (SELECT value FROM settings WHERE key='timezone') AS household_timezone`
+
+function reminderTimezone(saved: unknown): string {
+  let zone = saved ?? "Europe/Dublin"
+  if (typeof zone === "string") {
+    try { zone = JSON.parse(zone) } catch { /* legacy plain text */ }
+  }
+  return typeof zone === "string" ? zone.trim() : ""
+}
+
+// Both the in-memory key and the persisted receipt identify the actual delivery instant.
+function reminderInstant(row: Record<string, unknown>, timezone = reminderTimezone(row.household_timezone)): number | null {
+  const raw = String(row.due_date).replace("t", "T")
+  const clock = Number(row.clock_ms)
+  if (row.clock_ms == null || !Number.isSafeInteger(clock)) return null
+  if (!/^\d{4}-\d{2}-\d{2}[T ]/.test(raw) || /(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw)) return clock
+  const candidates = isValidTimezone(timezone) ? householdTimeCandidates(raw, timezone) : []
+  return candidates.length === 1 ? candidates[0]! : null
+}
+
+// Older releases keyed a floating deadline by its clock value interpreted as UTC.
+// Keep those receipts, including unconfirmed attempts, when upgrading in place.
+// New receipts use the resolved instant only, even when the clock values match.
+const legacyReminder = sql`CASE WHEN json_valid(r.payload) THEN json_extract(r.payload, '$.resolved') IS NULL ELSE 1 END`
+function matchesReminderDeadline(task: Record<string, unknown>) {
+  const instant = reminderInstant(task)
+  if (instant == null) return sql`0`
+  return sql`(r.due_ms = ${instant} OR (r.due_ms = ${Number(task.clock_ms)} AND ${legacyReminder}))`
+}
 
 // A one-off import can acquire a local repeat rule. A task sent to HA also keeps its own schedule.
 const calendarOwnsRepeat = sql`(t.task_kind = 'calendar_event' AND t.calendar_sync_state = 'synced'
@@ -646,7 +676,8 @@ const calendarOwnsRepeat = sql`(t.task_kind = 'calendar_event' AND t.calendar_sy
     SELECT 1 FROM calendar_confirmations
     WHERE task_id = t.id AND source IN ('ha.calendar_sync', 'caldav')
       AND json_valid(payload)
-      AND (json_extract(payload, '$.rrule') IS NOT NULL OR json_extract(payload, '$.inferred_rrule') IS NOT NULL)
+      AND (json_extract(payload, '$.series') = 1 OR json_extract(payload, '$.rrule') IS NOT NULL
+        OR json_extract(payload, '$.inferred_rrule') IS NOT NULL)
   ) AND NOT EXISTS (
     SELECT 1 FROM calendar_confirmations WHERE task_id = t.id AND source = 'ha.write_back'
   ))`
@@ -957,11 +988,7 @@ export class TaskRepository {
     if (!Number.isFinite(now) || !Number.isFinite(windowEnd) || now < 0 || windowEnd < now) return []
     const due = reminderDueMs
     const savedZone = (await this.getSettings(["timezone"])).timezone
-    let zone: unknown = savedZone ?? "Europe/Dublin"
-    if (savedZone) {
-      try { zone = JSON.parse(savedZone) } catch { /* legacy plain text */ }
-    }
-    const timezone = typeof zone === "string" ? zone.trim() : ""
+    const timezone = reminderTimezone(savedZone)
     const validZone = isValidTimezone(timezone)
     // Narrow the floating window when the UTC offset is constant. Across a
     // clock change, consider both offsets and validate each wall time below.
@@ -971,26 +998,22 @@ export class TaskRepository {
     const lastWall = windowEnd + Math.max(...offsets)
     // Apply the limit after converting floating times so a fall-back hour cannot hide a valid task.
     const result = await this.forOperation("read").execute(scopedTaskRead(this.scope, sql`SELECT id, title, due_date, priority,
-      ticket_ref AS ticket_key, assigned_to, status, ${due} AS delivery_key_ms, ${sourceSql(taskTimestampMs("updated_at"))} AS task_version
+      ticket_ref AS ticket_key, assigned_to, status, ${due} AS clock_ms, ${sourceSql(taskTimestampMs("updated_at"))} AS task_version
       FROM scoped_tasks WHERE deferred_at IS NULL AND lower(status) NOT IN (${joinSql(CLOSED_TASK_STATUSES.map(status => sql`${status}`))})
         AND due_date IS NOT NULL AND due_date <> '' AND (
           due_date BETWEEN ${new Date(now - 86400000).toISOString().slice(0, 10)} AND ${new Date(windowEnd + 86400000).toISOString().slice(0, 10) + "Z"}
           OR due_date BETWEEN ${String(now)} AND ${String(windowEnd)})
         AND (${due} BETWEEN ${now} AND ${windowEnd}
           OR (${due} BETWEEN ${firstWall} AND ${lastWall}
-            AND substr(due_date,11,1) IN ('T',' ') AND substr(due_date,12) NOT GLOB '*[Zz+-]*'))
+            AND substr(due_date,11,1) IN ('T','t',' ') AND substr(due_date,12) NOT GLOB '*[Zz+-]*'))
       ORDER BY id`))
     return result.rows.flatMap(row => {
       const raw = String(row.due_date)
-      const key = Number(row.delivery_key_ms)
-      if (row.delivery_key_ms == null || !Number.isSafeInteger(key)) return []
-      const floating = /^\d{4}-\d{2}-\d{2}[T ]/.test(raw) && !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw)
-      const candidates = floating ? (validZone ? householdTimeCandidates(raw, timezone) : []) : [key]
-      const instant = candidates[0]
-      if (candidates.length !== 1 || instant === undefined || instant < now || instant > windowEnd) return []
+      const instant = reminderInstant(row, timezone)
+      if (instant === null || instant < now || instant > windowEnd) return []
       return [{ id: String(row.id), title: String(row.title), due_date: raw, priority: Number(row.priority),
         ticket_key: String(row.ticket_key), assigned_to: row.assigned_to == null ? null : String(row.assigned_to),
-        status: String(row.status), due_ms: instant, delivery_key_ms: key, task_version: Number(row.task_version) }]
+        status: String(row.status), due_ms: instant, legacy_due_ms: Number(row.clock_ms), task_version: Number(row.task_version) }]
     }).sort((a, b) => a.due_ms - b.due_ms).slice(0, 100)
   }
 
@@ -1333,15 +1356,18 @@ export class TaskRepository {
   /** Match only the current deadline and authorized calendars. Return no destination names. */
   async calendarReminderCoverage(taskId: string, entities: string[], manual: string[]) {
     if (!entities.length) return null
-    const { rows: [coverage] } = await this.forOperation("read", [taskId]).execute(scopedTaskRead(this.scope, sql`
-      SELECT COUNT(*) AS count, MIN(acknowledged) AS acknowledged,
-        COUNT(*) FILTER (WHERE entity_id IN (SELECT value FROM json_each(${JSON.stringify(manual)}))) AS covered
-      FROM calendar_reminder_deliveries
-      WHERE task_id = ${taskId} AND entity_id IN (SELECT value FROM json_each(${JSON.stringify(entities)}))
-        AND due_ms = (SELECT ${reminderDueMs} FROM scoped_tasks WHERE id = ${taskId})`))
-    if (!coverage?.count) return null
-    if (!coverage.acknowledged) return "uncertain" as const
-    return Number(coverage.covered) === manual.length ? "reminder" as const : null
+    const { rows } = await this.forOperation("read", [taskId]).execute(scopedTaskRead(this.scope, sql`
+      SELECT ${reminderSchedule}, r.due_ms, r.acknowledged, r.entity_id, ${legacyReminder} AS legacy
+      FROM scoped_tasks t JOIN calendar_reminder_deliveries r ON r.task_id = t.id
+      WHERE t.id = ${taskId} AND r.entity_id IN (SELECT value FROM json_each(${JSON.stringify(entities)}))
+        AND r.due_ms BETWEEN ${reminderDueMs} - 86400000 AND ${reminderDueMs} + 86400000`))
+    const instant = rows[0] && reminderInstant(rows[0])
+    if (instant == null) return null
+    const covered = rows.filter(row => Number(row.due_ms) === instant || row.legacy && row.due_ms === row.clock_ms)
+    if (!covered.length) return null
+    if (covered.some(row => !row.acknowledged)) return "uncertain" as const
+    const destinations = new Set(covered.map(row => String(row.entity_id)))
+    return manual.every(entity => destinations.has(entity)) ? "reminder" as const : null
   }
 
   /** Clear provisional flags only when every requested calendar has a local receipt. */
@@ -1361,11 +1387,14 @@ export class TaskRepository {
         WHERE task_id = ${taskId} AND source = 'ha.export_created' AND provider_event_id IS NULL
           AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$.entity_id') END IN (SELECT value FROM json_each(${entities}))`)
       if (result.rowsAffected !== delivered.length) {
+        const { rows: [task] } = await tx.execute(scopedTaskRead(this.scope, sql`
+          SELECT ${reminderSchedule} FROM scoped_tasks WHERE id = ${taskId}`))
+        if (!task) return false
         const { rows: [covered] } = await tx.execute(scopedTaskRead(this.scope, sql`
-          SELECT COUNT(*) AS count FROM calendar_reminder_deliveries r
+          SELECT COUNT(DISTINCT r.entity_id) AS count FROM calendar_reminder_deliveries r
           WHERE r.task_id = ${taskId} AND r.acknowledged = 1
             AND r.entity_id IN (SELECT value FROM json_each(${entities}))
-            AND r.due_ms = (SELECT ${reminderDueMs} FROM scoped_tasks WHERE id = ${taskId})
+            AND ${matchesReminderDeadline(task)}
             AND NOT EXISTS (SELECT 1 FROM calendar_confirmations c WHERE c.task_id = r.task_id
               AND c.source = 'ha.export_created' AND json_extract(c.payload, '$.entity_id') = r.entity_id)`))
         if (result.rowsAffected + Number(covered?.count) !== delivered.length) return false
@@ -2095,17 +2124,17 @@ export class TaskRepository {
         const occurrence = metadata.routineOccurrence
         const periodTimezone = occurrence.timezone ?? "UTC"
         if (data.task_kind !== "routine_instance" || data.due_date !== occurrence.period || !await validateBoardFeature(this.scope, tx, "routines")) return { ok: false, errorCode: "invalid" }
-        const { rows: [template] } = await tx.execute(sql`SELECT template_json,cadence FROM task_templates WHERE id = ${occurrence.templateId} AND ${ownedPlanning(this.scope, "task_templates")} AND is_routine = 1 AND retired_at IS NULL`)
+        const { rows: [template] } = await tx.execute(sql`SELECT template_json,cadence,created_at FROM task_templates WHERE id = ${occurrence.templateId} AND ${ownedPlanning(this.scope, "task_templates")} AND is_routine = 1 AND retired_at IS NULL`)
         if (!template) return { ok: false, errorCode: "unavailable" }
         const scheduleCurrent = () => template.template_json === occurrence.expectedTemplateJson &&
           String(template.cadence ?? "daily") === occurrence.expectedCadence &&
-          routinePeriod(String(template.cadence ?? "daily"), new Date(createdAt), periodTimezone) === occurrence.period
+          routinePeriod(String(template.cadence ?? "daily"), new Date(createdAt), periodTimezone, Number(template.created_at)) === occurrence.period
         if (!scheduleCurrent()) return { ok: false, errorCode: "conflict" }
         await requireBoardWriterCheck(tx, this.scope, async () => {
-          const { rows: [current] } = await tx.execute(sql`SELECT template_json,cadence FROM task_templates WHERE id=${occurrence.templateId} AND ${ownedPlanning(this.scope, "task_templates")} AND is_routine=1 AND retired_at IS NULL`)
+          const { rows: [current] } = await tx.execute(sql`SELECT template_json,cadence,created_at FROM task_templates WHERE id=${occurrence.templateId} AND ${ownedPlanning(this.scope, "task_templates")} AND is_routine=1 AND retired_at IS NULL`)
           if (!current || current.template_json !== occurrence.expectedTemplateJson ||
             String(current.cadence ?? "daily") !== occurrence.expectedCadence ||
-            routinePeriod(String(current.cadence ?? "daily"), new Date(), periodTimezone) !== occurrence.period) throw new BoardOperationError("stale")
+            routinePeriod(String(current.cadence ?? "daily"), new Date(), periodTimezone, Number(current.created_at)) !== occurrence.period) throw new BoardOperationError("stale")
         })
         const periodDay = occurrence.period.slice(0, 10)
         const { rows: [identity] } = await tx.execute(sql`SELECT id FROM tasks WHERE task_board_id IS ${storageBoardId(this.scope)}
@@ -2141,6 +2170,18 @@ export class TaskRepository {
             transitioned = true
           }
           return { ok: true, task, ticketNumber: Number(existing.ticket_number), replayed: true, newlyCompleted: transitioned }
+        }
+        // Recheck the boundary inside the writer. An existing final occurrence
+        // can still be completed or retried without consuming a new slot.
+        let generated = 0
+        if (/COUNT/i.test(occurrence.expectedCadence)) {
+          const { rows: [total] } = await tx.execute(sql`SELECT count(*) AS generated FROM tasks
+            WHERE task_board_id IS ${storageBoardId(this.scope)} AND source_template_id = ${occurrence.templateId}
+              AND task_kind = 'routine_instance'`)
+          generated = Number(total?.generated ?? 0)
+        }
+        if (!isRoutineActiveForPeriod(occurrence.expectedCadence, occurrence.period, generated)) {
+          return { ok: false, errorCode: "unavailable" }
         }
         if (data.project_id) {
           const activeProject = await tx.execute(sql`SELECT id FROM projects WHERE id = ${data.project_id} AND ${ownedPlanning(this.scope, "projects")} AND retired_at IS NULL AND status = 'active'`)
@@ -2619,10 +2660,9 @@ export class TaskRepository {
     let assignmentEventId: string | undefined
     {
       const repo = this
-      const steps = function* (): Generator<
+      const steps = function* (txNow: number): Generator<
         InStatement[], ResultSet[], ResultSet[]
       > {
-        const txNow = Date.now()
         const { statements } = buildBatch(txNow)
         const writeResults = yield statements
         const updatedRow = writeResults[writeIndex]?.rows[0] as Record<string, unknown> | undefined
@@ -2821,7 +2861,8 @@ export class TaskRepository {
           // credential row, never caller origin headers or a supplied actor name.
           writerActivity = { ...activity, kind: "agent", provenance: { ...activity.provenance, tokenName } }
         }
-        const iterator = steps()
+        const writeTime = Date.now()
+        const iterator = steps(writeTime)
         let step = iterator.next()
         while (!step.done) {
           signal?.throwIfAborted()
@@ -2834,7 +2875,7 @@ export class TaskRepository {
         // The final projection includes any rule added or cleared by this same command.
         if (completing && !isDoneStatus(previousStatus) && typeof written?.recurrence_rule === "string" && written.recurrence_rule) {
           signal?.throwIfAborted()
-          recurrence = await this.createRecurrenceSuccessor(tx, id, new Date().toISOString().slice(0, 10), recurrenceAssignment)
+          recurrence = await this.createRecurrenceSuccessor(tx, id, writeTime, recurrenceAssignment)
           signal?.throwIfAborted()
         }
         signal?.throwIfAborted()
@@ -3182,7 +3223,7 @@ export class TaskRepository {
 
   private async createRecurrenceSuccessor(
     tx: Transaction, id: string,
-    completionDay: string,
+    completedAt: number,
     assignment?: { assigneeId: string | null, proof?: AssignmentProof | undefined },
   ): Promise<RecurrenceOutcome> {
     const recurrence = await tx.execute(this.recurrenceDataQuery(id))
@@ -3199,7 +3240,7 @@ export class TaskRepository {
 
     const scheduledSource = effectiveTaskScheduledDate(source)
     const base = source.recurrence_anchor === "completion_date" || !scheduledSource
-      ? completionDay
+      ? calendarToday(await readStoredHouseholdTimezone(tx), new Date(completedAt))
       : scheduledSource
     const savedDate = new Date(base)
     const writtenDay = readStoredCalendarDay(base)
@@ -3948,8 +3989,8 @@ export class TaskRepository {
   /** A local HA export receipt is never a provider link. Commit before the service call so
    * a crash, lost acknowledgement or binding replacement cannot cause a second create. */
   async recordCalendarExport(context: IntegrationScope, taskId: string, version: number, receiptId: string,
-    command: { kind: "reserve", start: string, end: string, settings: Record<string, string>, keys: string[], multiple: boolean } | { kind: "acknowledge" }
-  ): Promise<"reserved" | "created" | "existing" | "reminder" | "uncertain" | "blocked"> {
+    command: { kind: "reserve", start: string, end: string, settings: Record<string, string>, keys: string[], multiple: boolean } | { kind: "acknowledge" | "not_sent" }
+  ): Promise<"reserved" | "created" | "existing" | "reminder" | "uncertain" | "blocked" | "unavailable"> {
     const { binding } = context
     if (context.scope !== this.scope || binding.integration !== "calendar" || binding.purpose !== "calendar.sync") return "blocked"
     const tx = await acquireWriteTransaction(this.client)
@@ -3957,16 +3998,22 @@ export class TaskRepository {
       if (!(await validateIntegrationScope(context, tx, { resource: "task", action: "read" })).ok ||
           !await validateTaskOperation(tx, this.scope, taskId, { resource: "task", action: "read" }) ||
           context.originatingActor && !await validateTaskOperation(tx, context.originatingActor, taskId, this.originatingProjectionOperation(context))) return "blocked"
-      const { rows: [task] } = await tx.execute(scopedTaskRead(this.scope, sql`SELECT ${sourceSql(taskTimestampMs("updated_at"))} AS version, ${reminderDueMs} AS due_ms FROM scoped_tasks WHERE id = ${taskId}`))
-      if (!task || Number(task.version) !== version) return "blocked"
-      if (command.kind === "acknowledge") {
-        const updated = await tx.execute(sql`UPDATE calendar_confirmations SET source='ha.export_created'
-          WHERE confirmation_id=${receiptId} AND binding_id=${binding.id} AND task_id=${taskId}
-            AND source='ha.export_pending' AND provider_event_id IS NULL`)
+      const { rows: [task] } = await tx.execute(scopedTaskRead(this.scope, sql`SELECT ${sourceSql(taskTimestampMs("updated_at"))} AS version, ${reminderSchedule} FROM scoped_tasks WHERE id = ${taskId}`))
+      if (!task) return "blocked"
+      // Bind settlement to the exact pending attempt. An unrelated edit after
+      // dispatch cannot change whether Home Assistant accepted that attempt.
+      if (command.kind !== "reserve") {
+        const match = sql`WHERE confirmation_id=${receiptId} AND binding_id=${binding.id} AND task_id=${taskId}
+          AND source='ha.export_pending' AND provider_event_id IS NULL
+          AND json_extract(payload, '$.entity_id')=${binding.sourceId}`
+        const updated = await tx.execute(command.kind === "acknowledge"
+          ? sql`UPDATE calendar_confirmations SET source='ha.export_created' ${match}`
+          : sql`DELETE FROM calendar_confirmations ${match}`)
         if (!updated.rowsAffected) return "uncertain"
         await tx.commit()
-        return "created"
+        return command.kind === "acknowledge" ? "created" : "unavailable"
       }
+      if (Number(task.version) !== version) return "blocked"
       const { rows } = await tx.execute(sql`SELECT key,value FROM settings WHERE key IN (SELECT value FROM json_each(${JSON.stringify(command.keys)}))`)
       if (rows.length !== Object.keys(command.settings).length ||
           rows.some(row => command.settings[String(row.key)] !== String(row.value))) return "blocked"
@@ -3990,8 +4037,9 @@ export class TaskRepository {
         }
         return "existing"
       }
-      const reminder = await tx.execute(sql`SELECT acknowledged FROM calendar_reminder_deliveries
-        WHERE task_id=${taskId} AND entity_id=${entity} AND due_ms=${task.due_ms == null ? null : Number(task.due_ms)} LIMIT 1`)
+      const reminder = await tx.execute(sql`SELECT acknowledged FROM calendar_reminder_deliveries r
+        WHERE task_id=${taskId} AND entity_id=${entity} AND ${matchesReminderDeadline(task)}
+        ORDER BY acknowledged LIMIT 1`)
       if (reminder.rows.length) return reminder.rows[0]?.acknowledged ? "reminder" : "uncertain"
       const inserted = await tx.execute(sql`INSERT INTO calendar_confirmations
         (confirmation_id,task_id,request_id,provider_event_id,source,payload,created_at,binding_id)
@@ -4178,6 +4226,11 @@ export class TaskRepository {
                 const { previous, next } = mutation.eventLocation
                 const custom = JSON.parse(String(current.custom_fields || "{}"))
                 if (custom && typeof custom === "object" && !Array.isArray(custom) && (custom.location ?? null) === previous) {
+                  // Older imports prepended a location to Notes. Remove just that first
+                  // paragraph when migrating the field, never subsequent user notes.
+                  if (mutation.eventLocation.legacy && !mutation.description && typeof current.description === "string") {
+                    assign("description", current.description.replace(/^📍 [^\r\n]+(?:\r?\n\r?\n|$)/, ""))
+                  }
                   if (next === null) delete custom.location
                   else custom.location = next
                   assign("custom_fields", JSON.stringify(custom))

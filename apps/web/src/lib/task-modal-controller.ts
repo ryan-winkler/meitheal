@@ -1,4 +1,4 @@
-import { effectiveTaskScheduledDate } from "@meitheal/domain-tasks"
+import { effectiveTaskScheduledDate, validateScheduleWindow } from "@meitheal/domain-tasks"
 import { enhanceRecurrenceSelect } from "@lib/recurrence-picker"
 import { isWorkBlockEligible, parseTaskWorkBlock } from "@domains/tasks/task-work-block"
 import { calendarDayFromInput, calendarStartInstant, resolveTimezone } from "./date"
@@ -189,7 +189,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
           if (!input.value) return null
           const saved = eventDates.get(input.id)
           if (saved?.display === input.value) return saved.raw
-          if (allDay || floating) return input.value
+          if (allDay || floating || input.type === "date") return input.value
           return new Date(input.value).toISOString()
         }
         function syncDueNote(): void {
@@ -1488,7 +1488,8 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
             allDayEl.checked = isAllDay
             syncEventInputsType(isAllDay)
             restoreEventInput(startInput, startRaw, isAllDay)
-            restoreEventInput(endInput, endRaw, isAllDay)
+            if (endRaw.length === 10) endInput.type = "date"
+            restoreEventInput(endInput, endRaw, endInput.type === "date")
             byId("td-event-date-error")?.setAttribute("hidden", "");
             const trackedInput = byId("td-time-tracked") as HTMLInputElement
             trackedInput.value = String(t.time_tracked ?? 0)
@@ -1976,6 +1977,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
               if (generation === detailGeneration) {
                 currentTaskVersion = result.version
                 displayPlan(result.task)
+                if ("due_date" in patch) void labelsApi.refreshReminder(taskId, _modalAbortController?.signal)
                 setTicketSaveFeedback("saved", primaryField)
               }
               if (Object.hasOwn(patch, "area_id")) {
@@ -2436,7 +2438,9 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
           const endIso = parseEventInputForSave(endInput, allDay)
           const zone = resolveTimezone(window.mSettings?.timezone)
           const invalid = Boolean(
-            startIso && endIso && (allDay ? endIso < startIso : calendarStartInstant(endIso, zone) <= calendarStartInstant(startIso, zone)),
+            startIso && endIso && (startIso.length === 10 || endIso.length === 10
+              ? validateScheduleWindow(startIso, endIso)
+              : calendarStartInstant(endIso, zone) <= calendarStartInstant(startIso, zone)),
           )
           errEl?.toggleAttribute("hidden", !invalid)
           if (invalid) return
@@ -2471,8 +2475,11 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
           if (checklist && !await checklist) return null
           // A second field can queue a write while the first one is in flight.
           while (!signal.aborted && taskSaveQueues.has(taskId)) await taskSaveQueues.get(taskId)
+          const location = cfApi.getStructuredField("location")
           if (!canEditCurrentTask(taskId, signal) || taskSaveConflict || failedTaskFields.size ||
-              !byId("td-event-date-error")?.hidden || hasChecklistTextDraft?.()) return null
+              !byId("td-event-date-error")?.hidden || hasChecklistTextDraft?.() ||
+              byId("td-checklist-recover")?.hidden === false ||
+              byId<HTMLInputElement>("td-event-location")?.value.trim() !== (typeof location === "string" ? location.trim() : "")) return null
           for (const input of [dueInput, startInput, endInput]) {
             if (!input.validity.valid || input.nextElementSibling?.querySelector(".idp-text-input:invalid")) return null
           }
@@ -2492,6 +2499,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
         })
         const addLabelChip = labelsApi.addLabelChip
         const repeatPicker = enhanceRecurrenceSelect(repeat, {
+          getDialogSignal: () => _modalAbortController?.signal,
           getAnchorDate: () => effectiveTaskScheduledDate({
             task_kind: currentTaskKind,
             due_date: parseEventInputForSave(dueInput, dueInput.type === "date", floatingDue),
@@ -2518,6 +2526,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
             else repeatPicker.syncValue(savedRule)
           } else if (saved) savedAnchor = next
           else repeatAnchor.value = savedAnchor
+          if (!saved && !taskSaveConflict) failedTaskFields.delete(field)
           savingRepeat = -1
           syncTaskActionControls()
         }

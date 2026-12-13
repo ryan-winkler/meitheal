@@ -587,3 +587,30 @@ test("Calendar reads configured sources as a household member and filters before
     await rm(work, { recursive: true, force: true })
   }
 })
+
+test.use({ serviceWorkers: "block" })
+
+test("Today keeps available events and explains partial or unavailable calendar results", async ({ page }) => {
+  test.skip(process.env.MEITHEAL_TEST_BROWSER !== "1", "Requires the disposable browser fixture")
+  let available = true
+  await page.route(u => u.pathname === "/api/ha/calendars" && u.searchParams.has("configured"), route => route.fulfill({
+    json: { entities: ["calendar.home", "calendar.lost"] },
+  }))
+  await page.route(u => u.pathname === "/api/ha/events", route => {
+    if (!available || new URL(route.request().url()).searchParams.get("entity_id") !== "calendar.home") {
+      return route.fulfill({ status: 503, json: {} })
+    }
+    return route.fulfill({ json: { events: [{ summary: "Take the train", start: new Date().toISOString() }] } })
+  })
+  await page.goto("/today")
+  const section = page.locator("#section-calendar-events")
+  const warning = section.getByRole("status")
+  await expect(warning).toContainText("Some calendars could not load")
+  await expect(section.getByText("Take the train")).toBeVisible()
+  await expect(page.locator("#calendar-events-count")).toHaveText("(1)")
+  available = false
+  await page.reload()
+  await expect(warning).toContainText("Calendar events could not load")
+  await expect(page.locator("#calendar-events-count")).toBeEmpty()
+  await expect(section.getByText("Take the train")).toHaveCount(0)
+})

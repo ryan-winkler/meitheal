@@ -1,3 +1,4 @@
+import { calendarToday, shiftCalendarDay } from "../../apps/web/src/lib/date"
 import { currentBoardWriteHeaders } from "../helpers/current-board-http"
 import { currentBoardScope } from "../helpers/current-board-scope"
 /**
@@ -223,7 +224,7 @@ for (const { label, rule, nextDueDate } of [
 
 test("rolling recurrence creates an empty checklist when omitted or empty", async ({ request }) => {
   test.skip(process.env.MEITHEAL_TEST_BROWSER !== "1", "Requires the disposable Meitheal API fixture")
-  const scheduledNextDate = (timestamp: number) => new Date(timestamp + 86_400_000).toISOString().slice(0, 10)
+  const scheduledNextDate = (timestamp: number) => shiftCalendarDay(calendarToday("Europe/Dublin", new Date(timestamp)), 1)
   for (const [label, checklist] of [["omitted", {}], ["empty", { checklists: "[]" }]] as const) {
     const title = `Rolling recurrence with ${label} checklist`
     const created = await request.post("/api/tasks", {

@@ -100,6 +100,7 @@ function normalizeHabitData(raw: unknown): HabitData | null {
     currentStreak: Number(record.currentStreak ?? 0) || 0,
     longestStreak: Number(record.longestStreak ?? 0) || 0,
     totalCompletions: Number(record.totalCompletions ?? 0) || 0,
+    scheduleActive: record.scheduleActive !== false,
     projectActive: record.projectActive === undefined ? true : Boolean(record.projectActive),
     description: templatePayload.description,
     priority: templatePayload.priority,

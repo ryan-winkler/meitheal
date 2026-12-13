@@ -1740,6 +1740,7 @@ try {
     }
 
     function syncDueControls(focus = false) {
+      syncNewTaskPushVisibility()
       const textInput = dueMount?.querySelector<HTMLInputElement>(".idp-text-input")
       if (!textInput) return
       textInput.setAttribute("aria-label", dueInput?.value ? `${dueLabel}: ${dueInput.value}` : dueLabel)

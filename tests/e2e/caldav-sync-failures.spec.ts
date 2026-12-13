@@ -251,11 +251,15 @@ for (const rule of ["FREQ=HOURLY", "FREQ=DAILY;BYHOUR=10,12"]) {
       syncIntervalMs: 0, lastSuccessAt: null, lastSyncAt: expect.any(Number), committed: 1,
       unsupportedRule: true, lastSyncError: expect.stringMatching(/explicit dates/i),
     })
-    const { rows } = await db.execute("SELECT payload FROM calendar_confirmations WHERE provider_event_id = 'rehearsal'")
+    const { rows } = await db.execute("SELECT task_id, payload FROM calendar_confirmations WHERE provider_event_id = 'rehearsal'")
     expect(JSON.parse(String(rows[0]?.payload))).toMatchObject({
       series: true, inferred_rrule: null,
       occurrences: [1, 2, 3].map(offset => ({ start: date(offset) + "T10:00:00Z" })),
     })
+    const id = String(rows[0]?.task_id)
+    const { GET: getTask } = await import("../../apps/web/src/pages/api/tasks/[id]")
+    const detail = await integrationRoute(ctx => getTask({ ...ctx, params: { id } }), `/api/tasks/${id}`, undefined, "GET")
+    expect(await detail.json()).toMatchObject({ recurrence_owner: "calendar" })
     dav.series = explicit
     expect((await retry()).status).toBe(200)
     const repaired = await status()
@@ -953,10 +957,12 @@ test("Plan time uses one discovery and marks missing, incomplete or unreadable C
   expect(dav.propfinds).toBe(1)
   expect(dav.reports).toBe(2)
   dav.failures.clear()
-  for (const invalid of ["RRULE:FREQ=HOURLY", "RRULE:FREQ=DAILY;BYHOUR=10", "RDATE:invalid"]) {
+  for (const invalid of ["RRULE:FREQ=HOURLY", "RRULE:FREQ=DAILY;BYHOUR=10", "RDATE:invalid", "RRULE:FREQ=DAILY;COUNT=3\r\nEXDATE:invalid"]) {
     dav.series = event("hidden", "20270118").replace("END:VEVENT", invalid + "\r\nEND:VEVENT")
     expect((await (await preview()).json()).coverage).toMatchObject({ complete: false, checked: 1, failed: 1 })
   }
+  dav.series = event("complete", "20270118") + "<d:response><d:href>/missing.ics</d:href>"
+  expect((await (await preview()).json()).coverage.complete).toBe(false)
   dav.series = event("bad-time", "20270118").replace(/DTSTART:.*/, "DTSTART:invalid")
   expect((await (await preview()).json()).coverage.complete).toBe(false)
   dav.series = event("private", "20270118").replace(/SUMMARY:.*/, "")

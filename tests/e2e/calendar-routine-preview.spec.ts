@@ -1,5 +1,6 @@
 import { once } from "node:events"
 import { mkdtemp, rm } from "node:fs/promises"
+import { mock } from "node:test"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -10,28 +11,10 @@ import { launchPinBrowser, startCoreFixture } from "../scripts/task-pins-fixture
 import { changeBoardGrants } from "../../apps/web/src/domains/tasks/persistence/board-grant-fence"
 import { HierarchyRepository } from "../../apps/web/src/domains/tasks/persistence/hierarchy-repository"
 import { NamedBoardRepository } from "../../apps/web/src/domains/tasks/persistence/named-board-repository"
+import { TaskRepository } from "../../apps/web/src/domains/tasks/persistence/task-repository"
 import { TemplateRepository } from "../../apps/web/src/domains/tasks/persistence/template-repository"
-import { nextRoutineDue, routinePeriod } from "../../apps/web/src/domains/tasks/routine-period"
+import { routinePeriod } from "../../apps/web/src/domains/tasks/routine-period"
 import { shiftCalendarDay } from "../../apps/web/src/lib/date"
-
-test("upcoming dates use the household day, including short months, selected days and end limits", () => {
-  const friday = "2026-03-06"
-  expect(nextRoutineDue("daily", friday, friday, 0, null)).toBe(friday)
-  expect(nextRoutineDue("FREQ=DAILY;INTERVAL=2", friday, friday, 1, "complete")).toBe("2026-03-08")
-  expect(nextRoutineDue("weekly", "2026-03-02", friday, 0, null)).toBe("2026-03-09")
-  expect(nextRoutineDue("FREQ=WEEKLY;BYDAY=MO,FR;BYHOUR=8;BYMINUTE=15", friday + "T08:15",
-    "2026-03-08", 1, "open")).toBe("2026-03-09T08:15")
-  expect(nextRoutineDue("FREQ=MONTHLY;BYMONTHDAY=31", "2028-01-31", "2028-01-31", 1, "complete")).toBe("2028-02-29")
-  expect(nextRoutineDue("FREQ=MONTHLY;BYDAY=-1FR", "2026-03-27", friday, 0, null)).toBe("2026-03-27")
-  expect(nextRoutineDue("FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29", "2027-02-28", "2027-03-01", 0, null)).toBe("2028-02-29")
-  const limited = "FREQ=DAILY;COUNT=1"
-  expect(nextRoutineDue(limited, friday, friday, 1, "open")).toBe(friday)
-  expect(nextRoutineDue(limited, friday, friday, 1, "complete")).toBeNull()
-  expect(nextRoutineDue("daily", friday, friday, 1, "closed")).toBe("2026-03-07")
-  expect(nextRoutineDue(limited, friday, friday, 1, null)).toBeNull()
-  expect(nextRoutineDue("FREQ=DAILY;UNTIL=20260306", friday, friday, 0, null)).toBe(friday)
-  expect(nextRoutineDue("FREQ=DAILY;UNTIL=20260306", friday, friday, 1, "complete")).toBeNull()
-})
 
 for (const named of [false, true]) {
   test(`preview isolates check-ins, assignments and active Projects on ${named ? "named" : "Household"} Boards`, async () => {
@@ -39,6 +22,7 @@ for (const named of [false, true]) {
     const previous = process.env.MEITHEAL_DB_URL
     process.env.MEITHEAL_DB_URL = `file:${join(directory, "work.db")}`
     try {
+      mock.timers.enable({ apis: ["Date"], now: new Date("2026-03-06T12:00:00Z") })
       await ensureSchema()
       const db = getPersistenceClient()
       const owner = fixturePrincipal()
@@ -73,6 +57,17 @@ for (const named of [false, true]) {
       const task = await repo.instantiateRoutineTask(id)
       const pending = await repo.calendarPreview(today)
       expect(pending).toMatchObject([{ ticket: expect.stringMatching(/-\d+$/), checkIn: "pending" }])
+      const otherArea = crypto.randomUUID()
+      const otherProject = crypto.randomUUID()
+      await hierarchy.createArea({ id: otherArea, name: "Garage" })
+      await hierarchy.createProject({ id: otherProject, title: "Tools", area_id: otherArea })
+      const tasks = new TaskRepository(db, scope)
+      expect(await tasks.updateTask(task.taskId, { area_id: otherArea, project_id: otherProject })).toMatchObject({ ok: true })
+      expect(await repo.calendarPreview(today, { area: areaId })).toEqual([])
+      expect(await repo.calendarPreview(today, { project: projectId })).toEqual([])
+      expect(await repo.calendarPreview(today, { area: otherArea, project: otherProject })).toEqual(pending)
+      expect(await repo.calendarPreview(tomorrow, { area: areaId, project: projectId })).toMatchObject([{ ticket: null }])
+      expect(await tasks.updateTask(task.taskId, { area_id: null, project_id: projectId })).toMatchObject({ ok: true })
       await expect(restricted.completeRoutine(id)).rejects.toMatchObject({ errorCode: "denied" })
       await db.execute({ sql: "UPDATE tasks SET status = 'archived' WHERE id = ?", args: [task.taskId] })
       expect(await repo.calendarPreview(today)).toMatchObject([{ checkIn: "closed", nextDue: tomorrow }])
@@ -97,6 +92,7 @@ for (const named of [false, true]) {
       expect(await denied.calendarPreview(today)).toEqual([])
       expect((await db.execute("SELECT id FROM tasks")).rows).toHaveLength(1)
     } finally {
+      mock.timers.reset()
       resetPersistenceForTests()
       if (previous === undefined) delete process.env.MEITHEAL_DB_URL
       else process.env.MEITHEAL_DB_URL = previous

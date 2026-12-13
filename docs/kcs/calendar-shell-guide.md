@@ -146,7 +146,7 @@ To bring an edited title or all-day date back in step, make the calendar and Mei
 
 A calendar sync that changes a task advances its edit version, even if someone saved another field after the sync started. If a Home Assistant edit reports a version conflict, refresh the task and retry. A sync that leaves the task unchanged keeps its version.
 
-**Fields that always follow the calendar.** With Home Assistant sync, if the event has a location or a description, it replaces the description of the task linked to it, including a task you made yourself. Keep notes in a comment or checklist instead. CalDAV sync writes the description once, when it imports the event, and keeps notes you add in Meitheal after that. Home Assistant sync also adds the `calendar-sync` label to linked tasks and puts it back if it is removed. Leave that label in place.
+**Locations and notes.** Home Assistant and CalDAV imports store the event venue in **Location**. If you edit that field in Meitheal, your change stays in place. When an older import first gets its Location, sync removes the old leading 📍 location paragraph from Notes. A description from Home Assistant replaces the linked task’s description. Keep personal notes in a comment or checklist. CalDAV sync writes the description once, when it imports the event, and keeps notes you add in Meitheal after that. Home Assistant sync also adds the `calendar-sync` label to linked tasks and puts it back if it is removed. Leave that label in place.
 
 ### A synced task completed itself, or a second task appeared
 
@@ -169,6 +169,8 @@ If you change accounts, pause CalDAV, change the collection selection or change 
 3. Review the fields before sending. Each eligible calendar receives the title, dates and “Added from Meitheal” attribution. **Include task details** also shares the description, labels, checklist, status, priority, ticket key and an available link. Explicitly enabling this setting also shares an Event’s location. Turn this off to keep notes private. Add the `no-sync` label to prevent exports and calendar due reminders. A calendar import cannot be sent back.
 4. Check the message in the task. **Event created** means Home Assistant accepted creation. Edit, move or delete the event in Home Assistant. Completing, changing or deleting the task leaves the event in place. Each export covers one occurrence. A new task for a later repeat can have its own event.
 
+If Home Assistant reports that the **Create event** action is missing, restore the calendar integration and try again. A successful send still counts if you edited the task while Home Assistant processed it. Check the original title and time in the calendar.
+
 **If delivery is uncertain**, open the approved calendar and check the original date and title. Give the provider time to refresh. If an event exists, manage it there. If you have confirmed it is missing, create the event there manually. Meitheal keeps the delivery record across restarts and does not send the same task to that calendar again. Earlier exports with a local reference also require this check.
 
 Only calendars selected for export count towards the result. Import-only calendars and calendars you removed do not count as missed deliveries.
@@ -179,20 +181,22 @@ Activity and Timeline confirm that a calendar event or reminder was sent. They h
 
 A deadline without a UTC offset uses the household time zone. If the clock change skips or repeats that time, choose a different time or specify the offset. Meitheal skips the reminder until the time is unambiguous.
 
-If a calendar already accepted a reminder for the current deadline, Task Details shows the reminder after a restart. If the calendar has not confirmed the send, check Home Assistant before you add an event. A different deadline has its own reminder, even later on the same day. You can still see the reminder result when manual export is disabled. A pending reminder takes priority over an earlier successful export.
+If a calendar already accepted a reminder for the current deadline, Task Details shows the reminder after a restart. If the calendar has not confirmed the send, check Home Assistant before you add an event. A different deadline has its own reminder, even later on the same day. Changing the time zone or offset without changing the actual instant keeps the existing reminder. You can still see the reminder result when manual export is disabled. A pending reminder takes priority over an earlier successful export.
+
+After an upgrade, a timed deadline without an offset can have an older reminder that used UTC. Meitheal keeps that record, including an unconfirmed send, to avoid a second event. Check the original clock time in UTC and adjust the calendar entry there if needed.
 
 A calendar due reminder for the same task, calendar and due time suppresses a duplicate export. This check uses the stored deadline even if an Event starts at a different time. Imported events do not generate calendar reminders. Keep “Added from Meitheal” on the event to prevent an import loop. A title alone cannot link an event to a task that Meitheal sent.
 
 ### A repeating calendar event shows no repeat rule, or reopens after completion
 
-The calendar controls when a synced event repeats. A task shows a repeat rule only when the calendar sends one. CalDAV calendars send rules. Home Assistant usually sends only the date of each occurrence, so a Home Assistant Event task normally shows no repeat rule; that is expected. If the calendar drops its rule, Meitheal clears the task's rule too, unless someone changed the rule in Meitheal. A known series keeps its identity when only one occurrence is in the window. Do not add a rule to an Event task in Meitheal; set the repeat in the calendar app instead.
+The calendar controls when a synced event repeats. A task shows a repeat rule only when the calendar sends one. CalDAV calendars send rules. Home Assistant usually sends only the date of each occurrence, so a Home Assistant Event task normally shows no repeat rule; that is expected. If the calendar drops its rule, Meitheal clears the task's rule too, unless someone changed the rule in Meitheal. A known series keeps its identity when only one occurrence is in the window. Set the repeat for that series in the calendar app. If a CalDAV rule is unsupported, the calendar still controls the series. Meitheal can show explicit dates while warning that some repeats are missing. You can set a local repeat for an imported one-off event.
 
 Meitheal treats an Event task as repeating when the calendar sends a rule, or when it sees at least three occurrences on different days that follow a regular pattern within the sync window. A daily or weekly series qualifies, and a fortnightly one once three dates are in view (the window covers 37 days). For a series with longer gaps, such as monthly, every six weeks, quarterly or yearly:
 
 - **CalDAV, or any event that sends a rule:** the task reopens by itself when the next occurrence comes within 30 days.
 - **Home Assistant without a rule or known series identity:** the completed task stays complete, and sync creates a new Event task when the next occurrence comes within 30 days. Do not create one yourself, or you will have two.
 
-Completing an ordinary repeating task, or an Event task you created in Meitheal, creates the next task in the series. Completing a synced Event task does not. Instead, on the day after the completed occurrence ends, the next sync reopens the same task as pending and moves it to the next occurrence, as long as that occurrence is within 30 days. Dates someone edited in Meitheal do not move. Reopening is expected. To stop it, end or delete the series in the calendar app; for CalDAV, then also complete or delete the task.
+Completing a task with a local repeat creates the next task in the series. For a calendar series, on the day after the completed occurrence ends, the next sync reopens the same task as pending and moves it to the next occurrence, as long as that occurrence is within 30 days. Dates someone edited in Meitheal do not move. Reopening is expected. To stop it, end or delete the series in the calendar app; for CalDAV, then also complete or delete the task.
 
 ### Repeat dates in Meitheal differ from the calendar app
 

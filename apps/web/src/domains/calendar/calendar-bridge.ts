@@ -44,7 +44,7 @@ import {
 import {
   onEntityChange,
   listCalendarEvents,
-  createCalendarEvent,
+  dispatchCalendarEvent,
   calendarCreationAvailable,
   emitCalendarSynced,
   type CalendarEvent
@@ -683,6 +683,7 @@ async function readSyncedTaskFields(
 }
 
 interface PreviousSyncedFields {
+  legacyLocation: boolean
   title?: string | undefined
   start?: string | undefined
   end?: string | null | undefined
@@ -699,6 +700,7 @@ function readPreviousSyncedFields(payload: string | null): PreviousSyncedFields 
     const text = (value: unknown) => (typeof value === "string" ? value : undefined)
     return {
       title: text(parsed.summary),
+      legacyLocation: !("location" in parsed),
       location: text(parsed.location) ?? null,
       start: text(parsed.start) ?? text(parsed.dtstart),
       end: text(parsed.effective_end) ?? text(parsed.end) ?? text(parsed.dtend) ?? null,
@@ -846,7 +848,7 @@ export function planInboundCalendarUpdate(
   }
   if (importedBySync && calendarOwned && (!closed || plan.status) && previous &&
       previous.location !== (incoming.location ?? null)) {
-    plan.eventLocation = { previous: previous.location ?? null, next: incoming.location ?? null }
+    plan.eventLocation = { previous: previous.location ?? null, next: incoming.location ?? null, legacy: previous.legacyLocation }
   }
   // The commit writes each planned field only while it still holds the value read here.
   const snapshot = (value: unknown) =>
@@ -1538,7 +1540,7 @@ async function _syncEntityFromHAInner(
         Boolean(previousSeries?.series || previousSeries?.rrule || previousSeries?.inferredRrule)
       const confirmationPayload = JSON.stringify({
         summary: evt.summary,
-        location: evt.location,
+        location: evt.location ?? null,
         start: evt.start,
         end: evt.end,
         effective_end: series.representativeEndDate,
@@ -2144,20 +2146,23 @@ async function pushCurrentTaskToCalendar(context: IntegrationScope, taskId: stri
       if (typeof field === "string" && field.trim()) location = field.trim()
     } catch { /* Older tasks may have no structured fields. */ }
   }
-  const created = await createCalendarEvent(entity, { summary: title, start, end, description, location }, {
+  let reserved = false
+  const dispatch = await dispatchCalendarEvent(entity, { summary: title, start, end, description, location }, {
     operationAllowed: async () => {
       if (activeSyncs.get(binding.id)?.config !== config || !calendarCreationAvailable(entity)) return false
       const result = await repo.recordCalendarExport(context, taskId, expectedTaskVersion, receiptId,
         { kind: "reserve", start, end, settings, keys: exportKeys, multiple })
-      outcome = result === "reserved" ? "uncertain" : result
-      return result === "reserved"
+      reserved = result === "reserved"
+      if (result !== "reserved") outcome = result
+      return reserved
     },
   })
-  if (!created) return outcome
-  // Core returns no provider UID. If access, work or storage changes after dispatch,
-  // keep the pending receipt and direct the user to the provider for reconciliation.
+  if (!reserved) return outcome
+  if (dispatch === "uncertain") return "uncertain"
+  // Keep the reservation unless we can confirm the result with current authority.
   const recorded = await repo.recordCalendarExport(context, taskId, expectedTaskVersion, receiptId,
-    { kind: "acknowledge" }).catch(() => "uncertain")
+    { kind: dispatch === "created" ? "acknowledge" : "not_sent" }).catch(() => "uncertain")
+  if (recorded === "unavailable") return "unavailable"
   if (recorded !== "created") return "uncertain"
   await mod.getPersistenceClient().execute({
     sql: `INSERT INTO task_activity_log
@@ -2668,7 +2673,7 @@ async function importCalDAVEvents(
             )
           const payload = JSON.stringify({
             summary: repEvt.summary,
-            location: repEvt.location,
+            location: repEvt.location ?? null,
             dtstart: repEvt.dtstart,
             dtend: repEvt.dtend,
             effective_end: repEnd,

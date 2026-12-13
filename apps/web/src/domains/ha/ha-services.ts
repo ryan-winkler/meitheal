@@ -215,31 +215,45 @@ export function calendarCreationAvailable(entityId: string): boolean {
 export async function createCalendarEvent(
   entityId: string, event: Omit<CalendarEvent, "uid">, options?: HAServiceOperationOptions,
 ): Promise<boolean> {
-  const conn = await getHAConnection();
-  if (!conn) return false;
+  return await dispatchCalendarEvent(entityId, event, options) === "created"
+}
+
+export async function dispatchCalendarEvent(
+  entityId: string, event: Omit<CalendarEvent, "uid">, options?: HAServiceOperationOptions,
+): Promise<"created" | "not_sent" | "uncertain"> {
+  let dispatched = false
   try {
+    const conn = await getHAConnection()
+    if (!conn) return "not_sent"
     await waitForInitialEntityHydration(2_500)
-    if (!calendarCreationAvailable(entityId)) return false
+    if (!calendarCreationAvailable(entityId)) return "not_sent"
     const serviceData: Record<string, unknown> = {
       summary: event.summary,
       ...buildDateFields(event.start, event.end),
       description: event.description,
       location: event.location,
     };
-    if (!await permitsServiceOperation(options)) return false
+    if (!await permitsServiceOperation(options)) return "not_sent"
+    if (!conn.connected) return "not_sent"
+    dispatched = true
     await callService(conn, "calendar", "create_event", serviceData, { entity_id: entityId });
     logger.log("info", {
       event: "ha.calendar.event_created", domain: "ha", component: "ha-services",
       request_id: SYS_REQ,
       message: "Created calendar event",
     });
-    return true;
-  } catch {
+    return "created"
+  } catch (error) {
+    // Core reports the exact missing top-level action separately from a missing
+    // child service. Other failures can follow an actual calendar write.
+    const unavailable = !dispatched || (error && typeof error === "object" &&
+      "code" in error && error.code === "not_found" &&
+      "message" in error && error.message === "Service calendar.create_event not found.")
     logger.log("error", {
       event: "ha.calendar.create_event.failed", domain: "ha", component: "ha-services",
       request_id: SYS_REQ, message: "Calendar creation was not confirmed. Check the destination in Home Assistant.",
     });
-    return false;
+    return unavailable ? "not_sent" : "uncertain"
   }
 }
 

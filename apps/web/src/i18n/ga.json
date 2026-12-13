@@ -1,5 +1,10 @@
 {
+  "today_calendar": {
+    "partial": "Níor lódáil cuid de na féilirí. Athnuaigh Inniu le seiceáil an bhfuil imeachtaí ar iarraidh.",
+    "unavailable": "Níor lódáil imeachtaí an fhéilire. Athnuaigh Inniu chun triail eile a bhaint as."
+  },
   "calendar_export": {
+    "refresh": "Oscail an tasc arís chun meabhrúcháin féilire don spriocdháta seo a sheiceáil.",
     "unsaved": "Sábháil na hathruithe nó athlódáil an tasc sula gcruthaíonn tú imeacht.",
     "label": "Féilire",
     "push": "Cruthaigh imeacht",

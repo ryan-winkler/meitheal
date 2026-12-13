@@ -37,7 +37,7 @@ export async function startHAWebSocketFixture(options: {
   const tokens: string[] = []
   const firedEvents: Array<{ event_type: string; event_data: Record<string, unknown> }> = []
   const serviceCalls: Array<{ domain: string; service: string; service_data: Record<string, unknown> }> = []
-  const heldServices: Array<{ domain: string; service: string; release(success: boolean): void }> = []
+  const heldServices: Array<{ domain: string; service: string; release(success: boolean, failure?: { code: string, message: string }): void }> = []
   const subscribeEntitiesCalls: Array<{ token: string; id: number; entity_ids?: string[] | undefined }> = []
   const eventTypesSubscribed: string[] = []
   let getStatesCount = 0
@@ -113,11 +113,11 @@ export async function startHAWebSocketFixture(options: {
             heldServices.push({
               domain: message.domain,
               service: message.service,
-              release(success) {
+              release(success, failure) {
                 const result = success && message.domain === "calendar" && message.service === "get_events"
                   ? { response: { [message.target.entity_id]: { events } } } : null
                 send({ id: message.id, type: "result", success, result,
-                  ...(!success ? { error: { code: "not_supported", message: "Fixture update unsupported" } } : {}) })
+                  ...(!success ? { error: failure ?? { code: "not_supported", message: "Fixture update unsupported" } } : {}) })
               },
             })
             return
@@ -187,10 +187,10 @@ export async function startHAWebSocketFixture(options: {
     tokens,
     firedEvents,
     serviceCalls,
-    releaseService(domain: string, service: string, success = true) {
+    releaseService(domain: string, service: string, success = true, failure?: { code: string, message: string }) {
       const index = heldServices.findIndex(call => call.domain === domain && call.service === service)
       if (index < 0) throw new Error("No held fixture service call")
-      heldServices.splice(index, 1)[0]!.release(success)
+      heldServices.splice(index, 1)[0]!.release(success, failure)
     },
     pings,
     subscribeEntitiesCalls,

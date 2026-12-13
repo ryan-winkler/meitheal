@@ -337,43 +337,47 @@ test("an import-only or deselected calendar does not make the outbound receipt p
     expect(ha.serviceCalls.filter(call => call.service === "create_event")).toHaveLength(2)
   }))
 
-test("the current reminder receipt survives restart without another calendar write", async () =>
-  withCalendarFixture(async ha => {
-    const { scope } = await integrationFixture({ integration: "calendar", sourceId: "calendar.family", purpose: "calendar.sync" })
-    const db = getPersistenceClient()
-    const id = randomUUID()
-    const due = "2032-07-12T09:00:00"
-    await new TaskRepository(db, scope).createTask({
-      id, title: "Check reminder coverage", status: "pending", priority: 2, description: "", due_date: due,
-      start_date: null, end_date: null, custom_fields: "{}", task_type: "task", framework_payload: "{}", labels: "[]",
-      area_id: "default", progress: 0, parent_id: null, color: null, assigned_to: null,
-    })
-    await db.execute({
-      sql: "INSERT INTO calendar_reminder_deliveries(request_id, task_id, entity_id, due_ms, payload, created_at) VALUES (?, ?, ?, ?, '{}', ?)",
-      args: [randomUUID(), id, "calendar.family", Date.parse(due + "Z"), Date.now()],
-    })
-    const detail = async () => (await integrationRoute(ctx => getTask({ ...ctx, params: { id } }), `/api/tasks/${id}`, undefined, "GET")).json()
-    const push = () => integrationRoute(pushCalendarRoute, "/api/integrations/calendar/push", { task_id: id })
-    for (const status of ["uncertain", "reminder"]) {
+for (const legacy of [false, true]) {
+  test(`the ${legacy ? "legacy" : "current"} reminder receipt survives restart without another calendar write`, async () =>
+    withCalendarFixture(async ha => {
+      const { scope } = await integrationFixture({ integration: "calendar", sourceId: "calendar.family", purpose: "calendar.sync" })
+      const db = getPersistenceClient()
+      const id = randomUUID()
+      const due = "2032-07-12T09:00:00"
+      await new TaskRepository(db, scope).createTask({
+        id, title: "Check reminder coverage", status: "pending", priority: 2, description: "", due_date: due,
+        start_date: null, end_date: null, custom_fields: "{}", task_type: "task", framework_payload: "{}", labels: "[]",
+        area_id: "default", progress: 0, parent_id: null, color: null, assigned_to: null,
+      })
+      await db.execute({
+        sql: "INSERT INTO calendar_reminder_deliveries(request_id, task_id, entity_id, due_ms, payload, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        // Dublin is an hour ahead of UTC in July. Older releases stored the clock value as UTC.
+        args: [randomUUID(), id, "calendar.family", Date.parse(legacy ? due + "Z" : "2032-07-12T08:00:00Z"),
+          JSON.stringify(legacy ? {} : { resolved: true }), Date.now()],
+      })
+      const detail = async () => (await integrationRoute(ctx => getTask({ ...ctx, params: { id } }), `/api/tasks/${id}`, undefined, "GET")).json()
+      const push = () => integrationRoute(pushCalendarRoute, "/api/integrations/calendar/push", { task_id: id })
+      for (const status of ["uncertain", "reminder"]) {
+        await initEntitySubscription()
+        await waitForInitialEntityHydration()
+        if (status === "reminder") await getPersistenceClient().execute("UPDATE calendar_reminder_deliveries SET acknowledged=1")
+        const response = await push()
+        expect(response.status).toBe(409)
+        expect(await response.json()).toMatchObject({ status, pushed: 0 })
+        stopEntitySubscription()
+        closeHAConnection()
+        resetPersistenceForTests()
+        await ensureSchema()
+        const projected = await detail()
+        expect(projected.calendar_export).toBe(status)
+        expect(projected).not.toHaveProperty("calendar_push")
+        expect(JSON.stringify(projected)).not.toContain("calendar.family")
+      }
       await initEntitySubscription()
       await waitForInitialEntityHydration()
-      if (status === "reminder") await getPersistenceClient().execute("UPDATE calendar_reminder_deliveries SET acknowledged=1")
-      const response = await push()
-      expect(response.status).toBe(409)
-      expect(await response.json()).toMatchObject({ status, pushed: 0 })
-      stopEntitySubscription()
-      closeHAConnection()
-      resetPersistenceForTests()
-      await ensureSchema()
-      const projected = await detail()
-      expect(projected.calendar_export).toBe(status)
-      expect(projected).not.toHaveProperty("calendar_push")
-      expect(JSON.stringify(projected)).not.toContain("calendar.family")
-    }
-    await initEntitySubscription()
-    await waitForInitialEntityHydration()
-    const current = await integrationFixture({ integration: "calendar", sourceId: "calendar.family", purpose: "calendar.sync" })
-    expect(await new TaskRepository(getPersistenceClient(), current.scope).updateTask(id, { due_date: "2032-07-14" })).toMatchObject({ ok: true })
-    expect(await detail()).toHaveProperty("calendar_push")
-    expect(ha.serviceCalls.filter(call => call.service === "create_event")).toHaveLength(0)
-  }))
+      const current = await integrationFixture({ integration: "calendar", sourceId: "calendar.family", purpose: "calendar.sync" })
+      expect(await new TaskRepository(getPersistenceClient(), current.scope).updateTask(id, { due_date: "2032-07-14" })).toMatchObject({ ok: true })
+      expect(await detail()).toHaveProperty("calendar_push")
+      expect(ha.serviceCalls.filter(call => call.service === "create_event")).toHaveLength(0)
+    }))
+}

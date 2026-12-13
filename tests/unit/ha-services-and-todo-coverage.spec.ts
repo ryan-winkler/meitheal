@@ -311,9 +311,14 @@ test("HA connection, services, users, todo-bridge, and ha-startup work against l
       end: "2026-11-25",
       description: "Autumn prep",
     })).toBe(true)
+    const calendarWrites = () => recordedCommands.filter(command =>
+      command.startsWith("call_service:calendar.") && command !== "call_service:calendar.get_events")
+    expect(calendarWrites()).toEqual(["call_service:calendar.create_event"])
     expect(await haServices.createCalendarEvent("calendar.family", {
       summary: "Not approved", start: "2026-11-24", end: "2026-11-25",
     }, { operationAllowed: () => false })).toBe(false)
+
+    expect(calendarWrites()).toEqual(["call_service:calendar.create_event"])
 
     const items = await haServices.getTodoItems("todo.household")
     expect(items.length).toBe(2)
@@ -467,7 +472,9 @@ test("HA connection, services, users, todo-bridge, and ha-startup work against l
     if (!calendarDeleted.ok) throw new Error("Actual committed Calendar task deletion required")
     const calendarReceipt = await readTaskDeletionReceipt(client, calendar.scope, calendarDeleted.eventId, calendarTask.task.id)
     if (!calendarReceipt) throw new Error("Owned Calendar deletion receipt required")
+    const writesBeforeDeletion = calendarWrites()
     await pushToActiveSyncs("task.deleted", { id: calendarTask.task.id }, calendar.scope, calendarReceipt)
+    expect(calendarWrites()).toEqual(writesBeforeDeletion)
     calendarBridge.stopCalendarSync()
 
     // 5. ha-startup initialization end-to-end with persisted settings (Todo, Grocy, Webhooks)

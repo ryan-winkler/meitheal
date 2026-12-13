@@ -28,6 +28,7 @@ export interface LabelsSubtasksDeps {
 export function initLabelsAndSubtasks({ calendarTaskVersion, saveTD, getCurrentTaskId, openTaskDetail, signal }: LabelsSubtasksDeps): {
   resetChild: () => void
   loadCalendar: (task: Record<string, unknown>) => void
+  refreshReminder: (id: string, lifetime?: AbortSignal) => Promise<void>
   addLabelChip: (label: string) => void
   getCurrentLabels: () => string[]
   setCurrentLabels: (labels: string[]) => void
@@ -102,6 +103,17 @@ export function initLabelsAndSubtasks({ calendarTaskVersion, saveTD, getCurrentT
     receipt = String(task.calendar_export ?? "")
     setBusy(false)
     syncTdPushVisibility()
+  }
+  async function refreshReminder(id: string, lifetime?: AbortSignal) {
+    if (receipt !== "reminder" || lifetime?.aborted) return
+    const context = currentTaskApiContext()
+    if (!context) return
+    const opened = ++generation
+    const task = await taskApi.getTask(id, context, lifetime).catch(() => null)
+    if (lifetime?.aborted || opened !== generation || getCurrentTaskId() !== id ||
+        !sameTaskApiContext(context, currentTaskApiContext())) return
+    loadCalendar(task?.id === id ? task : {})
+    if (!task) showToast("calendar_export.refresh", "error")
   }
   for (const id of ["td-due-date", "td-start-date", "td-task-kind"]) {
     document.getElementById(id)?.addEventListener("change", syncTdPushVisibility, opts)
@@ -246,6 +258,7 @@ export function initLabelsAndSubtasks({ calendarTaskVersion, saveTD, getCurrentT
   return {
     resetChild,
     loadCalendar,
+    refreshReminder,
     addLabelChip,
     getCurrentLabels: () => currentLabels,
     setCurrentLabels: (labels: string[]) => { currentLabels = labels },

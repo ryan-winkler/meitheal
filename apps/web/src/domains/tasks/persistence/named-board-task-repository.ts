@@ -62,9 +62,9 @@ export class NamedBoardTaskRepository {
     const now = new Date()
     return routines.map(routine => {
       return { id: routine.id, name: routine.name, cadence: routine.cadence,
-      period: namedRoutinePeriod(routine.cadence, now, timezone), boardId: board.id, boardName: board.name,
+      period: namedRoutinePeriod(routine.cadence, now, timezone, routine.created_at), boardId: board.id, boardName: board.name,
       complete: routine.todayCompleted, todayTaskId: routine.todayTaskId, currentStreak: routine.currentStreak, projectActive: routine.projectActive,
-      canComplete: routine.projectActive && scopePermits(this.scope, { resource: "task", action: "complete" }) && scopePermits(this.scope, { resource: "task", action: "create" }) }
+      canComplete: routine.scheduleActive && routine.projectActive && scopePermits(this.scope, { resource: "task", action: "complete" }) && scopePermits(this.scope, { resource: "task", action: "create" }) }
     })
   }
 
@@ -185,7 +185,7 @@ export class NamedBoardTaskRepository {
       const templates = new TemplateRepository(this.db, this.scope)
       const template = await templates.findById(routineId)
       if (!template) return unavailable
-      if (requestedPeriod && requestedPeriod !== namedRoutinePeriod(String(template.cadence ?? "daily"), new Date(), timezone)) return stale
+      if (requestedPeriod && requestedPeriod !== namedRoutinePeriod(String(template.cadence ?? "daily"), new Date(), timezone, Number(template.created_at))) return stale
       const result = await templates.completeRoutine(routineId, requestedPeriod, timezone)
       if (!result?.completed) return unavailable
       const value: { id: string } = { id: result.taskId }

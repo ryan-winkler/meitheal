@@ -98,7 +98,7 @@ async function calendarReminder(context: IntegrationScope, task: Awaited<ReturnT
   // 4) pre-existing Meitheal reminder/write-back artifacts or tasks marked no-sync.
   const startIso = new Date(task.due_ms).toISOString()
   const endIso = new Date(task.due_ms + 15 * 60_000).toISOString()
-  const reminderRequestId = `due-reminder-${receiver.id}-${task.id}-${task.delivery_key_ms}`
+  const reminderRequestId = `due-reminder-${receiver.id}-${task.id}-${task.due_ms}`
   const skipsCalendarExport = (current: Awaited<ReturnType<TaskRepository["findById"]>>): boolean => {
     if (!current) return false
     if (hasCalendarSyncOptOut(current.labels)) return true
@@ -127,10 +127,11 @@ async function calendarReminder(context: IntegrationScope, task: Awaited<ReturnT
     if (existingConf.rows.length > 0) return true
     const existingDelivery = await db.execute({
       sql: `SELECT request_id FROM calendar_reminder_deliveries
-            WHERE task_id = ? AND entity_id = ? AND due_ms = ?
+            WHERE task_id = ? AND entity_id = ?
+              AND (due_ms = ? OR (due_ms = ? AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$.resolved') IS NULL ELSE 1 END))
               AND (? IS NULL OR request_id != ? OR acknowledged != 0)
             LIMIT 1`,
-      args: [task.id, receiver.sourceId, task.delivery_key_ms, currentReservation, currentReservation],
+      args: [task.id, receiver.sourceId, task.due_ms, task.legacy_due_ms, currentReservation, currentReservation],
     })
     if (existingDelivery.rows.length > 0) return true
     const current = await new TaskRepository(db, resolved.value.scope).findById(task.id).catch(() => null)
@@ -171,27 +172,24 @@ async function calendarReminder(context: IntegrationScope, task: Awaited<ReturnT
   const headerLine = writeTicketDetails ? `Task ${task.ticket_key} is due.` : "Task reminder."
   const description = `${headerLine}\n\n${detailLines.join("\n")}`
 
-  const { createCalendarEvent } = await import("@domains/ha")
+  const { dispatchCalendarEvent } = await import("@domains/ha")
   return serializeCalendarDelivery(task.id, receiver.sourceId, async () => {
     if (await covered()) return false
     const reservation = await db.execute({
       sql: `INSERT INTO calendar_reminder_deliveries
         (request_id, task_id, entity_id, due_ms, payload, created_at) VALUES (?, ?, ?, ?, ?, ?)
         ON CONFLICT DO NOTHING`,
-      args: [reminderRequestId, task.id, receiver.sourceId, task.delivery_key_ms,
-        JSON.stringify({ entity_id: receiver.sourceId, summary, start: startIso, end: endIso }), Date.now()],
+      args: [reminderRequestId, task.id, receiver.sourceId, task.due_ms,
+        JSON.stringify({ entity_id: receiver.sourceId, summary, start: startIso, end: endIso, resolved: true }), Date.now()],
     })
     if (!reservation.rowsAffected) return false
-    let attempted = false
-    const created = await createCalendarEvent(receiver.sourceId, { summary, start: startIso, end: endIso, description },
-      { operationAllowed: async () => {
-        attempted = await operationAllowed() && !await covered(reminderRequestId)
-        return attempted
-      } })
-    if (!created) {
-      if (!attempted) await db.execute({ sql: "DELETE FROM calendar_reminder_deliveries WHERE request_id=?", args: [reminderRequestId] })
+    const dispatch = await dispatchCalendarEvent(receiver.sourceId, { summary, start: startIso, end: endIso, description },
+      { operationAllowed: async () => await operationAllowed() && !await covered(reminderRequestId) })
+    if (dispatch === "not_sent") {
+      await db.execute({ sql: "DELETE FROM calendar_reminder_deliveries WHERE request_id=? AND acknowledged=0", args: [reminderRequestId] })
       return false
     }
+    if (dispatch === "uncertain") return false
     await db.execute({ sql: "UPDATE calendar_reminder_deliveries SET acknowledged=1 WHERE request_id=?", args: [reminderRequestId] })
     await finishReminderBookkeeping()
     return true
@@ -271,7 +269,7 @@ export async function checkDueDates(now = Date.now()): Promise<void> {
             ? policy.reminder_window_minutes * 60_000 : defaultWindowMs
           const tasks = await repo.findDueReminderTasks(now, now + windowMs)
           for (const candidate of tasks) {
-            const key = `${binding.id}:${binding.generation}:${context.scope.boardId}:${candidate.id}:${candidate.delivery_key_ms}`
+            const key = `${binding.id}:${binding.generation}:${context.scope.boardId}:${candidate.id}:${candidate.due_ms}`
             if (sentReminders.has(key) || candidate.assigned_to && prefs.disabledUsers.has(candidate.assigned_to)) continue
             // Each item retains the original binding identity/generation, while a
             // new finite proof is resolved outside every provider/SQLite writer.

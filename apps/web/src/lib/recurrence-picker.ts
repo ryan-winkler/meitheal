@@ -26,6 +26,7 @@ export interface RecurrenceSelectOptions {
   noneLabel?: string
   anchorDate?: string | Date
   getAnchorDate?: () => string | Date | null | undefined
+  getDialogSignal?: () => AbortSignal | undefined
   onCommit?: (rrule: string) => void
   signal?: AbortSignal
 }
@@ -108,9 +109,10 @@ export function syncRecurrenceSelectValue(
 export function openCustomRecurrenceModal(
   initialValue: string | null | undefined,
   anchorInput?: string | Date | null,
+  lifetime?: AbortSignal,
 ): Promise<string | null> {
   const overlay = document.getElementById("custom-recurrence-overlay")
-  if (!overlay) return Promise.resolve(null)
+  if (!overlay || lifetime?.aborted) return Promise.resolve(null)
 
   const intervalEl = overlay.querySelector<HTMLInputElement>("#cr-interval")
   const freqEl = overlay.querySelector<HTMLSelectElement>("#cr-freq")
@@ -292,6 +294,7 @@ export function openCustomRecurrenceModal(
       resolve(result)
     }
 
+    lifetime?.addEventListener("abort", () => cleanup(null), { once: true, signal })
     intervalEl.addEventListener("input", refreshVisibilityAndPreview, { signal })
     freqEl.addEventListener("change", refreshVisibilityAndPreview, { signal })
     monthlyModeEl?.addEventListener("change", refreshVisibilityAndPreview, { signal })
@@ -421,8 +424,9 @@ export function enhanceRecurrenceSelect(
         event.stopImmediatePropagation()
         const previous = select.dataset.lastRecurrenceValue ?? (allowNone ? "" : "FREQ=DAILY")
         select.value = previous
-        void openCustomRecurrenceModal(previous, readAnchor()).then((result) => {
-          if (!result) return
+        const lifetime = opts.getDialogSignal?.() ?? opts.signal
+        void openCustomRecurrenceModal(previous, readAnchor(), lifetime).then((result) => {
+          if (!result || lifetime?.aborted) return
           const committed = syncValue(result)
           opts.onCommit?.(committed)
           select.dispatchEvent(new Event("change", { bubbles: true }))

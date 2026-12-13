@@ -53,6 +53,7 @@ export interface RoutineWithStats extends RoutineTemplateRow {
   longestStreak: number
   totalCompletions: number
   projectActive: boolean
+  scheduleActive: boolean
   checklists: Array<{ text: string; done: boolean }>
 }
 
@@ -306,7 +307,7 @@ export class TemplateRepository {
     project?: string | undefined
     user?: string | undefined
     search?: string | undefined
-  } = {}): Promise<RoutinePreview[]> {
+  } = {}, timezone = "UTC"): Promise<RoutinePreview[]> {
     if (!scopePermits(this.scope, { resource: "routine", action: "read" }) ||
         !scopePermits(this.scope, { resource: "task", action: "read" }) ||
         (selection.project && !scopePermits(this.scope, { resource: "project", action: "read" })) ||
@@ -314,14 +315,13 @@ export class TemplateRepository {
     const reader = boardOperationClient(this.db("read"), this.scope, { resource: "task", action: "read" })
     const tx = await reader.transaction("read")
     try {
-      const templates = await this.visibleRoutines(tx, undefined, selection.project)
-      const day = new Date(`${today}T00:00:00Z`)
+      const templates = await this.visibleRoutines(tx)
       const entries = templates.map(template => {
         const body = templateObject(String(template.template_json))
         const cadence = String(template.cadence ?? template.frequency ?? "daily")
         return {
           id: String(template.id), name: String(template.name), cadence,
-          period: routinePeriod(cadence, day),
+          period: routinePeriod(cadence, today, timezone, Number(template.created_at)),
           area: body.area_id || null, project: body.project_id || null,
           user: body.assigned_to || null,
         }
@@ -358,9 +358,10 @@ export class TemplateRepository {
         const current = row.current_period === 1
         const assigned = current ? row.assigned_to : entry.user
         if (selection.user && selection.user !== (assigned || "__unassigned__")) continue
-        if (selection.area && selection.area !== (row.area_id || "default")) continue
-        if (current && selection.project && selection.project !== row.task_project) continue
-        if (current && selection.area && selection.area !== (row.task_area || "default")) continue
+        const area = current ? row.task_area : row.area_id
+        const project = current ? row.task_project : entry.project
+        if (selection.area && selection.area !== (area || "default")) continue
+        if (selection.project && selection.project !== project) continue
         const status = String(row.status)
         const state = !current ? null : isDoneStatus(status) ? "complete" : isClosedStatus(status) ? "closed" : "open"
         const { name, cadence, period } = entry
@@ -416,7 +417,7 @@ export class TemplateRepository {
     const now = new Date()
     const result: RoutineWithStats[] = []
     for (const routine of routines) {
-      const period = routinePeriod(routine.cadence, now, timezone)
+      const period = routinePeriod(routine.cadence, now, timezone, routine.created_at)
       const rows = tasksByRoutine.get(routine.id) ?? []
       const today = rows.find((row) => row.due_date === period || String(row.due_date ?? "").slice(0, 10) === period.slice(0, 10))
       const completed = rows.filter((row) => row.status === "complete")
@@ -455,6 +456,7 @@ export class TemplateRepository {
         ...routine,
         boardId: this.scope.boardId,
         projectActive,
+        scheduleActive: Boolean(today) || isRoutineActiveForPeriod(routine.cadence, period, rows.length),
         todayCompleted: today?.status === "complete",
         todayTaskId: today ? String(today.id) : null,
         lastCompletedDate: dates[0] ?? null,
@@ -527,7 +529,7 @@ export class TemplateRepository {
       const body = parsedBodies.get(routine.id) ?? {}
       const linkedProjectId = typeof body.project_id === "string" && body.project_id ? body.project_id : null
       if (linkedProjectId && !activeProjectIds.has(linkedProjectId)) continue
-      const period = routinePeriod(routine.cadence, now, timezone)
+      const period = routinePeriod(routine.cadence, now, timezone, routine.created_at)
       const existingPeriods = periodsByRoutine.get(routine.id)
       if (existingPeriods?.has(period.slice(0, 10))) continue
       const totalExisting = countByRoutine.get(routine.id) ?? 0
@@ -690,7 +692,7 @@ export class TemplateRepository {
       body.checklists = body.checklists.map((item) => ({ ...item, done: false }))
     return this.createTask(randomUUID(), body, {
       templateId,
-      period: routinePeriod(String(row.cadence ?? "daily"), new Date(), timezone),
+      period: routinePeriod(String(row.cadence ?? "daily"), new Date(), timezone, Number(row.created_at)),
       expectedTemplateJson: String(row.template_json),
       expectedCadence: String(row.cadence ?? "daily"),
       timezone
@@ -706,7 +708,7 @@ export class TemplateRepository {
     body.title ??= row.name
     return this.createTask(randomUUID(), body, {
       templateId,
-      period: requestedPeriod ?? routinePeriod(String(row.cadence ?? "daily"), new Date(), timezone),
+      period: requestedPeriod ?? routinePeriod(String(row.cadence ?? "daily"), new Date(), timezone, Number(row.created_at)),
       expectedTemplateJson: String(row.template_json),
       expectedCadence: String(row.cadence ?? "daily"),
       complete: true,
@@ -723,7 +725,7 @@ export class TemplateRepository {
     body.title ??= row.name
     return this.createTaskWithOutcome(randomUUID(), body, {
       templateId,
-      period: requestedPeriod ?? routinePeriod(String(row.cadence ?? "daily"), new Date(), timezone),
+      period: requestedPeriod ?? routinePeriod(String(row.cadence ?? "daily"), new Date(), timezone, Number(row.created_at)),
       expectedTemplateJson: String(row.template_json),
       expectedCadence: String(row.cadence ?? "daily"),
       complete: true,

@@ -1,5 +1,10 @@
 {
+  "today_calendar": {
+    "partial": "Some calendars could not load. Refresh Today to check for missing events.",
+    "unavailable": "Calendar events could not load. Refresh Today to try again."
+  },
   "calendar_export": {
+    "refresh": "Reopen the task to check calendar reminders for this deadline.",
     "unsaved": "Save your changes or reload the task before creating an event.",
     "label": "Calendar",
     "push": "Create event",
