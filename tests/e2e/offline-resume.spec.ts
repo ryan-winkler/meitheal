@@ -3,10 +3,11 @@ import { expect } from "@playwright/test"
 import { test } from "../scripts/settings-persistence-fixture"
 import { deferred } from "./_helpers"
 
-for (const scenario of ["a paused reconnect", "a failed Board check", "a failed check after one successful write"]) {
+for (const scenario of ["a paused reconnect", "a failed Board check", "a failed check after one successful write", "a quick return during queue loading"]) {
   test(`an offline shortcut syncs only its saved entries after ${scenario}`, async ({ household, page, request }) => {
     const paused = scenario === "a paused reconnect"
     const partial = scenario === "a failed check after one successful write"
+    const quickReturn = scenario === "a quick return during queue loading"
     const writes: string[] = []
     page.on("request", outgoing => {
       if (outgoing.method() === "POST" && outgoing.url().endsWith("/api/tasks")) {
@@ -32,6 +33,26 @@ for (const scenario of ["a paused reconnect", "a failed Board check", "a failed 
       await page.evaluate(() => window.dispatchEvent(new Event("meitheal:ingress-session-expired")))
       await expect(retry).toBeVisible()
     }
+    if (quickReturn) {
+      await page.evaluate(() => {
+        const signal = AbortSignal.timeout(10_000)
+        window.addEventListener("meitheal-sync", event => {
+          if ((event as CustomEvent).detail.type !== "sync-start") return
+          // Both transitions finish before the first IndexedDB read resolves.
+          queueMicrotask(() => {
+            Object.defineProperty(document, "hidden", { configurable: true, value: true })
+            document.dispatchEvent(new Event("visibilitychange"))
+            Reflect.deleteProperty(document, "hidden")
+            document.dispatchEvent(new Event("visibilitychange"))
+          })
+        }, { once: true, signal })
+        window.addEventListener("meitheal-sync", event => {
+          if ((event as CustomEvent).detail.deferred && !document.hidden && !document.body.dataset.workPaused) {
+            document.body.dataset.returnedBeforeDeferral = "true"
+          }
+        }, { signal })
+      })
+    }
 
     const release = deferred<void>()
     const path = household.prefix + "/api/boards/household"
@@ -40,23 +61,30 @@ for (const scenario of ["a paused reconnect", "a failed Board check", "a failed 
       if (route.request().method() !== "HEAD") return route.continue()
       if (partial && !writes.length) return route.continue()
       checks++
+      // The initial online check may finish before or after the queue read.
+      // Keep access valid while testing the independent visibility race.
+      if (quickReturn) return route.continue()
       if (checks === 1) return route.fulfill({ status: 401, contentType: "text/plain" })
       if (checks === 2) await release.promise
       return route.continue()
     })
     try {
       await household.context.setOffline(false)
-      await expect(page.locator("[data-board-verification]")).toHaveAttribute("data-board-verification-reason", "session")
-      if (!paused) await expect(page.locator("#meitheal-offline-banner-text")).toContainText("remain saved for review")
-      await expect.poll(() => checks).toBe(1)
-      await expect(retry).not.toHaveAttribute("aria-busy", "true")
-      await retry.click()
-      await expect.poll(() => checks).toBe(2)
-      if (paused) await page.evaluate(() => navigator.serviceWorker.dispatchEvent(new MessageEvent("message", {
-        data: { type: "SYNC_TRIGGERED" },
-      })))
-      await expect(title).toBeHidden()
-      expect(writes).toEqual(partial ? ["Collect the parcel"] : [])
+      if (quickReturn) {
+        await expect(page.locator("body")).toHaveAttribute("data-returned-before-deferral", "true")
+      } else {
+        await expect(page.locator("[data-board-verification]")).toHaveAttribute("data-board-verification-reason", "session")
+        if (!paused) await expect(page.locator("#meitheal-offline-banner-text")).toContainText("remain saved for review")
+        await expect.poll(() => checks).toBe(1)
+        await expect(retry).not.toHaveAttribute("aria-busy", "true")
+        await retry.click()
+        await expect.poll(() => checks).toBe(2)
+        if (paused) await page.evaluate(() => navigator.serviceWorker.dispatchEvent(new MessageEvent("message", {
+          data: { type: "SYNC_TRIGGERED" },
+        })))
+        await expect(title).toBeHidden()
+        expect(writes).toEqual(partial ? ["Collect the parcel"] : [])
+      }
     } finally {
       release.resolve()
     }

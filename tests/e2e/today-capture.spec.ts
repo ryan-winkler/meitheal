@@ -36,6 +36,72 @@ test("Today shows a replayed task without replacing the next draft", async ({ ho
   await expect(input).toBeFocused()
 })
 
+test("Evening Review counts replayed tasks and snoozes only the ones still open", async ({ household, request, page }) => {
+  const headers = await currentBoardWriteHeaders(request, "household", { origin: household.origin })
+  await page.clock.setFixedTime(await page.evaluate(() => new Date().setHours(19, 0, 0, 0)))
+  await page.goto("/today")
+  await expect(page.locator("#new-task-overlay")).toHaveAttribute("data-new-task-controller", "ready")
+  const banner = page.locator(".evening-review-banner")
+  await expect(banner).toHaveCount(0)
+  const due = await page.locator("#page-shell").getAttribute("data-today-day")
+  async function replay(title: string) {
+    const result = await request.post("/api/tasks", { headers, data: { title, due_date: due } })
+    expect(result.status()).toBe(201)
+    const { id } = await result.json()
+    await page.evaluate(() => document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", { detail: { dataOnly: true } })))
+    await expect(page.locator(`#today-due-list .tli[data-id="${id}"]`)).toBeVisible()
+    return id
+  }
+  const completed = await replay("Buy paint")
+  await expect(banner).toContainText("1 task still open")
+  const pending = await replay("Paint shelves")
+  await expect(banner).toContainText("2 tasks still open")
+  await page.locator(`#today-due-list .tli[data-id="${completed}"] .tli__checkbox`).press("Space")
+  await expect(banner).toContainText("1 task still open")
+  const writes: string[] = []
+  page.on("request", req => {
+    if (req.method() === "PUT" && req.postDataJSON()?.due_date) writes.push(req.url().split("/").pop()!)
+  })
+  await banner.getByRole("button", { name: "Snooze All" }).click()
+  await expect(banner).toHaveCount(0)
+  expect(writes).toEqual([pending])
+})
+
+test("Today replaces a delayed replay snapshot when a task completes", async ({ household, request, page }) => {
+  const headers = await currentBoardWriteHeaders(request, "household", { origin: household.origin })
+  await page.goto("/today")
+  const due = await page.locator("#page-shell").getAttribute("data-today-day")
+  async function create(title: string) {
+    const result = await request.post("/api/tasks", { headers, data: { title, due_date: due } })
+    expect(result.status()).toBe(201)
+    return (await result.json()).id
+  }
+  const completed = await create("Measure shelves")
+  await page.reload()
+  const row = page.locator(`#today-due-list .tli[data-id="${completed}"]`)
+  await expect(row).toHaveAttribute("draggable", "true")
+  const pending = await create("Fit shelves")
+  let release!: () => void
+  const hold = new Promise<void>(resolve => { release = resolve })
+  let ready!: () => void
+  const snapshot = new Promise<void>(resolve => { ready = resolve })
+  await page.route(url => url.searchParams.has("todayRefresh"), async route => {
+    const response = await route.fetch()
+    ready()
+    await hold
+    await route.fulfill({ response })
+  }, { times: 1 })
+  await page.evaluate(() => document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", { detail: { dataOnly: true } })))
+  await snapshot
+  try {
+    await row.locator(".tli__checkbox").press("Space")
+    await expect(page.locator(`#today-due-list .tli[data-id="${pending}"]`)).toBeVisible()
+  } finally {
+    release()
+  }
+  await expect(page.locator(`#today-due-list .tli[data-id="${completed}"]:not(.tli--done)`)).toHaveCount(0)
+})
+
 test("Today keeps the selected Board and placement and protects the next task during a slow save", async ({ household, request, page }) => {
   const headers = await currentBoardWriteHeaders(request, "household", { origin: household.origin })
   const board = await request.post("/api/boards", { headers, data: { name: "Workshop" } })

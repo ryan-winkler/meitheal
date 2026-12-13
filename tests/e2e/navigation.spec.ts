@@ -85,7 +85,23 @@ test.describe("Responsive Navigation", () => {
       const initiallyExpanded = await toggle.getAttribute("aria-expanded") === "true"
       const rename = page.locator('#area-menu-dropdown [data-action="rename"]')
       await row.hover()
-      await menu.click()
+      // Hit the button early in its reveal. Moving focus must not move the
+      // pointer onto the adjacent Add Project button before release.
+      await menu.evaluate(button => {
+        for (const animation of button.parentElement!.getAnimations()) {
+          if (animation instanceof CSSTransition && animation.transitionProperty === "max-width") {
+            animation.pause()
+            animation.currentTime = 16
+          }
+        }
+      })
+      const hit = await menu.boundingBox()
+      if (!hit) throw new Error("Missing Area actions")
+      await page.mouse.move(hit.x + hit.width / 2, hit.y + hit.height / 2)
+      await page.mouse.down()
+      const focused = await menu.boundingBox()
+      await page.mouse.up()
+      expect(focused?.x).toBeCloseTo(hit.x, 0)
       await expect(rename).toBeVisible()
       // The rich text editor announces its layout without resizing the viewport.
       await page.evaluate(() => window.dispatchEvent(new Event("resize")))

@@ -141,6 +141,8 @@ export function bindBoardPage(signal: AbortSignal, host?: HTMLElement) {
     movingToRecovery = false
   }
   const detach = (owned = holdsFocus(), reason: VerificationPauseReason = "session", statusCode?: number) => {
+    // Let the native dialog return focus to the editor before saving the focus target.
+    document.querySelector<HTMLDialogElement>("dialog.m-attachment-lightbox")?.close()
     const active = document.activeElement
     const context = currentTaskApiContext()
     if (root.isConnected && owned && active instanceof HTMLElement && context && !recovery.contains(active)) {

@@ -14,6 +14,7 @@ import { pageLifecycle } from "@lib/page-lifecycle"
 import {
   buildOfflineSyncSummary,
   OFFLINE_QUEUE_EVENT,
+  replay as currentReplay,
   replayOfflineMutations,
 } from "@lib/pwa-offline-sync"
 import { announceStatus, dismissToast, pushToast, showToast } from "@lib/toast"
@@ -63,8 +64,7 @@ export async function consumePwaInstallPrompt(): Promise<"accepted" | "dismissed
 }
 
 function offerPostInstallNotifications(): void {
-  if (typeof window === "undefined" || !("Notification" in window)) return
-  if (Notification.permission !== "default") return
+  if (!("Notification" in window) || Notification.permission !== "default") return
   pushToast({
     id: "pwa-enable-notifications",
     type: "info",
@@ -222,7 +222,7 @@ let deferredPartition: ReturnType<typeof currentOfflinePartition> = null
 function syncOfflineBanner() {
   const banner = document.getElementById("meitheal-offline-banner")
   if (!banner) return
-  const offline = typeof navigator !== "undefined" && navigator.onLine === false
+  const offline = !navigator.onLine
   banner.hidden = !offline && pendingOfflineCount === 0
   const textEl = document.getElementById("meitheal-offline-banner-text")
   if (textEl) {
@@ -246,6 +246,9 @@ async function flushOfflineOutbox(partition = currentOfflinePartition()) {
     deferredPartition = partition
     return
   }
+  // An interrupted queue read can finish after the page is already visible.
+  // Wait for that replay to release its shared promise before resuming.
+  if (currentReplay) return currentReplay.finally(resumeOfflineOutbox)
   deferredPartition = null
   const result = await replayOfflineMutations()
   assertOfflinePartition(partition)
@@ -261,8 +264,11 @@ function resumeOfflineOutbox() {
   if (deferredPartition && navigator.onLine) void flushOfflineOutbox(deferredPartition).catch(() => {})
 }
 // Only an unsent operation can defer replay, even after earlier writes succeeded.
-window.addEventListener("meitheal-sync", ((event: CustomEvent<SyncEventDetail>) => {
-  if (event.detail.deferred && replayPaused()) deferredPartition = event.detail.deferred
+window.addEventListener("meitheal-sync", (({ detail }: CustomEvent<SyncEventDetail>) => {
+  if (!detail.deferred) return
+  deferredPartition = detail.deferred
+  // Missing Board verification alone must wait for a positive check.
+  if (detail.interrupted) resumeOfflineOutbox()
 }) as EventListener, options)
 document.addEventListener("meitheal:board-verified", resumeOfflineOutbox, options)
 document.addEventListener("visibilitychange", resumeOfflineOutbox, options)

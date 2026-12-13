@@ -122,9 +122,8 @@
     max-width: 0;
     opacity: 0;
     overflow: hidden;
-    transition:
-      max-width 180ms cubic-bezier(0.23, 1, 0.32, 1),
-      opacity 150ms cubic-bezier(0.23, 1, 0.32, 1);
+    /* Keep the same hit target from pointer-down through focus and release. */
+    transition: opacity 150ms cubic-bezier(0.23, 1, 0.32, 1);
   }
   .stree__area-row:hover .stree__actions,
   .stree__area-row:focus-within .stree__actions,

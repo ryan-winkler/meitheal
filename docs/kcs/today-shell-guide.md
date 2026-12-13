@@ -56,6 +56,10 @@ When a saved offline task syncs, Today updates the list and counts in place. You
 2. Review carried-forward tasks first.
 3. Move back to `Work` or `Focus` with the shell tabs instead of reloading another route.
 
+### Evening Review
+
+After offline tasks sync, check the open task count again. **Snooze All** uses the tasks still open when you choose it. A completed task stays complete even when an earlier refresh finishes later.
+
 ### Review due work across Boards
 
 When you sign in through Home Assistant, **Work → Due on other Boards** lists open tasks due today or earlier on active named Boards you can access. Today uses the household timezone from Settings and shows the earliest due dates first. Open a task to work in its Board with the permissions you have there. The list shows up to 30 task links and offers **Open Boards** when more are available.

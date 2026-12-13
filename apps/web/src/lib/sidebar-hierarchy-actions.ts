@@ -683,6 +683,40 @@ export function bindSidebarHierarchyActions(nav: HTMLElement, pageSignal: AbortS
       if (focusManage) manageLink?.focus()
     }
 
+    function updateFailed() {
+      showToast(i18n("sidebar.error_update_failed", "Failed to update"), "error")
+    }
+
+    function confirmEntityDelete(kind: "area" | "project", id: string) {
+      ctrl.hideAll()
+      const project = kind === "project"
+      const owner = ownerFor(kind, id)
+      const row = project ? owner?.closest<HTMLElement>(".stree__project")
+        : owner?.querySelector<HTMLElement>(".stree__area-row")
+      if (!row) return
+      showInlineConfirm(row, i18n("sidebar.delete_confirm_btn", "Confirm Delete"), async () => {
+        try {
+          const res = await entityCommand(kind, id, { method: "DELETE", headers: { "content-type": "application/json" } })
+          if (!res.ok) throw new Error("Delete failed")
+          const current = ownerFor(kind, id)
+          const removed = project ? current?.closest<HTMLElement>(".stree__project") : current
+          if (removed) {
+            removed.style.opacity = "0"
+            removed.style.transition = "opacity 200ms ease"
+            setTimeout(() => {
+              removed.remove()
+              if (project) {
+                pinnedIds.delete(pinKey(id))
+                savePinned()
+                renderPinned()
+              }
+            }, 200)
+          }
+          showToast(project ? i18n("sidebar.project_deleted", "Project deleted") : i18n("sidebar.area_deleted", "Area deleted"), "success")
+        } catch { showToast(i18n("sidebar.error_delete_failed", "Failed to delete"), "error") }
+      })
+    }
+
     areaMenuDropdown?.addEventListener("click", async (e) => {
       const target = (e.target as HTMLElement).closest<HTMLElement>("[data-action]")
       if (!target || !activeEntityId || activeEntityType !== "area") return
@@ -720,37 +754,14 @@ export function bindSidebarHierarchyActions(nav: HTMLElement, pageSignal: AbortS
                   add.title = `New project in ${newName}`
                   add.setAttribute("aria-label", add.title)
                 }
-              } else showToast(i18n("sidebar.error_update_failed", "Failed to update"), "error")
-            } catch { showToast(i18n("sidebar.error_update_failed", "Failed to update"), "error") }
+              } else updateFailed()
+            } catch { updateFailed() }
           },
           container.querySelector<HTMLElement>("[data-area-menu]"),
         )
       }
       if (action === "color-icon") showColorIcon("area", entityId)
-      if (action === "delete") {
-        ctrl.hideAll()
-        const areaRow = nav.querySelector(`[data-area-toggle="${entityId}"]`)?.closest<HTMLElement>(".stree__area-row")
-        if (!areaRow) return
-        showInlineConfirm(
-          areaRow,
-          i18n("sidebar.delete_confirm_btn", "Confirm Delete"),
-          async () => {
-            try {
-              const res = await entityCommand("area", entityId, { method: "DELETE", headers: { "content-type": "application/json" } })
-              if (res.ok) {
-                const areaGroup = nav.querySelector(`[data-area-group="${entityId}"]`) as HTMLElement | null
-                if (areaGroup) {
-                  areaGroup.style.opacity = "0"
-                  areaGroup.style.transition = "opacity 200ms ease"
-                  setTimeout(() => areaGroup.remove(), 200)
-                }
-                showToast(i18n("sidebar.area_deleted", "Area deleted"), "success")
-              }
-              else showToast(i18n("sidebar.error_delete_failed", "Failed to delete"), "error")
-            } catch { showToast(i18n("sidebar.error_delete_failed", "Failed to delete"), "error") }
-          },
-        )
-      }
+      if (action === "delete") confirmEntityDelete("area", entityId)
     }, options)
 
     // ── 5. Project ⋯ menu ──
@@ -794,43 +805,14 @@ export function bindSidebarHierarchyActions(nav: HTMLElement, pageSignal: AbortS
                 if (activeEntityType === "project" && activeEntityId === entityId) activeEntityName = newTitle
                 renderPinned()
               }
-              else showToast(i18n("sidebar.error_update_failed", "Failed to update"), "error")
-            } catch { showToast(i18n("sidebar.error_update_failed", "Failed to update"), "error") }
+              else updateFailed()
+            } catch { updateFailed() }
           },
           container.querySelector<HTMLElement>("[data-project-menu]"),
         )
       }
       if (action === "color-icon") showColorIcon("project", entityId)
-      if (action === "delete") {
-        ctrl.hideAll()
-        const projRow = nav.querySelector(`.stree__project [data-project-id="${entityId}"]`)?.closest(".stree__project") as HTMLElement | null
-        if (!projRow) return
-        showInlineConfirm(
-          projRow,
-          i18n("sidebar.delete_confirm_btn", "Confirm Delete"),
-          async () => {
-            try {
-              const res = await entityCommand("project", entityId, { method: "DELETE", headers: { "content-type": "application/json" } })
-              if (res.ok) {
-                const projRow = nav.querySelector(`.stree__project [data-project-id="${entityId}"]`)?.closest(".stree__project") as HTMLElement | null
-                if (projRow) {
-                  projRow.style.opacity = "0"
-                  projRow.style.transition = "opacity 200ms ease"
-                  setTimeout(() => {
-                    projRow.remove()
-                    // Remove from pinned if present
-                    pinnedIds.delete(pinKey(entityId))
-                    savePinned()
-                    renderPinned()
-                  }, 200)
-                }
-                showToast(i18n("sidebar.project_deleted", "Project deleted"), "success")
-              }
-              else showToast(i18n("sidebar.error_delete_failed", "Failed to delete"), "error")
-            } catch { showToast(i18n("sidebar.error_delete_failed", "Failed to delete"), "error") }
-          },
-        )
-      }
+      if (action === "delete") confirmEntityDelete("project", entityId)
     }, options)
 
     // ── 6. Color swatch + save (shared) ──
@@ -892,8 +874,8 @@ export function bindSidebarHierarchyActions(nav: HTMLElement, pageSignal: AbortS
           }
           showToast(i18n("sidebar.updated", "Updated"), "success")
         }
-        else showToast(i18n("sidebar.error_update_failed", "Failed to update"), "error")
-      } catch { showToast(i18n("sidebar.error_update_failed", "Failed to update"), "error") }
+        else updateFailed()
+      } catch { updateFailed() }
     }, options)
 
     // ── 7. Per-project task add (+) with kind picker — inline input ──

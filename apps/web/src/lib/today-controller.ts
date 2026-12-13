@@ -116,11 +116,12 @@ export function initTodayPage(options?: Partial<TodayControllerOptions>) {
   const enableDragReorder = setupDragReorder(container) // G31
   setupWipLimit(container)        // G32
   const refreshCounts = setupAutoRefresh(container)     // G33
-  setupEveningReview(container, lm)   // G34
+  const refreshReview = setupEveningReview(container, lm)
   void hydrateTaskAssignees(container, lm.signal)
   const mountList = (scope: HTMLElement) => {
     addBatchCheckboxes(scope)
     void hydrateTaskAssignees(scope, lm.signal)
+    refreshReview?.()
   }
   const refreshUnscheduled = setupUnscheduledSection(container, lm, mountList)
   setupFilters(container, refreshUnscheduled)
@@ -139,12 +140,13 @@ export function initTodayPage(options?: Partial<TodayControllerOptions>) {
   lm.on(document, "meitheal:task-status-saved", event => {
     const { id, status } = (event as CustomEvent<{ id: string; status: string }>).detail
     if (typeof status !== "string") return
-    refreshReopened(id, status)
+    if (!isClosedStatus(status)) refreshReopened(id, status)
     syncTodayTaskStatus(container, id, status)
   })
   lm.on(container, "meitheal:today-status-committed", event => {
     const { id, status } = (event as CustomEvent<{ id: string; status: string }>).detail
     if (isClosedStatus(status)) refreshReopened(id, status)
+    refreshReview?.()
     applyFilters(container)
     refreshUnscheduled(true)
   })
@@ -1041,7 +1043,7 @@ function setupReopenedTodayTasks(
     if (movedDeadline) movedDeadlines.add(id)
     if (!id) refreshAll = true
     else if (isClosedStatus(status) && !movedDeadlines.has(id)) {
-      if (!pendingRows.delete(id)) return
+      if (!pendingRows.delete(id) && !refreshAll) return
     } else {
       const row = container.querySelector<HTMLElement>(`.tli[data-id="${CSS.escape(id)}"]`)
       if (!movedDeadline && !pendingRows.has(id) && row && !isClosedStatus(row.dataset.status ?? "")) return

@@ -15,6 +15,7 @@ import { buildTaskPermalink } from "@lib/task-detail-handoff"
 import { isActiveParticipantProblem } from "@lib/task-participant-problem"
 import { commentMentionWriteHeaders, readCommentMentionProblem } from "@lib/comment-mention-client"
 import { renderCommentTaskReferences } from "@lib/task-references"
+import { createTablerSvgElement } from "@lib/tabler-svg"
 import { mountReactions } from "./modal-reactions"
 
 const log = createClientLogger("tasks", "comments-attachments")
@@ -301,14 +302,15 @@ export async function loadAttachments(taskId: string, anchor?: HTMLElement): Pro
         : null
       if (!safeSrc) return
 
-      const thumb = document.createElement("div")
+      const item = document.createElement("div")
+      item.className = "flex items-center gap-1"
+      const thumb = document.createElement("button")
+      thumb.type = "button"
       thumb.className =
-        "relative group cursor-pointer border border-border rounded-md overflow-hidden hover:border-accent transition-colors focus-visible:outline-2 focus-visible:outline-accent"
+        "cursor-pointer p-0 border border-border rounded-md overflow-hidden hover:border-accent transition-colors focus-visible:outline-2 focus-visible:outline-accent"
       thumb.style.width = "64px"
       thumb.style.height = "64px"
-      thumb.tabIndex = 0
       thumb.dataset.attachmentId = att.id
-      thumb.setAttribute("role", "button")
       thumb.setAttribute("aria-label", `Preview ${att.filename || "attachment"}`)
 
       const img = document.createElement("img")
@@ -317,15 +319,11 @@ export async function loadAttachments(taskId: string, anchor?: HTMLElement): Pro
       img.className = "w-full h-full object-cover"
       img.title = att.filename
 
-      // Delete overlay
-      const delOverlay = document.createElement("div")
-      delOverlay.className =
-        "absolute inset-0 bg-black/60 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
       const delBtn = document.createElement("button")
       delBtn.type = "button"
-      delBtn.className = "text-white text-sm font-semibold hover:text-danger p-2"
+      delBtn.className = "btn-icon hover:text-danger"
       delBtn.setAttribute("aria-label", `Delete ${att.filename || "attachment"}`)
-      delBtn.textContent = "×"
+      delBtn.append(createTablerSvgElement("trash", 18))
       delBtn.onclick = async (e) => {
         e.stopPropagation()
         const ok = await confirmDialog({
@@ -334,12 +332,11 @@ export async function loadAttachments(taskId: string, anchor?: HTMLElement): Pro
           confirmText: "Delete",
           title: "Delete Attachment",
         })
-        if (ok) {
+        if (ok && isCurrent() && !document.body.dataset.workPaused) {
           await deleteAttachment(att.id)
           loadAttachments(taskId)
         }
       }
-      delOverlay.appendChild(delBtn)
 
       // Safe in-page lightbox dialog (no raw HTML blob or window.open)
       const openLightbox = () => {
@@ -366,17 +363,9 @@ export async function loadAttachments(taskId: string, anchor?: HTMLElement): Pro
         dialog.showModal()
       }
       thumb.onclick = openLightbox
-      thumb.addEventListener("keydown", (ev) => {
-        if (ev.target !== thumb) return
-        if (ev.key === "Enter" || ev.key === " ") {
-          ev.preventDefault()
-          openLightbox()
-        }
-      })
-
       thumb.appendChild(img)
-      thumb.appendChild(delOverlay)
-      contents.appendChild(thumb)
+      item.append(thumb, delBtn)
+      contents.appendChild(item)
     })
     if (!contents.childElementCount) {
       const emptyLabel = document.createElement("span")
