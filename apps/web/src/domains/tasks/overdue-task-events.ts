@@ -6,7 +6,7 @@ import type { BoardScope } from "./board-scope"
 import { scopedTaskRead } from "./persistence/board-work-query"
 import { taskOwnedBy } from "./persistence/board-storage"
 import { sql, sourceSql } from "./persistence/sql-fragment"
-import { projectPublicTaskFields } from "./task-projection"
+import { projectTaskEventFields } from "./task-projection"
 import { formatTicketKey } from "../../lib/ticket-key"
 import type { Client } from "@libsql/client"
 
@@ -101,7 +101,7 @@ export async function checkOverdueTaskEvents(
   for (const task of tasks.slice(0, OVERDUE_BATCH_LIMIT)) {
     if (!(await validateIntegrationScope(context, client, { resource: "task", action: "read" })).ok) break
     const eventId = String(task.overdue_event_id)
-    const payload = projectPublicTaskFields(task)
+    const payload = projectTaskEventFields(task)
     payload.board_id = context.scope.boardId
     payload.ticket_key = task.ticket_ref ?? formatTicketKey(task.ticket_number == null ? null : Number(task.ticket_number))
     const writer = await acquireWriteTransaction(client)

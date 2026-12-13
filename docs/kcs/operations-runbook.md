@@ -6,6 +6,10 @@ description: "Diagnose and recover from operating problems."
 
 # Operations Runbook
 
+## Check an overdue notification
+
+Compare the test task deadline with `due_date` in the delivered event. The overdue record and the webhook omit planned work hours. If a new delivery includes either time block field, check the installed build and stop forwarding that payload until the sender is updated.
+
 ## Local build inputs and sign-in support
 
 Working-tree image builds exclude local `.keys` signing material, `.data` directories, `.db` databases and sidecars, and Python caches through `.dockerignore`. Keep these files outside the build inputs even when preparing a build from a working checkout. These exclusions do not replace backups or remove files from the checkout.
