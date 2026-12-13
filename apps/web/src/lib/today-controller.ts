@@ -7,7 +7,7 @@
  * Extracted from today.astro inline <script>. Handles:
  * - Task checkbox completion with toast + celebration
  * - Favorite toggle with optimistic UI
- * - Keyboard navigation (j/k/x/e/n)
+ * - Keyboard navigation (j/k/x/e)
  * - Filter bar wiring with filter-state persistence
  * - Sort handler with 8 sort options
  * - Snooze/reschedule popover
@@ -24,6 +24,7 @@
 
 import { createSpriteIconElement, type IconName } from "../generated/icon-registry"
 import { isDisabledCharacterShortcut } from "@lib/single-key-shortcuts"
+import { currentTaskApiContext } from "./task-api"
 import { taskApi } from "./task-api-client"
 import { hydrateTaskAssignees } from "./task-assignee-display"
 import { showToast } from "./toast"
@@ -31,7 +32,8 @@ import { isClosedStatus } from "./status-config"
 import { confirmDialog } from "./confirm-dialog"
 import { onTaskCompleted } from "./gamification-hook"
 import { taskBackgroundUrl } from "./task-page-url"
-import { fetchQuickAddUsers, householdDayFromToday, householdToday, parseQuickTask, quickAddPayload } from "./quick-add"
+import { inlineTaskCreate } from "./inline-task-create"
+import { householdDayFromToday, householdToday, parseQuickTask } from "./quick-add"
 import {
   saveFilterState,
   loadFilterState,
@@ -107,7 +109,6 @@ export function initTodayPage(options?: Partial<TodayControllerOptions>) {
   }
   bindCardPreferencesSync(document.getElementById("page-shell") ?? container, lm.signal)
 
-  setupQuickAdd(container)
   setupKeyboardNav(container)
   setupSectionCollapse(container)
   const initialSearch = window.location.search
@@ -132,6 +133,7 @@ export function initTodayPage(options?: Partial<TodayControllerOptions>) {
     renderEffortIndicators(list)
     void hydrateTaskAssignees(list, lm.signal)
   })
+  setupQuickAdd(container, refreshReopened)
   setupEventDelegation(container, refreshReopened)
   lm.on(document, "meitheal:task-status-saved", event => {
     const { id, status } = (event as CustomEvent<{ id: string; status: string }>).detail
@@ -554,31 +556,48 @@ async function handleAskAi(el: HTMLElement) {
 
 // ── Quick Add ─────────────────────────────────────────────────────────────
 
-function setupQuickAdd(container: HTMLElement) {
+function setupQuickAdd(container: HTMLElement, refreshRow: (id: string, status: string) => void) {
   const quickForm = container.querySelector("#quick-add-form") as HTMLFormElement | null
   const quickInput = container.querySelector("#quick-add-input") as HTMLInputElement | null
   const quickFeedback = container.querySelector("#quick-add-feedback") as HTMLElement | null
+  const submit = quickForm?.querySelector<HTMLButtonElement>('button[type="submit"]')
+  const shell = container.querySelector<HTMLElement>("#page-shell")
+  const signal = lm.signal
+  const unconfirmed = "Could not confirm the save. Check the Board before trying again."
 
-  if (!quickForm || !quickInput) return
+  if (!quickForm || !quickInput || !submit || !shell) return
 
+  const create = inlineTaskCreate(signal)
   lm.on(quickForm, "submit", async (e: Event) => {
     e.preventDefault()
-    const text = quickInput.value.trim()
-    if (!text) return
+    const draft = quickInput.value
+    if (!draft.trim() || submit.disabled) return
+    const context = currentTaskApiContext()
+    const { todayBoard, todayArea, todayProject } = shell.dataset
+    if (!context || context.boardId !== todayBoard) {
+      showToast("Refresh Today to confirm the selected Board.", "error")
+      return
+    }
 
-    const users = await fetchQuickAddUsers(lm.signal)
-    const { payload } = quickAddPayload(text, householdToday(), { users })
-
+    submit.disabled = true
+    submit.setAttribute("aria-busy", "true")
     try {
-      const result = await taskApi.createTask(payload)
-      if (result) {
+      const result = await create(draft.trim(), context, todayArea ?? null, todayProject ?? null, householdToday())
+      if (signal.aborted) return
+      const edited = quickInput.value !== draft
+      if (edited) {
+        refreshRow(result.id, result.status ?? "pending")
+      } else {
         quickInput.value = ""
         if (quickFeedback) quickFeedback.style.display = "none"
-        showToast("common.task_created")
-        document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", { detail: { action: "today-quick-add" } }))
       }
+      showToast("common.task_created")
+      document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", { detail: { action: "today-quick-add", dataOnly: edited } }))
     } catch {
-      showToast("common.failed", "error")
+      if (!signal.aborted) showToast(unconfirmed, "error")
+    } finally {
+      submit.disabled = false
+      submit.removeAttribute("aria-busy")
     }
   })
 
@@ -775,11 +794,6 @@ function setupKeyboardNav(container: HTMLElement) {
         }
         break
       }
-      case "n":
-        if (!e.ctrlKey && !e.metaKey) {
-          document.dispatchEvent(new CustomEvent("meitheal:new-task"))
-        }
-        break
       case "s":
         if (!e.ctrlKey && !e.metaKey && focusedIndex >= 0 && focusedIndex < items.length) {
           // Snooze shortcut

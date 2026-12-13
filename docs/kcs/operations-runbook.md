@@ -154,6 +154,12 @@ In the Board sidebar, a screen reader must distinguish an Area link from its **P
 
 Run `e2e/navigation-overflow-recovery.spec.ts`, `e2e/nav-overflow-hidden-links.spec.ts`, `e2e/navbar-hierarchy-actions.spec.ts`, `e2e/sidebar-popup-layouts.spec.ts`, `e2e/sidebar-appearance-edit.spec.ts` and `e2e/appearance-preferences.spec.ts` for these journeys.
 
+## Verify task creation
+
+Use a disposable Board with an Area and Project. Check both a renamed Household Board and a new Board. Choose a Project manually, create two tasks in sequence, then confirm both appear once in the chosen Project. Include an email address and a weekday in the title. Check that the full form saves both literally. Repeat with a private draft through Home Assistant.
+
+Run the repeat capture cases in `board-workspace-navigation.spec.ts` against the built App. They check interrupted replies, connection recovery, a nested editor, and a copied template in an App frame. For an unknown result, use **Check save** before any retry. Verify the original receipt on the same Board as the same user. Do not copy session paths or template contents into support tickets.
+
 ## Task Link Verification
 
 Open a task and select **Copy task link**. If the browser cannot access the clipboard, copy the selected link from the text field. Links use the ticket key, such as `/tickets/MTH-4`. Card, list, Today, Upcoming, Activity, Review, pin and comment links use the same path, and opening the ordinary task drawer shows it in the address bar and in the Home Assistant panel route. Comment links append `?comment={id}`. Recipients use their existing installation access.

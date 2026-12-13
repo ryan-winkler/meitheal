@@ -2173,6 +2173,11 @@
     "edit_description": "Cuir an cur síos in eagar"
   },
   "task_modal": {
+    "formatting": "Formáidiú",
+    "after_creating": "Tar éis cruthaithe",
+    "back_to_board": "Ar ais go dtí an clár",
+    "open_created": "Oscail an tasc nua",
+    "create_options": "Tuilleadh roghanna cruthaithe",
     "event_end_error": "Caithfidh an deireadh a bheith tar éis an tosaithe.",
     "items_count": "{count} mír",
     "assignee_label": "Sannaí",
@@ -2190,6 +2195,7 @@
     "check_tasks": "Seiceáil na Tascanna i gcluaisín nua",
     "check_save": "Seiceáil an sábháil",
     "checking_save": "An sábháil á seiceáil…",
+    "save_recovered": "Sábháladh an buntasc. Cóipeáil aon athruithe a rinne tú ina dhiaidh sin sula bhfágann tú an fhoirm seo.",
     "save_unconfirmed": "Níl an sábháil deimhnithe fós.",
     "household_destination": "Cuirtear tascanna ón bhfoirm seo ar chlár an Teaghlaigh.",
     "goal_label": "Sprioc",

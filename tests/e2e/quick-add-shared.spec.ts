@@ -164,3 +164,70 @@ test("Dashboard links to the confirmed Board task through ingress and protects n
     await rm(work, { recursive: true, force: true })
   }
 })
+
+test.describe("Quick Add dialog", () => {
+  test.skip(shouldSkipBrowserSpecs(), "Requires a local browser fixture")
+  test.use({ serviceWorkers: "block", reducedMotion: "reduce" })
+
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("meitheal-workspace-v1:browser", JSON.stringify({ capture: "quick" })))
+    await page.goto("/?view=dashboard")
+    await page.locator("#dashboard-bar-new-task").click()
+    await expect(page.locator("#workspace-quick-title")).toBeFocused()
+    await expect(page.locator("#workspace-quick-add-subtitle")).toHaveText("Board: Household")
+  })
+
+  test("help keeps the draft, restores focus and passes a shopping example into the full form", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 660 })
+    const modal = page.locator("#workspace-quick-add")
+    const input = modal.getByRole("textbox")
+    const toggle = modal.getByRole("button", { name: "Quick add examples" })
+    const guide = modal.getByRole("dialog", { name: "Quick add examples" })
+    const shopping = guide.getByRole("button", { name: /shopping: 2x milk/ })
+    await input.fill("Keep the shelf measurements")
+    await toggle.press("Enter")
+    await expect(guide.getByRole("button", { name: "Close quick add guide" })).toBeFocused()
+    await expect(shopping).toBeDisabled()
+    expect(await guide.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth)).toBe(true)
+    await page.keyboard.press("Escape")
+    await expect(toggle).toBeFocused()
+    await expect(input).toHaveValue("Keep the shelf measurements")
+    await page.keyboard.press("Escape")
+    await expect(modal).toHaveCount(0)
+    await expect(page.locator("#qa-help-popover-workspace-quick-title")).toHaveCount(0)
+    await page.locator("#dashboard-bar-new-task").click()
+    await toggle.click()
+    await shopping.click()
+    await expect(input).toHaveValue("shopping: 2x milk, eggs, sourdough")
+    await expect(input).toBeFocused()
+    await modal.getByRole("button", { name: "Open full task form" }).click()
+    await expect(page.locator("#new-task-title-input")).toHaveValue("Shopping")
+    await expect(page.locator("#nt-shopping-items-list > li")).toHaveCount(3)
+    await expect(page.getByRole("spinbutton", { name: "Quantity for milk" })).toHaveValue("2")
+  })
+
+  test("the full form receives the date, priority and tags shown in the preview", async ({ page }) => {
+    await page.locator("#workspace-quick-title").fill("Fit a shelf 2031-07-14 !! #repairs")
+    await expect(page.locator("[data-quick-add-preview]")).toContainText("Due 2031-07-14 · P1 · #repairs")
+    await page.locator("[data-quick-add-full]").click()
+    await expect(page.locator("#new-task-title-input")).toHaveValue("Fit a shelf")
+    await expect(page.locator("#nt-contextual-due")).toHaveValue("2031-07-14")
+    await expect(page.locator("#new-task-priority")).toHaveValue("1")
+    await expect(page.locator("#new-task-label-picker-value")).toHaveValue('["repairs"]')
+  })
+
+  for (const [label, json] of [["missing ID", {}], ["wrong Board", { id: "other", board_id: "another" }]] as const) {
+    test(`an unconfirmed response with ${label} keeps text available for copying`, async ({ page }) => {
+      await page.route("**/api/tasks", route => route.fulfill({ status: 201, json }))
+      const input = page.locator("#workspace-quick-title")
+      await input.fill("Pick up the parcel")
+      await input.press("Enter")
+      await expect(page.locator("[data-quick-add-error]")).toContainText("Check your tasks")
+      await expect(input).toHaveValue("Pick up the parcel")
+      await expect(input).not.toBeEditable()
+      await expect(page.locator("[data-quick-add-full]")).toBeDisabled()
+      await page.locator("[data-quick-add-cancel]").click()
+      await expect(input).toHaveCount(0)
+    })
+  }
+})

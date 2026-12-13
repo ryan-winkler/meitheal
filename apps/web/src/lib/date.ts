@@ -1,35 +1,14 @@
 import { fromZonedTime } from "date-fns-tz"
 import { effectiveTaskScheduledDate } from "@meitheal/domain-tasks"
-import { parseCalendarDay } from "./calendar-day"
+import { calendarToday, DEFAULT_TIMEZONE, parseCalendarDay, resolveTimezone, shiftCalendarDay } from "./calendar-day"
+
+export { calendarToday, DEFAULT_TIMEZONE, isValidTimezone, resolveTimezone, shiftCalendarDay } from "./calendar-day"
 
 export type DateFormat = "relative" | "absolute-iso" | "absolute-eu" | "absolute-us";
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 const FLOATING_DATETIME = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?$/;
 const DAY_MS = 86_400_000;
-export const DEFAULT_TIMEZONE = "Europe/Dublin";
-
-let lastValidatedTimezone: { timeZone: string; valid: boolean } | undefined
-
-export function isValidTimezone(timezone: string): boolean {
-  if (!timezone) return false
-  if (lastValidatedTimezone?.timeZone === timezone) return lastValidatedTimezone.valid
-  let valid = true
-  try {
-    new Intl.DateTimeFormat("en", { timeZone: timezone })
-  } catch {
-    valid = false
-  }
-  lastValidatedTimezone = { timeZone: timezone, valid }
-  return valid
-}
-
-export function resolveTimezone(timezone?: string): string {
-  const candidate = timezone?.trim() ?? ""
-  return isValidTimezone(candidate) ? candidate : DEFAULT_TIMEZONE
-}
-
-let calendarFormatter: { timeZone: string; format: Intl.DateTimeFormat } | undefined
 let clockFormatter: { timeZone: string; format: Intl.DateTimeFormat } | undefined
 let offsetFormatter: { timeZone: string; format: Intl.DateTimeFormat } | undefined
 let dayHeadingFormatter: { locale: string; timeZone: string; format: Intl.DateTimeFormat } | undefined
@@ -41,29 +20,6 @@ export function formatDayHeading(date: Date, locale: string, timeZone: string): 
     }) }
   }
   return dayHeadingFormatter.format.format(date)
-}
-
-/** Today's calendar date in the given timezone, as YYYY-MM-DD. */
-export function calendarToday(timezone = DEFAULT_TIMEZONE, now = new Date()): string {
-  const timeZone = resolveTimezone(timezone)
-  if (calendarFormatter?.timeZone !== timeZone) {
-    calendarFormatter = { timeZone, format: new Intl.DateTimeFormat("en", {
-      timeZone, calendar: "iso8601", numberingSystem: "latn", year: "numeric", month: "2-digit", day: "2-digit",
-    }) }
-  }
-  const parts = calendarFormatter.format.formatToParts(now)
-  const year = parts.find(part => part.type === "year")!.value.padStart(4, "0")
-  const month = parts.find(part => part.type === "month")!.value
-  const day = parts.find(part => part.type === "day")!.value
-  return `${year}-${month}-${day}`
-}
-
-/** Shift a YYYY-MM-DD calendar day by a whole number of days. */
-export function shiftCalendarDay(day: string, deltaDays: number): string {
-  const parsed = parseCalendarDay(day);
-  if (!parsed) return day;
-  parsed.setUTCDate(parsed.getUTCDate() + deltaDays);
-  return parsed.toISOString().slice(0, 10);
 }
 
 /**

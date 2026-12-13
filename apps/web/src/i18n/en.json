@@ -2173,6 +2173,11 @@
     "edit_description": "Edit description"
   },
   "task_modal": {
+    "formatting": "Formatting",
+    "after_creating": "After creating",
+    "back_to_board": "Back to board",
+    "open_created": "Open created task",
+    "create_options": "More create options",
     "event_end_error": "End must be after start.",
     "items_count": "{count} items",
     "assignee_label": "Assignee",
@@ -2190,6 +2195,7 @@
     "check_tasks": "Check Tasks in a new tab",
     "check_save": "Check save",
     "checking_save": "Checking the save…",
+    "save_recovered": "Original task saved. Copy any later edits before you leave this form.",
     "save_unconfirmed": "The save is still unconfirmed.",
     "household_destination": "Tasks from this form go to Household.",
     "goal_label": "Goal",

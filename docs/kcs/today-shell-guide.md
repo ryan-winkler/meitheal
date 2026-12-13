@@ -41,8 +41,8 @@ These anchors stay on the same route, which keeps the page ingress-safe in Home 
 
 ### Capture work without leaving Today
 
-1. Use the shell `New Task` button when you need the full modal. Switch between **Task**, **Shopping list** (with 8 aisle categories: produce, dairy, meat, pantry, frozen, beverages, household, other), **Checklist**, and **Event** (with start and end dates and inline range validation). The title receives focus when the dialog opens. Tab and Shift+Tab stay inside the dialog, and Escape returns focus to the control that opened it. After a successful save, Details opens on the same page with the new task.
-2. Use the inline quick-add field in `Overview` when you want the fastest path.
+1. Choose **New Task** or use your configured shortcut (N by default). This opens your preferred editor. The full form lets you choose **Task**, **Shopping**, **Checklist** or **Event**. The title receives focus. Tab and Shift+Tab stay inside the dialog. Escape returns focus to the control that opened it.
+2. To add a task directly, type in the **Overview** field and press Enter. The task goes to the Board and any Area or Project selected on Today. You can start typing the next task while the first one saves. Wait for **Add** to become available before submitting the next task.
 3. Add a date or shopping list when needed, such as “call dentist tomorrow” or “shopping: milk, eggs”. Events scheduled for today (including ongoing multi-day events) appear alongside Today's due work even when no separate due date is set.
 4. Stay on the same route so the current Today context is preserved.
 
@@ -86,6 +86,12 @@ The collapsed queue counts tasks without loading their full rows. The counts and
 4. If a page fails to load, use **Retry** in the section. The last loaded page stays visible while you retry.
 
 ## Troubleshooting
+
+### Today cannot confirm a save
+
+Check the selected Board for the task before trying again. Today keeps the current text in the field. If you have already started typing a second task, the earlier reply leaves that text in place.
+
+To check the workflow on a disposable installation, open Today from a Project on a named Board. Submit one task, type a second title during the save and press Enter again. Confirm only the first task appears in the Project and the second title stays ready to edit. Repeat from an Area. The browser checks in `today-capture.spec.ts` also cover incomplete replies and a remapped shortcut.
 
 ### Today says tasks are unavailable
 
