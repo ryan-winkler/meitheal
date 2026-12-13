@@ -1665,17 +1665,19 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
               tdUpdated.textContent = updated ? `Last updated ${updated}` : "";
             mountTaskChecklist(taskId, t.checklists, modalSignal, typeof t.ticket_key === "string" ? t.ticket_key : undefined)
             const taskReactions = document.getElementById("td-task-reactions")
+            let pendingComment = commentTarget
             const refreshDiscussion = (signal: AbortSignal) => {
               if (taskReactions) {
                 taskReactions.replaceChildren()
                 mountReactions(taskReactions, `/api/tasks/${encodeURIComponent(taskId)}/reactions`, signal, taskId)
               }
-              const target = signal === modalSignal ? commentTarget : null
               const read = async () => {
                 byId("td-comment-link-status")?.replaceChildren()
                 if (commentButton) commentButton.disabled = true
-                await loadComments({ id: taskId, ticket_key: currentTicketKey }, signal, target)
-                if (commentButton && canComment(taskId, signal) && byId("td-retry-comments")?.hidden) commentButton.disabled = false
+                await loadComments({ id: taskId, ticket_key: currentTicketKey }, signal, pendingComment)
+                if (signal.aborted || !byId("td-retry-comments")?.hidden) return
+                pendingComment = null
+                if (commentButton && canComment(taskId, signal)) commentButton.disabled = false
               }
               byId("td-retry-comments")?.addEventListener("click", read, { signal })
               void read()

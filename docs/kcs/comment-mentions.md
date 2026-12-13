@@ -30,4 +30,4 @@ In a disposable Home Assistant instance, sign in as three members. Start a menti
 
 In **Comments**, select text or put the cursor where the emoji belongs. Choose **Insert emoji** beside the paperclip and select an emoji. Press Escape to dismiss the picker. Your comment stays in the editor until you choose **Send**. Use **Task reactions** or the reaction control under an existing comment to react directly.
 
-If a connection check interrupts a send, read the discussion before you send again. Use **Try again** if the discussion does not load. Meitheal checks access again before showing earlier edits.
+If a connection check interrupts a send, read the discussion before you send again. Use **Try again** if the discussion does not load. Meitheal checks access again before showing earlier edits. When you open a comment link, the first successful load takes you to the comment or explains that it is unavailable. Later connection checks do not return you to that comment.
