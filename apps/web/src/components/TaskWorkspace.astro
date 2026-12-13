@@ -320,6 +320,7 @@ if (groupByProject) {
   <BoardsStyles />
 
   <UnifiedBar
+    showNewTask={canCreate}
     title={boardName}
     newTaskLabel={newOrganizationLabel(organization("task"), locale)}
     titleIcon={TASK_VIEW_ICONS[renderedView]}
@@ -522,6 +523,7 @@ if (groupByProject) {
     >
     {
       columns.map((col) => {
+        const allowLaneCapture = canCreate && (canComplete || col.key !== "complete")
         const lane = kanbanPages?.get(col.key)
         const colTasks = lane?.cards ?? []
         const laneTotal = lane?.total ?? 0
@@ -590,6 +592,7 @@ if (groupByProject) {
                       type="button"
                       class="kanban-add-btn swimlane-add-btn"
                       data-status={col.key}
+                      disabled={!allowLaneCapture}
                       data-task-type={type}
                       aria-label={`Add ${type} to ${col.label}`}
                     >
@@ -660,6 +663,7 @@ if (groupByProject) {
                     promoted={promoted}
                     canEdit={canEdit}
                     canCreate={canCreate}
+                    showMoreButton={canEdit || canCreate || canDelete}
                     dateFormat={dateFormat}
                     timezone={timezone}
                     dueStatus={dueStatus}
@@ -705,7 +709,7 @@ if (groupByProject) {
             <button
               class="kanban-add-btn"
               data-status={col.key}
-              disabled={!canCreate || (!canComplete && col.key === "complete")}
+              disabled={!allowLaneCapture}
               aria-label={`Add task to ${col.label}`}
             >
               {t("kanban.add_task", locale)}
@@ -742,7 +746,7 @@ if (groupByProject) {
     canComplete={canComplete}
     canDelete={canDelete}
   />}
-  {renderedView === "calendar" && <TasksCalendarView {scope} />}
+  {renderedView === "calendar" && <TasksCalendarView {scope} {canCreate} />}
   {renderedView === "timeline" && <TasksTimelineView {scope} />}
 
   </div>

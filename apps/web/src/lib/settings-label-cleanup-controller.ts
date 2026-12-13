@@ -1,6 +1,7 @@
 import type { CleanupLabel } from "@domains/labels"
 import { confirmDialog } from "@lib/confirm-dialog"
 import { pageLifecycle } from "@lib/page-lifecycle"
+import { byId, domEl } from "@lib/settings-utils"
 import type { LabelChangeDetail } from "@lib/settings-labels-controller"
 
 class CleanupError extends Error {
@@ -95,10 +96,9 @@ export function initSettingsLabelCleanup() {
   function render() {
     list.replaceChildren()
     for (const label of labels) {
-      const row = document.createElement("li")
-      const choice = document.createElement("label")
-      choice.className = "label-cleanup-choice"
-      const checkbox = document.createElement("input")
+      const row = domEl("li")
+      const choice = domEl("label", "label-cleanup-choice")
+      const checkbox = domEl("input")
       checkbox.type = "checkbox"
       checkbox.value = String(label.id)
       checkbox.addEventListener("change", () => {
@@ -106,12 +106,10 @@ export function initSettingsLabelCleanup() {
         else selected.delete(label.id)
         controls()
       }, { signal })
-      const swatch = document.createElement("span")
-      swatch.className = "label-cleanup-swatch"
+      const swatch = domEl("span", "label-cleanup-swatch")
       swatch.setAttribute("aria-hidden", "true")
       swatch.style.backgroundColor = label.hexColor
-      const name = document.createElement("span")
-      name.className = "label-cleanup-name"
+      const name = domEl("span", "label-cleanup-name")
       name.textContent = label.title || text("untitled")
       choice.append(checkbox, swatch, name)
       row.append(choice)
@@ -123,7 +121,7 @@ export function initSettingsLabelCleanup() {
 
   async function load(focus = true, notice = "", ownership?: FocusOwnership) {
     const inCleanup = root.contains(document.activeElement)
-    const inConfirmation = confirming && document.getElementById("meitheal-confirm-overlay")?.contains(document.activeElement)
+    const inConfirmation = confirming && byId("meitheal-confirm-overlay")?.contains(document.activeElement)
     const ownedFocus = inCleanup || inConfirmation || document.activeElement === document.body
     const restoreFocus = ownership ? ownership.owned : ownedFocus && (focus || inCleanup || inConfirmation)
     clear(text(navigator.onLine ? "loading" : "offline"))
@@ -178,7 +176,7 @@ export function initSettingsLabelCleanup() {
       return
     }
     busy = true
-    const confirmation = document.getElementById("meitheal-confirm-overlay")
+    const confirmation = byId("meitheal-confirm-overlay")
     const ownership: FocusOwnership = {
       owned: root.contains(document.activeElement) || Boolean(confirmation?.contains(document.activeElement)) || document.activeElement === document.body,
       generation: focusAway,

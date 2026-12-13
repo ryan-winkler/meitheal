@@ -160,9 +160,17 @@ Within a Board, Meitheal organizes work on a single `tasks` model using `task_ty
   - **Task** can contain nested **Task** child items.
   - Standalone tasks with no Area, Project, or Parent remain valid across all Board and Personal workspaces.
 - **Child Items vs. Checklist Steps vs. Markdown Task Lists**:
-  - **Child Items** (`parent_id`) are tracked work items on the Board with their own ticket keys, status lanes, assignees, and due dates. Selecting **Full form…** from **Child Items** opens `NewTaskModal` with the parent prelinked while preserving any unsaved draft on the parent (`task-editor-draft-stack.ts`).
+  - **Child Items** (`parent_id`) are tracked work items on the Board with their own ticket keys, status lanes, assignees, and due dates. Type a title in **Child Items**, then choose **Full form…** to keep the title, parent and placement. Inline Add waits for confirmation. If the reply is lost, check the child list. Retrying unchanged input in the same editor reuses the original request key.
   - **Checklist Steps** (`tasks.checklists`) are lightweight steps stored inside one task and never double-counted as child tickets. Use **Convert to child task** on a checklist item to promote an individual step into its own tracked work item.
   - **Markdown `- [ ]` lists** inside descriptions remain plain formatted text unless explicitly added as structured Checklist Steps.
 - **Promoted vs. Pins**:
   - **Promoted** (`is_promoted`) is the shared Board prominence flag that pins a card near the top of its Kanban lane and highlights it in Today/Dashboard.
   - **Pins** (`task_pins`) remain strictly private bookmarks per user. Legacy `is_favorite` is retired into `archived_task_favorites` (`0018_task_experience.mjs`).
+
+## Convert a checklist step
+
+Open the parent task. Choose **Convert to child task** beside a saved step. The new child keeps the step text and completion state. The App removes the step and creates the child in one transaction. Other steps stay in their saved order.
+
+Conversion requires permission to edit the parent and create tasks on its Board. A checked step also requires permission to complete tasks. A task at the fourth level cannot have a child. Keep the step on the checklist or move the parent up a level. Shopping items use their own editor.
+
+If the checklist changed elsewhere, choose **Load latest checklist** and compare it with your draft before choosing the step again. If a reply is lost, retry the same step without changing the open editor. The App reuses the original request key. You can also reopen the parent to check the latest **Child Items**.

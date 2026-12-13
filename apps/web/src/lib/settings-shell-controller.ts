@@ -1,5 +1,6 @@
 import { saveNavigationState } from "@lib/ingress-state-persistence"
 import { pageLifecycle } from "@lib/page-lifecycle"
+import { byId } from "@lib/settings-utils"
 import {
   buildCompanionNavigateUrl,
   buildCompanionXCallbackUrl,
@@ -54,8 +55,8 @@ function initCompanionLinks(): void {
 }
 
 function initGoToTop(): void {
-  const button = document.getElementById("settings-go-top")
-  const marker = document.getElementById("settings-scroll-marker")
+  const button = byId("settings-go-top")
+  const marker = byId("settings-scroll-marker")
   if (!button || !marker) return
 
   const observer = new IntersectionObserver(([entry]) => {
@@ -71,10 +72,10 @@ function initGoToTop(): void {
 }
 
 export function initSettingsShell(): void {
-  const shell = document.getElementById("settings-shell")
-  const directory = document.getElementById("settings-directory")
-  const toggle = document.getElementById("settings-sections-toggle")
-  const panels = document.getElementById("settings-panels")
+  const shell = byId("settings-shell")
+  const directory = byId("settings-directory")
+  const toggle = byId("settings-sections-toggle")
+  const panels = byId("settings-panels")
   if (!shell || !directory || !toggle || !panels) return
 
   const narrow = window.matchMedia("(max-width: 860px)")
@@ -100,9 +101,9 @@ export function initSettingsShell(): void {
     if (id === "main-content") return
 
     const aliasedId = id ? resolveSettingsSectionId(id) : undefined
-    const rawTarget = id ? document.getElementById(id) : null
+    const rawTarget = id ? byId(id) : null
     const section =
-      (aliasedId ? document.getElementById(aliasedId) : null) ??
+      (aliasedId ? byId(aliasedId) : null) ??
       rawTarget?.closest<HTMLElement>("[data-settings-shell-section]") ??
       null
     const sectionId = section?.id ?? "look-and-feel-settings"

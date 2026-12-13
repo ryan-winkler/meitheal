@@ -154,6 +154,14 @@ In the Board sidebar, a screen reader must distinguish an Area link from its **P
 
 Run `e2e/navigation-overflow-recovery.spec.ts`, `e2e/nav-overflow-hidden-links.spec.ts`, `e2e/navbar-hierarchy-actions.spec.ts`, `e2e/sidebar-popup-layouts.spec.ts`, `e2e/sidebar-appearance-edit.spec.ts` and `e2e/appearance-preferences.spec.ts` for these journeys.
 
+## Verify task creation
+
+Use a disposable Board with an Area and Project. Check both a renamed Household Board and a new Board. Choose a Project manually, create two tasks in sequence, then confirm both appear once in the chosen Project. Include an email address and a weekday in the title. Check that the full form saves both literally. Repeat with a private draft through Home Assistant.
+
+Run the repeat capture cases in `board-workspace-navigation.spec.ts` against the built App. They check interrupted replies, connection recovery, a nested editor, and a copied template in an App frame. For an unknown result, use **Check save** before any retry. Verify the original receipt on the same Board as the same user. Do not copy session paths or template contents into support tickets.
+
+For [Quick Add](quick-add.md), Today and Dashboard, drop the first reply in a disposable signed-in session. Confirm one creation request and an automatic receipt check. Change the Board or account before the check returns. Verify that no link appears for the original task. See `tests/e2e/today-capture.spec.ts`.
+
 ## Task Link Verification
 
 Open a task and select **Copy task link**. If the browser cannot access the clipboard, copy the selected link from the text field. Links use the ticket key, such as `/tickets/MTH-4`. Card, list, Today, Upcoming, Activity, Review, pin and comment links use the same path, and opening the ordinary task drawer shows it in the address bar and in the Home Assistant panel route. Comment links append `?comment={id}`. Recipients use their existing installation access.
@@ -469,7 +477,7 @@ The `schema-drift` CI job validates migration SQL against runtime schema expecta
 
 The `perf-budgets` job and local `pnpm --filter @meitheal/web perf:budget` command read [the same thresholds](../../apps/web/scripts/perf-budget-baseline.json). Run the web build first. The check starts its own production web process on an available loopback port assigned by the operating system. The check measures:
 
-- Up to 1,875,000 bytes for all generated Astro build assets and the service worker. Within that aggregate, common assets are capped at 1,825,000 bytes and the optional Setup, Quick Add and Dashboard customization assets at 50,000 bytes. The full public directory, including install screenshots and API specifications, is reported separately.
+- Up to 2,000,000 bytes for all generated Astro build assets and the service worker. Within that aggregate, common assets are capped at 1,950,000 bytes and the optional Setup, Quick Add and Dashboard customization assets at 50,000 bytes. The full public directory, including install screenshots and API specifications, is reported separately.
 - Up to 224 MiB (`229,376 KiB`) of web process RSS after five warmup writes. This is a single process measurement on the CI host.
 - Up to 250 ms at p95 across 100 consecutive requests to `POST /api/tasks` against a fresh local SQLite database. Each timed sample includes reading and validating the response body. The nearest-rank p95 is observation 95 of 100 after sorting. Read it alongside p50, p99, maximum and the number of requests over the threshold. A p95 pass permits up to five requests above the threshold. The job fails on an unexpected response or readback.
 - A report-only `kanbanWarm2000` result. The check inserts 2,000 undated tasks directly into the same SQLite database, then times five warmup and 25 measured `GET /tasks` page loads. It reports the seeded and total task counts, every sample, p50, p95 and maximum. No threshold applies, but an unexpected response still fails the job. If seeding fails, the result names the reason under `skipped` instead of reporting a smaller board. Compare it with the Green 2,000-card board timings; it does not replace them.
@@ -719,3 +727,9 @@ Review integrations in Board settings. A denied or retired destination pauses it
 Startup no longer deletes tasks by matching recursive ticket prefixes in their titles. Provider import normalization remains in the scoped command path. Review existing duplicates and repair them through ordinary authorized task commands.
 
 Native Home Assistant integration setup binds a credential to an explicit Board. Only unambiguous current server credential metadata can migrate an older entry. Private work stays out of global HA entities and logbook. Human calls use the official current-user Supervisor ingress path and retain the configured credential as a separate ceiling; an absent or invalid user proof cannot fall back to a broader credential. Verify this in the native Supervisor tier before acceptance.
+
+## Check checklist conversion
+
+On a disposable Board, give a parent two steps with the same text and different step IDs. Reverse their order in another session. Converting against the old order must leave both steps in place with no child. Load the latest checklist, select one step and confirm that exactly its ID disappears. Drop the reply and retry the unchanged request. Verify a single child under the same parent.
+
+The browser sends the parent ID, a request key and the original checklist with a zero-based position to the task creation route. Both writes use the same Board transaction. A conflict calls for a fresh read of the parent. Keep checklist contents and request keys out of logs. Run the checklist conversion, task experience and Board viewer browser cases after building the web app.

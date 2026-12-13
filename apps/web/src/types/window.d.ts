@@ -91,7 +91,6 @@ interface MeithealWindowExtensions {
 
   // === Cached Data ===
   /** Cached users list from API (used by NewTaskModal assignee dropdown) */
-  __meitheal_users?: Array<{ id: string; display_name?: string; name?: string }>;
   /** Backlog mode setting (visible | hidden | disabled) */
   __backlog_mode?: string;
   /** Feature flags from settings */

@@ -214,7 +214,7 @@ async function currentCore() {
 }
 
 function actionTemplates() {
-  return `<template id="tmpl-area-menu"><div id="area-menu-dropdown" class="stree__dropdown"><a data-action="manage">Edit Area</a><button data-action="rename">Rename</button><button data-action="color-icon">Color &amp; Icon</button><button data-action="delete">Delete Area</button></div></template><template id="tmpl-project-menu"><div id="project-menu-dropdown" class="stree__dropdown"><a data-action="manage">Edit Project</a><button data-action="rename">Rename</button><button data-action="color-icon">Color &amp; Icon</button><button data-action="delete">Delete Project</button></div></template><template id="tmpl-task-kind"><div id="task-kind-dropdown" class="stree__dropdown"><button data-task-kind="standard_action">Task</button></div></template><template id="tmpl-color-icon"><div id="color-icon-popover" class="stree__popover"><button data-emoji-tab="0">Emoji</button><div data-emoji-panel="0"><button data-emoji-value="🚀">Rocket</button></div><input id="entity-icon-input"><span id="entity-icon-preview"></span><button data-swatch-color="#146C4E">Green</button><button id="color-icon-save">Save</button></div></template>`
+  return `<template id="tmpl-area-menu"><div id="area-menu-dropdown" class="stree__dropdown"><a data-action="manage">Edit Area</a><button data-action="rename">Rename</button><button data-action="color-icon">Color &amp; Icon</button><button data-action="delete">Delete Area</button></div></template><template id="tmpl-project-menu"><div id="project-menu-dropdown" class="stree__dropdown"><a data-action="manage">Edit Project</a><button data-action="rename">Rename</button><button data-action="color-icon">Color &amp; Icon</button><button data-action="delete">Delete Project</button></div></template><template id="tmpl-task-kind"><div id="task-kind-dropdown" class="stree__dropdown"><button data-task-kind="standard_action">Task</button><button data-task-kind="calendar_event">Event</button></div></template><template id="tmpl-color-icon"><div id="color-icon-popover" class="stree__popover"><button data-emoji-tab="0">Emoji</button><div data-emoji-panel="0"><button data-emoji-value="🚀">Rocket</button></div><input id="entity-icon-input"><span id="entity-icon-preview"></span><button data-swatch-color="#146C4E">Green</button><button id="color-icon-save">Save</button></div></template>`
 }
 async function sidebar(page: Page, current = "household") {
   page.setDefaultTimeout(6_000)
@@ -286,6 +286,52 @@ for (const encoding of ["legacy", "ordinary"] as const) {
     expect(await page.locator('meta[name="meitheal-work-board"]').getAttribute("content")).toBe(original)
   })
 }
+test("Project capture requires confirmation, keeps text on rejection and retries once in the chosen Board", async ({ page }) => {
+  const { area, project } = await fixtureProject(work)
+  await sidebar(page)
+  const row = await openProject(page, work, area.id, project.id)
+  const trigger = row.locator(`[data-task-add-project="${project.id}"]`)
+  await trigger.click()
+  await page.locator("#task-kind-dropdown [data-task-kind=standard_action]").click()
+  const input = row.locator(".stree__inline-input")
+  await input.fill("Collect seeds")
+  const keys: string[] = []
+  await page.route(origin + "/api/tasks", async route => {
+    keys.push(route.request().headers()["idempotency-key"] ?? "")
+    if (keys.length === 1) return route.fulfill({ status: 422, json: { error: "Try a different title" } })
+    if (keys.length === 2) return route.fulfill({ status: 201, json: {} })
+    return route.fallback()
+  })
+  await input.press("Tab")
+  await page.waitForTimeout(200)
+  expect(keys).toEqual([])
+  await expect(input).toHaveValue("Collect seeds")
+  const save = row.getByRole("button", { name: "Add", exact: true })
+  await save.click()
+  await expect(row.getByRole("alert")).toBeVisible()
+  await expect(input).toHaveValue("Collect seeds")
+  await input.fill("Collect nasturtium seeds")
+  await input.press("Enter")
+  await expect(row.getByRole("alert")).toContainText(/unconfirmed|check/i)
+  await expect(input).toHaveValue("Collect nasturtium seeds")
+  await save.evaluate((button: HTMLButtonElement) => {
+    button.click()
+    button.click()
+  })
+  await expect(input).toHaveCount(0)
+  expect(keys).toHaveLength(3)
+  expect(keys[1]).toBeTruthy()
+  expect(keys[1]).toBe(keys[2])
+  expect(keys[0]).not.toBe(keys[1])
+  expect(calls.filter(item => item.path === "/api/tasks" && item.method === "POST")).toMatchObject([{
+    board: work, body: { title: "Collect nasturtium seeds", project_id: project.id, area_id: area.id, task_kind: "standard_action" },
+  }])
+  await trigger.click()
+  await page.locator("#task-kind-dropdown [data-task-kind=calendar_event]").click()
+  await expect(page).toHaveURL(url => url.pathname === "/boards/" + work && url.searchParams.get("project") === project.id &&
+    url.searchParams.get("area") === area.id && url.searchParams.get("kind") === "calendar_event" && url.searchParams.get("capture") === "1")
+})
+
 test("Sidebar peer commands cancel after the original document identity changes", async ({ page }) => {
   const { area, project } = await fixtureProject(work)
   await sidebar(page)

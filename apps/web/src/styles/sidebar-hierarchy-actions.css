@@ -591,3 +591,29 @@
   [data-sidebar-board-children] :is(.stree__area-row, .stree__project):has(> :is(.stree__inline-input, .stree__confirm-delete)) { flex-wrap: wrap; }
   [data-sidebar-board-children] :is(.stree__area-row, .stree__project) > .stree__inline-input { flex: 0 0 100%; max-inline-size: none; }
 }
+
+.stree__project:has(> .stree__task-form) { flex-wrap: wrap; }
+.stree__project:has(> .stree__task-form) > .stree__actions { display: none; }
+.stree__project:has(> .stree__task-form) .stree__project-name { white-space: normal; overflow-wrap: anywhere; }
+.stree__task-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  flex: 0 0 100%;
+  min-width: 0;
+  padding: 4px 0 8px;
+}
+.stree__task-form .stree__inline-input,
+.stree__task-form [role="alert"] {
+  grid-column: 1 / -1;
+  max-width: none;
+  min-width: 0;
+  font-size: .8125rem;
+}
+.stree__task-form .stree__inline-input { min-height: 36px; background: var(--bg-input); }
+.stree__task-form .stree__inline-input:focus { outline: 2px solid var(--border-focus); }
+.stree__task-form [role="alert"] { color: var(--danger); overflow-wrap: anywhere; }
+.stree__task-form [role="alert"]:empty { display: none; }
+@media (max-width: 768px), (pointer: coarse) {
+  .stree__task-form > :is(button, .stree__inline-input) { min-height: 44px; }
+}

@@ -1,7 +1,5 @@
 ---
 import type { BoardScope } from "@domains/tasks/board-scope"
-const scope: BoardScope = Astro.props.scope
-
 import { ensureSchema, getPersistenceClient } from "@domains/tasks/persistence/store"
 import { TaskRepository, type CalendarDayInfo } from "@domains/tasks/persistence/task-repository"
 import { createCalendarTaskFilter } from "../../lib/calendar-task-filter"
@@ -22,6 +20,12 @@ import SignalBar from "../layout/SignalBar.astro"
 import FilterToolbar from "../ui/FilterToolbar.astro"
 import Icon from "../ui/Icon.astro"
 
+interface Props {
+  scope: BoardScope
+  canCreate: boolean
+}
+
+const { scope, canCreate } = Astro.props
 const { weekStart = "monday", timezone = "Europe/Dublin" } = Astro.locals
 const tz = timezone || "Europe/Dublin"
 const todayStr = calendarToday(tz)
@@ -299,7 +303,7 @@ const hourlySlots = Array.from({ length: 24 }, (_, hour) => {
                   {dayViewData?.count ?? 0} scheduled {(dayViewData?.count ?? 0) === 1 ? "item" : "items"}
                 </span>
               </div>
-              <div class="cal-day-view__actions">
+              {canCreate && <div class="cal-day-view__actions">
                 <button type="button" class="btn btn-outline" data-day-view-add="event" data-date={cal.anchorDate}>
                   <Icon name="calendar-event" size={15} />
                   <span>Add Event</span>
@@ -308,7 +312,7 @@ const hourlySlots = Array.from({ length: 24 }, (_, hour) => {
                   <Icon name="plus" size={15} />
                   <span>Add Task</span>
                 </button>
-              </div>
+              </div>}
             </div>
 
             {/* Google Calendar-inspired Hourly Day Timeline */}
@@ -566,16 +570,16 @@ const hourlySlots = Array.from({ length: 24 }, (_, hour) => {
             </div>
             <button type="button" class="btn btn-outline day-drawer-more" id="day-drawer-more-tasks" hidden>Load more items</button>
           </div>
-          <div class="day-drawer-actions">
+          {canCreate && <div class="day-drawer-actions">
             <button type="button" class="btn day-drawer-add" id="day-drawer-add-event"><Icon name="plus" size={14} /> Add Event</button>
             <button type="button" class="btn btn-primary day-drawer-add" id="day-drawer-add-task"><Icon name="plus" size={14} /> Add Task</button>
-          </div>
+          </div>}
         </div>
       </div>
     </div>
 
     {/* Floating task capture for compact calendar views */}
-    <button
+    {canCreate && <button
       type="button"
       id="cal-mobile-fab"
       class="cal-mobile-fab"
@@ -583,7 +587,7 @@ const hourlySlots = Array.from({ length: 24 }, (_, hour) => {
       title="Add Task"
     >
       <Icon name="plus" size={24} />
-    </button>
+    </button>}
   </div>
 </div>
 

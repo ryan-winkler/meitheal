@@ -3,7 +3,7 @@ import type { DashboardSectionId } from "@lib/dashboard-registry"
 import { DASHBOARD_LAYOUT_PREFIX, workspaceStorageKey } from "@lib/workspace-preferences"
 import { initPageShellSectionTracking } from "@lib/page-shell-controller"
 import { pageLifecycle } from "@lib/page-lifecycle"
-import { fetchQuickAddUsers, quickAddPayload } from "@lib/quick-add"
+import { inlineTaskCreate } from "@lib/inline-task-create"
 import { getStatusLabel, isActiveStatus, isClosedStatus, isDoneStatus } from "@lib/status-config"
 import { currentTaskApiContext } from "@lib/task-api"
 import { initContextMenu } from "@lib/controllers/kanban-context-menu"
@@ -151,6 +151,7 @@ function initQuickAddForm(onSaved?: () => void): void {
   if (!form || !input || !submit) return
 
   const signal = pageLifecycle.signal
+  const create = inlineTaskCreate(signal)
   pageLifecycle.on(form, "submit", async event => {
     event.preventDefault()
     const draft = input.value
@@ -164,24 +165,14 @@ function initQuickAddForm(onSaved?: () => void): void {
     submit.setAttribute("aria-busy", "true")
     result?.replaceChildren()
     try {
-      const users = await fetchQuickAddUsers(signal)
+      const task = await create(draft.trim(), context, placement?.areaId ?? null, placement?.projectId ?? null, null)
       if (signal.aborted) return
-      const { payload } = quickAddPayload(draft.trim(), null, { users })
-      const task = await taskApi.createTask({
-        ...payload,
-        area_id: placement?.areaId ?? null,
-        project_id: placement?.projectId ?? null,
-      }, signal, context)
-      if (signal.aborted) return
-      if (typeof task?.id !== "string" || !task.id.trim() || (task.board_id != null && task.board_id !== context.boardId)) {
-        throw new Error("Could not confirm the save. Check the Board before trying again.")
-      }
       const link = document.createElement("a")
       const url = new URL(buildTaskPermalink(task))
       url.searchParams.set("board_id", context.boardId)
       link.href = url.href
       link.dataset.taskDetailLink = task.id
-      link.textContent = `Open ${task.ticket_key || "task"} · ${task.title || payload.title}`
+      link.textContent = `Open ${task.ticket_key || "task"} · ${task.title || draft.trim()}`
       result?.replaceChildren(link)
       if (input.value === draft) input.value = ""
       showToast("common.task_created")

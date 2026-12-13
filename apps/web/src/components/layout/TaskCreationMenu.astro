@@ -81,6 +81,11 @@ const { id, variant, enabled = true } = Astro.props
     align-items: stretch;
   }
 
+  /* The sidebar persists across Boards. Its primary button tracks the current permission. */
+  .task-creation--sidebar:has(:global(#sidebar-rail-new-task:disabled)) :is(.task-creation__toggle, .task-creation__options, .task-creation__pins) {
+    display: none;
+  }
+
   .task-creation__split { position: relative; }
   .task-creation__split > :global(#sidebar-rail-new-task) { flex: 1 1 auto; min-inline-size: 0; }
 

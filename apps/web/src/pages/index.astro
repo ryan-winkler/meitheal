@@ -184,6 +184,7 @@ function relativeTime(dueDate: string): string {
 <Layout title={`Meitheal — ${t("nav.dashboard", locale)}`}>
   <Fragment slot="head"><link rel="stylesheet" href={dashboardStyles} /></Fragment>
   <UnifiedBar
+    showNewTask={canCreate}
     title={t("nav.dashboard", locale)}
     titleIcon="dashboard"
     tabs={DASHBOARD_SECTIONS.map((section) => ({
@@ -357,11 +358,11 @@ function relativeTime(dueDate: string): string {
         <div class="card-header dashboard-card__header">
           <div>
             <h2 class="card-title">{t("dashboard.quick_add", locale)}</h2>
-            <div class="card-subtitle">{t("dashboard.quick_add_subtitle", locale)}</div>
+            <div class="card-subtitle">{t(canCreate ? "dashboard.quick_add_subtitle" : "setup.permissions_help", locale)}</div>
           </div>
         </div>
 
-        <form id="quick-add-form" class="dashboard-quick-add-form">
+        {canCreate && <form id="quick-add-form" class="dashboard-quick-add-form">
           <input
             type="text"
             class="form-input dashboard-quick-add-input"
@@ -377,7 +378,7 @@ function relativeTime(dueDate: string): string {
           <button type="submit" class="btn btn-primary">
             {t("dashboard.add", locale)}
           </button>
-        </form>
+        </form>}
         <div id="dashboard-capture-result" class="text-break" role="status" aria-atomic="true"></div>
       </div>
     </DashboardWidget>
@@ -446,7 +447,7 @@ function relativeTime(dueDate: string): string {
               <div class="bento-empty-state">
                 <EmptyState
                   title={t("dashboard.no_tasks_yet", locale)}
-                  description={t("dashboard.create_first_task", locale)}
+                  description={canCreate ? t("dashboard.create_first_task", locale) : ""}
                 />
               </div>
             ) : (

@@ -142,6 +142,7 @@ const {
 
 const workNavigation = Astro.props.workNavigation
 let boardContext = Astro.props.boardContext
+let layoutBoardKey: string | undefined
 let layoutAuthority: string | undefined
 let layoutTaskCreate: boolean | undefined
 let layoutTaskActions: ReturnType<typeof taskActionHints> | undefined
@@ -158,6 +159,7 @@ if (!privatePageShell) {
   if (result?.ok) {
     retainBoardResponseScope(Astro.request, result.scope)
     mobilePlacement = workNavigation?.placement ?? await readBoardPagePlacement(result.scope, Astro.url)
+    layoutBoardKey = scopeBoardAccess(result.scope).ticketPrefix
     layoutAuthority = boardScopeAuthorityKey(result.scope)
     layoutTaskCreate = scopePermits(result.scope, { resource: "task", action: "create" })
     layoutTaskActions = taskActionHints(result.scope)
@@ -197,7 +199,7 @@ const [hasBoardPrincipal, haAreaRev, taskDetailLayoutRaw, sidebarProfile, namedS
     : Promise.resolve(false),
 ])
 const bottomChromeCacheKey = JSON.stringify([
-  "bottom-v2",
+  "bottom-v3",
   Astro.routePattern,
   privatePageShell,
   suppressHouseholdTaskModals,
@@ -262,6 +264,7 @@ Astro.response.headers.set("X-Content-Type-Options", "nosniff");
 <!doctype html>
 <html lang={locale} dir="ltr" data-workspace-scope={workspaceScope} data-custom-theme-admin={canManageSystemSettings(Astro.request, Astro.locals) ? "" : undefined} data-plugins-active={hasActivePlugins ? "1" : undefined} data-ai-assist-disabled={aiAssistDisabled ? "" : undefined}>
   <head>
+    {layoutBoardKey && <meta name="meitheal-board-key" content={layoutBoardKey} />}
     {boardContext && <><meta name="meitheal-work-board" content={boardContext.boardId} /><meta name="meitheal-work-session" content={boardContext.session} /><meta name="meitheal-work-actor" content={boardContext.actorKey} /><meta name="meitheal-work-board-name" content={boardContext.boardName} />{layoutTaskCreate !== undefined && <meta name="meitheal-task-create" content={String(layoutTaskCreate)} />}{layoutTaskActions && <meta name="meitheal-task-actions" content={JSON.stringify(layoutTaskActions)} />}</>}
     <CachedHtmlSlot cacheKey={headCacheKey} asBytes={true}>
     <!-- Scroll-lock guard: prevent external tools from locking body scroll (P0) -->

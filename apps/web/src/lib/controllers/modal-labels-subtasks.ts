@@ -7,6 +7,8 @@
  *      Subtasks: inline form with type inference from parent.
  */
 
+import { browserUuid } from "@lib/browser-uuid"
+import { taskApi } from "@lib/task-api-client"
 import { currentTaskApiContext, taskApiHeaders } from "@lib/task-api"
 import { defaultChildTaskType, normalizeEditableTaskType } from "@lib/task-editor-fields"
 import { CUSTOM_RECURRENCE_SENTINEL, enhanceRecurrenceSelect } from "@lib/recurrence-picker"
@@ -25,6 +27,7 @@ export interface LabelsSubtasksDeps {
  * Initialise labels chip bar + inline subtask creation form.
  */
 export function initLabelsAndSubtasks({ saveTD, getCurrentTaskId, openTaskDetail, signal }: LabelsSubtasksDeps): {
+  resetChild: () => void
   addLabelChip: (label: string) => void
   getCurrentLabels: () => string[]
   setCurrentLabels: (labels: string[]) => void
@@ -144,12 +147,21 @@ export function initLabelsAndSubtasks({ saveTD, getCurrentTaskId, openTaskDetail
     }, opts)
   }
 
-  // Phase 1 (SUB-02): Add subtask inline form
+  // Keep the child editor bound to the task where it was opened.
   const addSubBtn = document.getElementById("td-add-subtask-btn")
   const addSubForm = document.getElementById("td-add-subtask-form")
   const addSubInput = document.getElementById("td-add-subtask-input") as HTMLInputElement | null
-  const addSubSubmit = document.getElementById("td-add-subtask-submit")
-  const addSubCancel = document.getElementById("td-add-subtask-cancel")
+  const addSubSubmit = document.querySelector<HTMLButtonElement>("#td-add-subtask-submit")
+  const addSubCancel = document.querySelector<HTMLButtonElement>("#td-add-subtask-cancel")
+  const full = document.querySelector<HTMLButtonElement>("#td-add-subtask-full-btn")
+  let pending: { body: string, key: string } | undefined
+  function resetChild() {
+    pending = undefined
+    if (addSubInput) addSubInput.value = ""
+    addSubForm?.classList.add("hidden")
+    addSubForm?.classList.remove("flex")
+    addSubBtn?.classList.remove("hidden")
+  }
 
   if (addSubBtn && addSubForm && addSubInput && addSubSubmit && addSubCancel) {
     addSubBtn.addEventListener("click", () => {
@@ -160,57 +172,43 @@ export function initLabelsAndSubtasks({ saveTD, getCurrentTaskId, openTaskDetail
       addSubInput.focus()
     }, opts)
     addSubCancel.addEventListener("click", () => {
-      addSubForm.classList.add("hidden")
-      addSubForm.classList.remove("flex")
-      addSubBtn.classList.remove("hidden")
+      resetChild()
+      addSubBtn.focus()
     }, opts)
     const submitSubtask = async () => {
       const title = addSubInput.value.trim()
-      if (!title) return
       const currentTaskId = getCurrentTaskId()
-      if (!currentTaskId) return
-      addSubInput.disabled = true
+      const context = currentTaskApiContext()
+      if (!title || !currentTaskId || !context || addSubSubmit.disabled) return
+      const payload = {
+        title, parent_id: currentTaskId,
+        area_id: document.querySelector<HTMLSelectElement>("#td-area")?.value || null,
+        project_id: document.querySelector<HTMLSelectElement>("#td-project")?.value || null,
+        task_type: defaultChildTaskType(document.querySelector<HTMLSelectElement>("#td-task-type")?.value),
+        status: "pending",
+      }
+      const body = JSON.stringify(payload)
+      if (pending?.body !== body) pending = { body, key: browserUuid() }
+      const request = pending
+      const controls = [addSubInput, addSubSubmit, addSubCancel, full]
+      for (const control of controls) if (control) control.disabled = true
       try {
-        const parentAreaEl = document.getElementById("td-area") as HTMLSelectElement | null
-        const parentProjectEl = document.getElementById("td-project") as HTMLSelectElement | null
-        const parentTypeEl = document.getElementById("td-task-type") as HTMLSelectElement | null
-        const childType = defaultChildTaskType(parentTypeEl?.value)
-        const ctx = currentTaskApiContext()
-        const areaId = parentAreaEl?.value || null
-        const projectId = parentProjectEl?.value || null
-        const res = await fetch("/api/tasks", {
-          method: "POST",
-          headers: ctx ? taskApiHeaders(ctx, { "content-type": "application/json" }) : { "content-type": "application/json" },
-          signal,
-          body: JSON.stringify({
-            title,
-            parent_id: currentTaskId,
-            ...(areaId ? { area_id: areaId } : {}),
-            ...(projectId ? { project_id: projectId } : {}),
-            task_type: childType,
-            status: "pending",
-          }),
-        })
-        if (res.ok) {
-          addSubInput.value = ""
-          addSubForm.classList.add("hidden")
-          addSubForm.classList.remove("flex")
-          addSubBtn.classList.remove("hidden")
-          openTaskDetail(String(currentTaskId))
-          document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", { detail: { action: "child-created" } }))
-          showToast(`Child item "${title}" created`)
-        } else {
-          const err = await res.json().catch(() => ({ error: "Failed to create child item" }))
-          showToast(err.error ?? err.detail ?? "Failed to create child item", "error")
-        }
+        const child = await taskApi.createTask(payload, signal, context, request.key)
+        if (signal?.aborted || request !== pending || currentTaskId !== getCurrentTaskId()) return
+        if (!child?.id || child.parent_id !== currentTaskId) throw new Error("Unconfirmed child")
+        resetChild()
+        openTaskDetail(currentTaskId)
+        document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", { detail: { action: "child-created" } }))
+        showToast(`Child item "${title}" created`)
       } catch {
-        showToast("Network error creating child item", "error")
+        if (!signal?.aborted && request === pending) showToast("Check the child list before trying again.", "error")
       } finally {
-        addSubInput.disabled = false
+        for (const control of controls) if (control) control.disabled = false
+        if (!signal?.aborted && request === pending) addSubInput.focus()
       }
     }
     addSubSubmit.addEventListener("click", submitSubtask, opts)
-    document.getElementById("td-add-subtask-full-btn")?.addEventListener("click", () => {
+    full?.addEventListener("click", () => {
       const currentTaskId = getCurrentTaskId()
       if (!currentTaskId || !window.openNewTaskModal) return
       const titleInput = document.getElementById("td-title") as HTMLTextAreaElement | null
@@ -220,6 +218,7 @@ export function initLabelsAndSubtasks({ saveTD, getCurrentTaskId, openTaskDetail
       const parentProjectEl = document.getElementById("td-project") as HTMLSelectElement | null
       const ticketText = idEl?.textContent?.trim() ?? ""
       window.openNewTaskModal("standard_action", {
+        title: addSubInput.value.trim(),
         parent: {
           parentId: currentTaskId,
           parentTitle: titleInput?.value.trim() || "Parent item",
@@ -232,20 +231,21 @@ export function initLabelsAndSubtasks({ saveTD, getCurrentTaskId, openTaskDetail
       })
     }, opts)
     addSubInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") submitSubtask()
+      if (e.key !== "Enter" || e.isComposing || e.repeat) return
+      e.preventDefault()
+      void submitSubtask()
     }, opts)
     addSubForm.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && !addSubForm.classList.contains("hidden")) {
         e.preventDefault()
-        addSubForm.classList.add("hidden")
-        addSubForm.classList.remove("flex")
-        addSubBtn.classList.remove("hidden")
+        resetChild()
         addSubBtn.focus()
       }
     }, opts)
   }
 
   return {
+    resetChild,
     addLabelChip,
     getCurrentLabels: () => currentLabels,
     setCurrentLabels: (labels: string[]) => { currentLabels = labels },

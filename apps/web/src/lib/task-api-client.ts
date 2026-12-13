@@ -231,11 +231,13 @@ export const taskApi = {
   },
 
   /** POST /api/tasks — create a task */
-  async createTask(payload: TaskCreatePayload, signal?: AbortSignal, context?: TaskApiContext): Promise<any> {
+  async createTask(payload: TaskCreatePayload, signal?: AbortSignal, context?: TaskApiContext, idempotencyKey?: string): Promise<any> {
     if (context && !sameTaskApiContext(context, currentTaskApiContext())) throw new Error("The selected Board changed. Your input is kept.")
+    const headers = context ? taskApiHeaders(context, JSON_HEADERS) : new Headers(JSON_HEADERS)
+    if (idempotencyKey) headers.set("Idempotency-Key", idempotencyKey)
     const res = await safeFetch("/api/tasks", {
       method: "POST",
-      headers: context ? taskApiHeaders(context, JSON_HEADERS) : JSON_HEADERS,
+      headers,
       body: JSON.stringify(payload),
       ...(signal ? { signal } : {}),
     })

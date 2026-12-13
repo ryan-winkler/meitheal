@@ -7,7 +7,7 @@
  * Extracted from today.astro inline <script>. Handles:
  * - Task checkbox completion with toast + celebration
  * - Favorite toggle with optimistic UI
- * - Keyboard navigation (j/k/x/e/n)
+ * - Keyboard navigation (j/k/x/e)
  * - Filter bar wiring with filter-state persistence
  * - Sort handler with 8 sort options
  * - Snooze/reschedule popover
@@ -24,6 +24,7 @@
 
 import { createSpriteIconElement, type IconName } from "../generated/icon-registry"
 import { isDisabledCharacterShortcut } from "@lib/single-key-shortcuts"
+import { currentTaskApiContext } from "./task-api"
 import { taskApi } from "./task-api-client"
 import { hydrateTaskAssignees } from "./task-assignee-display"
 import { showToast } from "./toast"
@@ -31,7 +32,8 @@ import { isClosedStatus } from "./status-config"
 import { confirmDialog } from "./confirm-dialog"
 import { onTaskCompleted } from "./gamification-hook"
 import { taskBackgroundUrl } from "./task-page-url"
-import { fetchQuickAddUsers, householdDayFromToday, householdToday, parseQuickTask, quickAddPayload } from "./quick-add"
+import { inlineTaskCreate } from "./inline-task-create"
+import { householdDayFromToday, householdToday, parseQuickTask } from "./quick-add"
 import {
   saveFilterState,
   loadFilterState,
@@ -107,7 +109,6 @@ export function initTodayPage(options?: Partial<TodayControllerOptions>) {
   }
   bindCardPreferencesSync(document.getElementById("page-shell") ?? container, lm.signal)
 
-  setupQuickAdd(container)
   setupKeyboardNav(container)
   setupSectionCollapse(container)
   const initialSearch = window.location.search
@@ -132,6 +133,7 @@ export function initTodayPage(options?: Partial<TodayControllerOptions>) {
     renderEffortIndicators(list)
     void hydrateTaskAssignees(list, lm.signal)
   })
+  setupQuickAdd(container, refreshReopened)
   setupEventDelegation(container, refreshReopened)
   lm.on(document, "meitheal:task-status-saved", event => {
     const { id, status } = (event as CustomEvent<{ id: string; status: string }>).detail
@@ -554,31 +556,48 @@ async function handleAskAi(el: HTMLElement) {
 
 // ── Quick Add ─────────────────────────────────────────────────────────────
 
-function setupQuickAdd(container: HTMLElement) {
+function setupQuickAdd(container: HTMLElement, refreshRow: (id: string, status: string) => void) {
   const quickForm = container.querySelector("#quick-add-form") as HTMLFormElement | null
   const quickInput = container.querySelector("#quick-add-input") as HTMLInputElement | null
   const quickFeedback = container.querySelector("#quick-add-feedback") as HTMLElement | null
+  const submit = quickForm?.querySelector<HTMLButtonElement>('button[type="submit"]')
+  const shell = container.querySelector<HTMLElement>("#page-shell")
+  const signal = lm.signal
+  const unconfirmed = "Could not confirm the save. Check the Board before trying again."
 
-  if (!quickForm || !quickInput) return
+  if (!quickForm || !quickInput || !submit || !shell) return
 
+  const create = inlineTaskCreate(signal)
   lm.on(quickForm, "submit", async (e: Event) => {
     e.preventDefault()
-    const text = quickInput.value.trim()
-    if (!text) return
+    const draft = quickInput.value
+    if (!draft.trim() || submit.disabled) return
+    const context = currentTaskApiContext()
+    const { todayBoard, todayArea, todayProject } = shell.dataset
+    if (!context || context.boardId !== todayBoard) {
+      showToast("Refresh Today to confirm the selected Board.", "error")
+      return
+    }
 
-    const users = await fetchQuickAddUsers(lm.signal)
-    const { payload } = quickAddPayload(text, householdToday(), { users })
-
+    submit.disabled = true
+    submit.setAttribute("aria-busy", "true")
     try {
-      const result = await taskApi.createTask(payload)
-      if (result) {
+      const result = await create(draft.trim(), context, todayArea ?? null, todayProject ?? null, householdToday())
+      if (signal.aborted) return
+      const edited = quickInput.value !== draft
+      if (edited) {
+        refreshRow(result.id, result.status ?? "pending")
+      } else {
         quickInput.value = ""
         if (quickFeedback) quickFeedback.style.display = "none"
-        showToast("common.task_created")
-        document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", { detail: { action: "today-quick-add" } }))
       }
+      showToast("common.task_created")
+      document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", { detail: { action: "today-quick-add", dataOnly: edited } }))
     } catch {
-      showToast("common.failed", "error")
+      if (!signal.aborted) showToast(unconfirmed, "error")
+    } finally {
+      submit.disabled = false
+      submit.removeAttribute("aria-busy")
     }
   })
 
@@ -595,23 +614,24 @@ function setupQuickAdd(container: HTMLElement) {
       }
 
       const parsed = parseQuickTask(val)
+      const copy = quickFeedback?.dataset
       const parts: Array<[IconName, string]> = []
 
-      if (parsed.dueDate) parts.push(["calendar-event", `Due: ${parsed.dueDate}`])
-      if (parsed.priority) parts.push(["alert-triangle", `Priority: P${parsed.priority}`])
+      if (parsed.dueDate) parts.push(["calendar-event", `${copy?.due}: ${parsed.dueDate}`])
+      if (parsed.priority) parts.push(["alert-triangle", `${copy?.priority}: P${parsed.priority}`])
       if (parsed.labels.length > 0) parts.push(["tag", parsed.labels.join(", ")])
       if (parsed.assignee) parts.push(["user", parsed.assignee])
 
       if (/^shopping:/i.test(val)) {
         const count = val.replace(/^shopping:\s*/i, "").split(",").filter(s => s.trim()).length
-        parts.push(["shopping-cart", `Shopping list (${count} items)`])
+        parts.push(["shopping-cart", `${copy?.shopping} (${count})`])
       }
       if (/^errand:/i.test(val)) {
         const count = val.replace(/^errand:\s*/i, "").split(",").filter(s => s.trim()).length
-        parts.push(["pin", `Errand list (${count} items)`])
+        parts.push(["pin", `${copy?.errand} (${count})`])
       }
 
-      if (!parts.length) parts.push(["calendar-event", "Due: Today (default)"])
+      if (!parts.length) parts.push(["calendar-event", copy?.defaultDue ?? ""])
 
       if (quickFeedback) {
         quickFeedback.replaceChildren(...parts.map(([icon, text]) => {
@@ -775,11 +795,6 @@ function setupKeyboardNav(container: HTMLElement) {
         }
         break
       }
-      case "n":
-        if (!e.ctrlKey && !e.metaKey) {
-          document.dispatchEvent(new CustomEvent("meitheal:new-task"))
-        }
-        break
       case "s":
         if (!e.ctrlKey && !e.metaKey && focusedIndex >= 0 && focusedIndex < items.length) {
           // Snooze shortcut
@@ -1147,7 +1162,8 @@ function renderCompletedTasks(container: HTMLElement, counts: TodayTaskCounts): 
   const limit = completed.querySelector("p")
   if (limit) {
     limit.hidden = tasks.length >= counts.completedToday
-    limit.textContent = `Showing ${tasks.length} of ${counts.completedToday} completions. Archive applies to all ${counts.completedToday}.`
+    const archive = completed.querySelector("[data-today-archive]") ? ` Archive applies to all ${counts.completedToday}.` : ""
+    limit.textContent = `Showing ${tasks.length} of ${counts.completedToday} completions.${archive}`
   }
   const list = completed.querySelector("ul")
   // Keep existing links and focus during polling when the data is unchanged.

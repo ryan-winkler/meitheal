@@ -22,6 +22,9 @@
 
 import { hydrateTaskAssignees } from "./task-assignee-display"
 import { STATUS, STATUS_LABELS } from "@lib/status-config"
+import { browserUuid } from "@lib/browser-uuid"
+import { currentTaskApiContext } from "@lib/task-api"
+import { taskBackgroundUrl } from "@lib/task-page-url"
 import { taskApi, type TaskPatchPayload } from "@lib/task-api-client"
 import { initPageShellNavigation } from "@lib/page-shell-controller"
 import { EISENHOWER_SECTIONS } from "@lib/eisenhower-registry"
@@ -173,6 +176,8 @@ function createMatrixRefresh(page: HTMLElement, signal: AbortSignal) {
   }
   return {
     pendingTasks,
+    captures: new WeakMap<HTMLInputElement, { title: string, key: string }>(),
+    refresh,
     openTriage() {
       reviewRequested = false
       return startTriage(signal, refresh)
@@ -535,43 +540,51 @@ async function updateQuadrant(page: HTMLElement, bar: HTMLElement, action: strin
 // =============================================================================
 
 function setupQuickCapture(page: HTMLElement, signal: AbortSignal, matrix: MatrixRefresh) {
-  const inputs = page.querySelectorAll<HTMLInputElement>("[data-quadrant-capture]")
+  const board = page.closest<HTMLElement>("[data-board-scope-root]")
+  const params = taskBackgroundUrl().searchParams
+  const area_id = params.get("area_id") || params.get("area")
+  const project_id = params.get("project_id") || params.get("project")
+  const readOnly = document.querySelector('meta[name="meitheal-task-create"][content="false"]')
 
-  for (const input of inputs) {
-    const quadrantId = input.dataset.quadrantCapture
-    if (!quadrantId || !(quadrantId in QUADRANT_MAP)) continue
+  for (const input of page.querySelectorAll<HTMLInputElement>("[data-quadrant-capture]")) {
+    const mapping = QUADRANT_MAP[input.dataset.quadrantCapture ?? ""]
+    if (!mapping) continue
+    input.disabled = Boolean(readOnly)
+    const heading = input.closest("[data-quadrant]")?.querySelector(".quadrant__title")
+    input.setAttribute("aria-label", [heading?.textContent?.trim(), input.placeholder].join(" — "))
 
-    const mapping = QUADRANT_MAP[quadrantId]!
-
-    input.addEventListener("keydown", async (e: KeyboardEvent) => {
-      if (e.key !== "Enter") return
+    input.addEventListener("keydown", async event => {
+      if (event.key !== "Enter" || event.isComposing || event.repeat || input.readOnly || input.disabled) return
+      event.preventDefault()
       const title = input.value.trim()
       if (!title) return
+      const context = currentTaskApiContext()
+      if (!context || !board?.isConnected || board.dataset.boardExpired || board.dataset.boardId !== context.boardId) return
 
-      // Disable input while creating
-      input.disabled = true
-      input.style.opacity = "0.5"
+      // Matrix refresh preserves each input. Retry an unchanged title with its original key.
+      const last = matrix.captures.get(input)
+      const key = last?.title === title ? last.key : browserUuid()
+      matrix.captures.set(input, { title, key })
+      input.readOnly = true
+      input.setAttribute("aria-busy", "true")
       matrix.beginWrite()
-
       try {
-        const result = await taskApi.createTask({
-          title,
-          urgency: mapping.urgency,
-          importance: mapping.importance,
-        })
-
-        if (result?.id) {
-          input.value = ""
-          showToast("common.task_created")
-          // Reload to show the new task in the right quadrant
-          window.location.reload()
+        const task = await taskApi.createTask({
+          title, area_id, project_id, urgency: mapping.urgency, importance: mapping.importance,
+        }, signal, context, key)
+        if (signal.aborted) return
+        if (typeof task?.id !== "string" || !task.id.trim() || (task.board_id != null && task.board_id !== context.boardId)) {
+          throw new Error("Unconfirmed task")
         }
+        matrix.captures.delete(input)
+        input.value = ""
+        showToast("common.task_created")
+        matrix.refresh()
       } catch {
-        showToast("common.failed_create", "error")
+        if (!signal.aborted) showToast("Could not confirm the save. Check the Board before trying again.", "error")
       } finally {
-        input.disabled = false
-        input.style.opacity = ""
-        input.focus()
+        input.readOnly = false
+        input.removeAttribute("aria-busy")
         matrix.finishWrite()
       }
     }, { signal })
