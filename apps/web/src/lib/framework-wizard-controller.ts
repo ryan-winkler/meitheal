@@ -9,7 +9,7 @@
  */
 
 import { pageLifecycle } from "@lib/page-lifecycle"
-import { escapeHtml } from "@lib/safe-html"
+import { domEl } from "@lib/settings-utils"
 
 /** State for the wizard */
 interface WizardField {
@@ -197,6 +197,7 @@ function readBasics(): void {
 // ------------------------------------------------------------------
 
 function addField(): void {
+  readFieldsFromDOM()
   const index = state.fields.length
   state.fields.push({
     key: `field_${index + 1}`,
@@ -211,70 +212,58 @@ function addField(): void {
   renderFields()
 }
 
-function removeField(index: number): void {
-  state.fields.splice(index, 1)
-  renderFields()
+function editorInput(editor: HTMLElement, name: string) {
+  return editor.querySelector<HTMLInputElement | HTMLSelectElement>(`.fw-${name}`)!
 }
 
 function readFieldsFromDOM(): void {
-  const editors = $$(".fw-field-editor")
-  state.fields = editors.map((editor) => ({
-    key: (editor.querySelector(".fw-field-key") as HTMLInputElement)?.value || "",
-    label: (editor.querySelector(".fw-field-label") as HTMLInputElement)?.value || "",
-    type: (editor.querySelector(".fw-field-type") as HTMLSelectElement)?.value as "number" | "select" || "number",
-    uiType: (editor.querySelector(".fw-field-uitype") as HTMLSelectElement)?.value as "slider" | "radio" | "select" || "slider",
-    min: Number((editor.querySelector(".fw-field-min") as HTMLInputElement)?.value) || 0,
-    max: Number((editor.querySelector(".fw-field-max") as HTMLInputElement)?.value) || 10,
-    weight: Number((editor.querySelector(".fw-field-weight") as HTMLInputElement)?.value) || 1,
-    helpText: (editor.querySelector(".fw-field-help") as HTMLInputElement)?.value || "",
-  }))
+  state.fields = $$(".fw-field-editor").map(editor => {
+    const value = (name: string) => editorInput(editor, "field-" + name).value
+    return {
+      key: value("key"),
+      label: value("label"),
+      type: value("type") as WizardField["type"],
+      uiType: value("uitype") as WizardField["uiType"],
+      min: Number(value("min")) || 0,
+      max: Number(value("max") || 10),
+      weight: Number(value("weight") || 1),
+      helpText: value("help"),
+    }
+  })
+}
+
+function renderEditors(kind: "field" | "badge", rows: (WizardField | WizardBadge)[]): void {
+  const list = $(`#fw-${kind}s-list`)
+  const template = $(`#fw-${kind}-template`) as HTMLTemplateElement | null
+  if (!list || !template) return
+  list.replaceChildren()
+  rows.forEach((value, index) => {
+    const clone = template.content.cloneNode(true) as DocumentFragment
+    const editor = $(`.fw-${kind}-editor`, clone)!
+    editor.dataset[kind + "Index"] = String(index)
+    const input = (name: string) => editorInput(editor, `${kind}-${name}`)
+    for (const [field, content] of Object.entries(value)) {
+      const name = field === "helpText" ? "help" : field.toLowerCase()
+      input(name).value = String(content)
+    }
+    pageLifecycle.on($(`.fw-${kind}-remove`, editor)!, "click", () => {
+      editor.remove()
+      syncCurrentStep()
+      const current = kind === "field" ? state.fields : state.badges
+      renderEditors(kind, current)
+    })
+    if (kind === "field") {
+      const label = input("label")
+      pageLifecycle.on(label, "input", () => {
+        input("key").value = slugify(label.value).replace(/-/g, "_")
+      })
+    }
+    list.append(clone)
+  })
 }
 
 function renderFields(): void {
-  const list = $("#fw-fields-list")
-  const template = document.getElementById("fw-field-template") as HTMLTemplateElement | null
-  if (!list || !template) return
-
-  list.replaceChildren()
-
-  state.fields.forEach((field, index) => {
-    const clone = template.content.cloneNode(true) as DocumentFragment
-    const editor = clone.querySelector(".fw-field-editor") as HTMLElement
-    if (!editor) return
-
-    editor.dataset.fieldIndex = String(index)
-
-    const keyInput = editor.querySelector(".fw-field-key") as HTMLInputElement
-    const labelInput = editor.querySelector(".fw-field-label") as HTMLInputElement
-    const typeSelect = editor.querySelector(".fw-field-type") as HTMLSelectElement
-    const uiTypeSelect = editor.querySelector(".fw-field-uitype") as HTMLSelectElement
-    const minInput = editor.querySelector(".fw-field-min") as HTMLInputElement
-    const maxInput = editor.querySelector(".fw-field-max") as HTMLInputElement
-    const weightInput = editor.querySelector(".fw-field-weight") as HTMLInputElement
-    const helpInput = editor.querySelector(".fw-field-help") as HTMLInputElement
-    const removeBtn = editor.querySelector(".fw-field-remove") as HTMLButtonElement
-
-    if (keyInput) keyInput.value = field.key
-    if (labelInput) labelInput.value = field.label
-    if (typeSelect) typeSelect.value = field.type
-    if (uiTypeSelect) uiTypeSelect.value = field.uiType
-    if (minInput) minInput.value = String(field.min)
-    if (maxInput) maxInput.value = String(field.max)
-    if (weightInput) weightInput.value = String(field.weight)
-    if (helpInput) helpInput.value = field.helpText
-    if (removeBtn) {
-      pageLifecycle.on(removeBtn, "click", () => removeField(index))
-    }
-
-    // Auto-generate key from label
-    if (labelInput && keyInput) {
-      pageLifecycle.on(labelInput, "input", () => {
-        keyInput.value = slugify(labelInput.value).replace(/-/g, "_")
-      })
-    }
-
-    list.appendChild(clone)
-  })
+  renderEditors("field", state.fields)
 }
 
 // ------------------------------------------------------------------
@@ -287,39 +276,11 @@ function readFormula(): void {
 }
 
 function renderFormulaVars(): void {
-  const varsEl = $("#fw-formula-vars")
-  if (!varsEl) return
-
-  const keys = state.fields.map((f) => f.key).filter(Boolean)
-  if (keys.length === 0) {
-    const emptyP = document.createElement("p")
-    emptyP.className = "fw-field-hint"
-    emptyP.textContent = "No fields defined yet. Go back to Step 2 to add fields."
-    varsEl.replaceChildren(emptyP)
-    return
-  }
-
-  const hintP = document.createElement("p")
-  hintP.className = "fw-field-hint"
-  const strong = document.createElement("strong")
-  strong.textContent = "Available field keys:"
-  hintP.appendChild(strong)
-
-  const chips = document.createElement("div")
-  chips.style.display = "flex"
-  chips.style.flexWrap = "wrap"
-  chips.style.gap = "4px"
-  chips.style.marginTop = "4px"
-  for (const k of keys) {
-    const code = document.createElement("code")
-    code.style.padding = "2px 6px"
-    code.style.background = "var(--bg-secondary)"
-    code.style.borderRadius = "4px"
-    code.style.fontSize = "12px"
-    code.textContent = k
-    chips.appendChild(code)
-  }
-  varsEl.replaceChildren(hintP, chips)
+  const keys = state.fields.map(field => field.key).filter(Boolean)
+  const list = $("#fw-key-list")
+  if (!list) return
+  list.replaceChildren(...keys.map(key => domEl("code", "settings-text-xs bg-bg-secondary rounded px-1.5 py-0.5", key)))
+  if (!keys.length) list.textContent = "No fields defined yet. Go back to Step 2 to add fields."
 }
 
 // ------------------------------------------------------------------
@@ -327,147 +288,50 @@ function renderFormulaVars(): void {
 // ------------------------------------------------------------------
 
 function addBadge(): void {
+  readBadgesFromDOM()
   state.badges.push({ min: 0, label: "New Tier", color: "bg-secondary" })
   renderBadges()
 }
 
-function removeBadge(index: number): void {
-  state.badges.splice(index, 1)
-  renderBadges()
-}
-
 function readBadgesFromDOM(): void {
-  const editors = $$(".fw-badge-editor")
-  state.badges = editors.map((editor) => ({
-    min: Number((editor.querySelector(".fw-badge-min") as HTMLInputElement)?.value) || 0,
-    label: (editor.querySelector(".fw-badge-label") as HTMLInputElement)?.value || "",
-    color: (editor.querySelector(".fw-badge-color") as HTMLSelectElement)?.value || "bg-secondary",
+  state.badges = $$(".fw-badge-editor").map(editor => ({
+    min: Number(editorInput(editor, "badge-min").value) || 0,
+    label: editorInput(editor, "badge-label").value,
+    color: editorInput(editor, "badge-color").value || "bg-secondary",
   }))
 }
 
 function renderBadges(): void {
-  const list = $("#fw-badges-list")
-  const template = document.getElementById("fw-badge-template") as HTMLTemplateElement | null
-  if (!list || !template) return
-
-  list.replaceChildren()
-
-  state.badges.forEach((badge, index) => {
-    const clone = template.content.cloneNode(true) as DocumentFragment
-    const editor = clone.querySelector(".fw-badge-editor") as HTMLElement
-
-    if (!editor) return
-    editor.dataset.badgeIndex = String(index)
-
-    const minInput = editor.querySelector(".fw-badge-min") as HTMLInputElement
-    const labelInput = editor.querySelector(".fw-badge-label") as HTMLInputElement
-    const colorSelect = editor.querySelector(".fw-badge-color") as HTMLSelectElement
-    const removeBtn = editor.querySelector(".fw-badge-remove") as HTMLButtonElement
-
-    if (minInput) minInput.value = String(badge.min)
-    if (labelInput) labelInput.value = badge.label
-    if (colorSelect) colorSelect.value = badge.color
-    if (removeBtn) pageLifecycle.on(removeBtn, "click", () => removeBadge(index))
-
-    list.appendChild(clone)
-  })
+  renderEditors("badge", state.badges)
 }
 
-// ------------------------------------------------------------------
 // Step 5: Preview
-// ------------------------------------------------------------------
-
 function renderPreview(): void {
-  const previewEl = $("#fw-preview-card")
+  if (!$("#fw-preview-card")) return
+  const part = (name: string) => $("#fw-preview-" + name)!
+  part("name").textContent = state.name || "Untitled"
+  part("type").textContent = state.archetype
+  part("description").textContent = state.description
+  part("description").hidden = !state.description
+  part("formula span").textContent = state.formula
+  part("formula").hidden = !state.formula
+  part("count").textContent = String(state.fields.length)
+  part("fields").replaceChildren(...state.fields.map(field => {
+    const row = domEl("div", "flex justify-between items-center py-1 settings-text-sm")
+    const range = field.type === "number" ? ` [${field.min}–${field.max}]` : ""
+    row.append(domEl("strong", "", field.label), domEl("span", "text-muted", `${field.type} (${field.uiType})${range}`))
+    return row
+  }))
+  const badges = part("badges")
+  badges.replaceChildren(...state.badges.map(badge => {
+    const chip = domEl("span", "inline-block py-0.5 px-2 rounded-full settings-hint--sm", `${badge.label} (≥${badge.min})`)
+    chip.style.background = `var(--${badge.color.replace(/[^a-zA-Z0-9_-]/g, "")})`
+    chip.style.color = "var(--bg-primary)"
+    return chip
+  }))
+  if (!state.badges.length) badges.append(domEl("span", "text-muted settings-text-xs", "No badges defined"))
   const yamlEl = $("#fw-yaml-output")
-  if (!previewEl) return
-
-  const nodes: HTMLElement[] = []
-
-  const header = document.createElement("div")
-  header.style.display = "flex"
-  header.style.alignItems = "center"
-  header.style.gap = "8px"
-  header.style.marginBottom = "10px"
-  const title = document.createElement("strong")
-  title.style.fontSize = "16px"
-  title.textContent = state.name || "Untitled"
-  const archBadge = document.createElement("span")
-  archBadge.style.cssText = "font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--bg-primary); border: 1px solid var(--border);"
-  archBadge.textContent = state.archetype
-  const customBadge = document.createElement("span")
-  customBadge.style.cssText = "font-size: 11px; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent);"
-  customBadge.textContent = "custom"
-  header.append(title, archBadge, customBadge)
-  nodes.push(header)
-
-  if (state.description) {
-    const descP = document.createElement("p")
-    descP.style.cssText = "font-size: 12px; color: var(--text-muted); margin: 0 0 10px;"
-    descP.textContent = state.description
-    nodes.push(descP)
-  }
-
-  if (state.formula) {
-    const formulaP = document.createElement("p")
-    formulaP.style.cssText = "font-size: 12px; font-family: monospace; margin: 0 0 10px;"
-    const fLabel = document.createElement("strong")
-    fLabel.textContent = "Formula:"
-    formulaP.append(fLabel, document.createTextNode(` ${state.formula}`))
-    nodes.push(formulaP)
-  }
-
-  const fieldsSection = document.createElement("div")
-  fieldsSection.style.marginBottom = "8px"
-  const fieldsHeading = document.createElement("strong")
-  fieldsHeading.style.fontSize = "12px"
-  fieldsHeading.textContent = `Fields (${state.fields.length})`
-  fieldsSection.appendChild(fieldsHeading)
-  for (const f of state.fields) {
-    const row = document.createElement("div")
-    row.style.cssText = "display: flex; justify-content: space-between; align-items: center; padding: 4px 0; font-size: 13px;"
-    const left = document.createElement("span")
-    const leftStrong = document.createElement("strong")
-    leftStrong.textContent = f.label
-    left.appendChild(leftStrong)
-    const right = document.createElement("span")
-    right.style.color = "var(--text-muted)"
-    right.textContent = `${f.type} (${f.uiType})${f.type === "number" ? ` [${f.min}–${f.max}]` : ""}`
-    row.append(left, right)
-    fieldsSection.appendChild(row)
-  }
-  nodes.push(fieldsSection)
-
-  const badgesSection = document.createElement("div")
-  const badgesHeading = document.createElement("strong")
-  badgesHeading.style.fontSize = "12px"
-  badgesHeading.textContent = "Badges"
-  const badgesWrap = document.createElement("div")
-  badgesWrap.style.cssText = "margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px;"
-  if (state.badges.length === 0) {
-    const none = document.createElement("span")
-    none.style.cssText = "color: var(--text-muted); font-size: 12px;"
-    none.textContent = "No badges defined"
-    badgesWrap.appendChild(none)
-  } else {
-    for (const b of state.badges) {
-      const chip = document.createElement("span")
-      chip.style.cssText = "display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; color: var(--bg-primary);"
-      chip.style.background = `var(--${b.color.replace(/[^a-zA-Z0-9_-]/g, "")})`
-      chip.textContent = `${b.label} (≥${b.min})`
-      badgesWrap.appendChild(chip)
-    }
-  }
-  badgesSection.append(badgesHeading, badgesWrap)
-  nodes.push(badgesSection)
-
-  previewEl.replaceChildren(...nodes)
-
-  // YAML preview
-  if (yamlEl) {
-    const yaml = generateYaml()
-    yamlEl.textContent = yaml
-  }
+  if (yamlEl) yamlEl.textContent = generateYaml()
 }
 
 function generateYaml(): string {

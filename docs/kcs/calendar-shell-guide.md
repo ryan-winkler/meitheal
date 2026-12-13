@@ -29,6 +29,19 @@ Day groups timed Tasks by due time and Events by start time using the Household 
 
 Use **Add Task** or **Add Event** above the schedule. Both use the displayed date after you swipe or use the day controls. In the compact Month view, **Add Task** uses the date selected in the agenda.
 
+### Reserve time for a task
+
+Open Task Details for an open task you can edit. Events and deferred tasks do not offer planning. Choose **Plan time** for a new block or **Move time** to change an existing one. Enter the start in household time and a duration of 1 to 1,440 whole minutes.
+
+Select **Check for overlaps**. If the time occurs twice, choose the UTC offset when prompted and check again. If the clock skips that time, choose a different start and check again. Meitheal checks other visible task blocks on this Board. A current administrator with access to the whole Board can also check up to five approved Home Assistant calendars. Results show times without event names. An all-day entry is a reminder. A timed entry ending at your start does not overlap.
+
+- With a full check, use **Save time** for an open slot. If times overlap, change the proposal or choose **Save anyway**.
+- With a partial check, review any known overlaps and retry or choose **Save without a full check**. This option takes precedence even if times overlap. Limited access, a calendar timeout, an unreadable event time, more than five calendars, or more than 25 entries in either results list can limit the check.
+- If the check fails, retry before saving. Check again if the schedule or household timezone changes. When you save, Meitheal checks approved calendars again, then compares local overlaps inside the save transaction. If availability or coverage changed, review the new check before saving. External calendars can still change after the last read.
+- After a stale or unconfirmed save, use **Reload task** when offered. Compare the saved plan with your proposal and check again if you still need to save. If the task is unavailable, close the dialog and check whether it remains open, accessible and editable.
+
+A task can have one block. On each day the block overlaps, the day drawer shows the planned hours and the task’s due date, if set. On a separate deadline day, the drawer shows the task without the planned hours. Both can fall on the same day without counting the task twice. A block crossing midnight appears on both days unless it ends exactly at midnight. To remove it, choose **Move time** and **Clear time**. Anyone who can read the task can see its planned hours. Closing or deferring the task hides the block and removes it from overlap checks. Planning does not reserve a slot in Home Assistant.
+
 ### Open a day drawer and create follow-up work
 
 1. Select a day in the month grid using a pointer, Enter or Space. The drawer focuses **Close**. Press Escape to return to the selected day.

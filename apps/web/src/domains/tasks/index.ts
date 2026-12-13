@@ -31,7 +31,7 @@ export {
   readWorkDestinations, parseWorkDestinations, selectWorkBinding, bindingAllows,
   type WorkBinding, type WorkDestinations, type WorkDestination,
 } from "./integration-destinations"
-export { projectPublicTaskFields, TASK_PUBLIC_FIELDS } from "./task-projection"
+export { projectPublicTaskFields, projectTaskEventFields, TASK_PUBLIC_FIELDS } from "./task-projection"
 export { boardOperationClient, BoardOperationError, canReadBoardAggregate, validateTaskOperation } from "./persistence/board-operation-client"
 export { AreaRepository } from "./persistence/area-repository"
 export { isNamedBoardPreset, NAMED_BOARD_PRESETS, type NamedBoardPreset } from "./named-board-presets"
@@ -131,3 +131,5 @@ export {
   validateBoardKey,
   type BoardKeyValidation,
 } from "./board-key"
+export { isWorkBlockEligible, parseTaskWorkBlock, type TaskWorkBlock } from "./task-work-block"
+export { workBlockDays, eligibleWorkBlockTask, taskWorkBlockCandidates, taskWorkBlockColumns, taskWorkBlockInRanges } from "./persistence/task-work-block-query"

@@ -365,10 +365,30 @@ test.describe("Today Page — Wave 4: Advanced", () => {
   })
 
   // G35: Effort indicators
-  test("G35: effort indicators render on tasks", async ({ page }) => {
-    const efforts = page.locator(".tli__effort")
-    if (await efforts.count() > 0) {
-      await expect(efforts.first()).toContainText(/Deep|Regular|Quick/)
+  test("G35: Plan time starts with the saved effort estimate", async ({ page, request, baseURL }) => {
+    const headers = await currentBoardWriteHeaders(request, "household", { origin: new URL(baseURL!).origin })
+    const title = "Measure the desk"
+    const response = await request.post("/api/tasks", { headers, data: { title, due_date: "2001-01-01" } })
+    expect(response.status(), await response.text()).toBe(201)
+    const { id } = await response.json()
+    try {
+      const estimate = await request.put(`/api/tasks/${id}`, { headers, data: { effort_minutes: 35 } })
+      expect(estimate.status(), await estimate.text()).toBe(200)
+      await page.reload()
+      const row = page.locator(`.tli[data-id="${id}"]`)
+      await expect(row.locator(".tli__effort")).toHaveText("35 min estimate")
+      const plan = row.getByRole("button", { name: "Plan time for " + title })
+      await plan.press("Enter")
+      const dialog = page.locator("#work-block-dialog")
+      await expect(dialog.locator("#work-block-minutes")).toHaveValue("35")
+      await dialog.locator("#work-block-heading").focus()
+      await page.keyboard.press("j")
+      await page.keyboard.press("x")
+      await expect(row.locator(".tli__checkbox")).not.toBeChecked()
+      await page.keyboard.press("Escape")
+      await expect(plan).toBeFocused()
+    } finally {
+      await request.delete(`/api/tasks/${id}`, { headers })
     }
   })
 

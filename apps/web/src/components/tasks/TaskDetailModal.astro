@@ -6,6 +6,7 @@ import { mentionInboxContext } from "@lib/mention-inbox-context"
 import { verifiedIngressUser } from "@lib/verified-ingress-user"
 // Task Detail Modal Component
 import TaskDetailSection from "./TaskDetailSection.astro"
+import WorkBlockDialog from "./WorkBlockDialog.astro"
 import TaskDetailLayoutEditor from "./TaskDetailLayoutEditor.astro"
 import StrategicEvaluator from "./StrategicEvaluator.astro";
 import Icon from "../ui/Icon.astro";
@@ -393,6 +394,14 @@ try {
                   </div>
                 </div>
 
+                <div class="mt-2 flex flex-wrap items-center gap-2">
+                  <button type="button" class="btn btn-secondary min-h-11" id="td-work-block" aria-haspopup="dialog" hidden>
+                    <Icon name="clock" size={15} sprite={true} />
+                    <span>{t("work_block.open", locale)}</span>
+                  </button>
+                  <a id="td-work-block-status" class="text-sm text-text-secondary underline" hidden></a>
+                </div>
+
                     <p id="td-routine-date-hint" class="text-xs text-text-secondary" hidden>A generated Routine task keeps its original date.</p>
                     <div id="td-event-schedule" class="td-event-schedule hidden">
                       <div class="flex items-center justify-between gap-2">
@@ -716,6 +725,8 @@ try {
         </>}
       </div>
     </div>
+
+<WorkBlockDialog locale={locale} />
 
 <script>
   import "@lib/task-detail-lazy-loader"

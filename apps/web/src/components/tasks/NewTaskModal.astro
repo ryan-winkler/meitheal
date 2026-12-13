@@ -867,10 +867,16 @@ try {
       setSplitMenuOpen(false)
     }, { signal })
     overlay.addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && splitMenu && !splitMenu.hidden) {
+      if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return
+      if (splitMenu && !splitMenu.hidden) {
         event.stopPropagation()
         setSplitMenuOpen(false)
         splitToggle?.focus()
+      } else if (overlay.querySelector(".nt-due-date-panel")) {
+        event.preventDefault()
+        event.stopPropagation()
+        duePicker?.closePanel()
+        syncDueControls(true)
       }
     }, { signal })
     window.addEventListener("meitheal:workspace-preferences-change", () => syncAfterCreateControl(), { signal })
@@ -1721,13 +1727,6 @@ try {
           panel.classList.add("nt-due-date-panel")
           panel.setAttribute("aria-label", dueLabel)
           overlay.append(panel)
-          panel.addEventListener("keydown", event => {
-            if (event.key !== "Escape") return
-            event.preventDefault()
-            event.stopPropagation()
-            duePicker?.closePanel()
-            syncDueControls(true)
-          }, { signal })
         },
         onChange(date, meta) {
           if (meta?.hasTime) {

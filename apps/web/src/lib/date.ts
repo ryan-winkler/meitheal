@@ -98,6 +98,18 @@ export function timezoneOffsetAt(instant: number, timeZone: string): number {
   return (match[1] === "-" ? -1 : 1) * seconds * 1000
 }
 
+/** Return every instant for a floating household time, including both sides of a clock rollback. */
+export function householdTimeCandidates(value: string, timezone: string): number[] {
+  const local = value.replace(" ", "T")
+  if (!FLOATING_DATETIME.test(local) || !calendarDayFromInput(local, timezone)) return []
+  const wall = Date.parse(local + "Z")
+  if (!Number.isFinite(wall)) return []
+  const offsets = new Set([-DAY_MS, 0, DAY_MS].map(delta => timezoneOffsetAt(wall + delta, timezone)))
+  return Array.from(offsets, offset => wall - offset)
+    .filter(instant => instant + timezoneOffsetAt(instant, timezone) === wall)
+    .sort((left, right) => left - right)
+}
+
 export function householdDayRanges(day: string, timezone: string): [number, number][] {
   const localStart = Date.parse(`${day}T00:00:00Z`)
   const localEnd = localStart + DAY_MS

@@ -1,3 +1,5 @@
+import { isWorkBlockEligible, parseTaskWorkBlock } from "@domains/tasks"
+import { checkWorkBlock } from "@lib/work-block-planning"
 import { scopePermits, type BoardScope } from "@domains/tasks/board-scope"
 import { taskHttpProjection, taskDetailHttpProjection } from "@lib/task-http-projection"
 import { readCurrentHARole } from "@domains/ha/current-admin"
@@ -30,7 +32,7 @@ import {
 } from "@domains/tasks"
 import { frameworkPayloadObject } from "../../../lib/rice-lens"
 import { formatTicketKey } from "../../../lib/ticket-key"
-import { dispatchTaskEvent, taskEventAuthorityHeaders } from "../../../lib/webhook-dispatcher"
+import { dispatchTaskEvent, HA_EVENT_AUTHORITY_HEADER, taskEventAuthorityHeaders } from "../../../lib/webhook-dispatcher"
 import { logApiError } from "../../../lib/api-logger"
 import { apiError } from "../../../lib/api-response"
 import { sanitizeMarkdownInput } from "../../../lib/sanitize"
@@ -63,7 +65,7 @@ export const GET: APIRoute = withBoardScope({ resource: "task", action: "read" }
   const repo = new TaskRepository(getPersistenceClient(), scope)
   const headers = {
     "content-type": "application/json",
-    ...(url.searchParams.has("deferralRead") ? { "cache-control": "no-store" } : {}),
+    ...(url.searchParams.has("deferralRead") || url.searchParams.has("workBlockRead") ? { "cache-control": "no-store" } : {}),
   }
 
   const detailResult = await repo.findDetailWithSubtasks(params.id!)
@@ -256,6 +258,10 @@ export const PUT: APIRoute = withBoardScope({ resource: "task", action: "edit" }
     }
   }
 
+  const plansTime = "time_block_start" in body || "time_block_end" in body
+  if (plansTime && (clientVersion === undefined || body.action !== undefined)) {
+    return apiError("Send both planned times with the current task_version as updated_at.", 400)
+  }
   if (body.action === "file") {
     const { areaId, projectId, version } = body
     if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 0 ||
@@ -278,7 +284,7 @@ export const PUT: APIRoute = withBoardScope({ resource: "task", action: "edit" }
   }
 
   const storedVersion = Number(resolved.updated_at)
-  if (clientVersion !== undefined && clientVersion < storedVersion) {
+  if (clientVersion !== undefined && (plansTime ? clientVersion !== storedVersion : clientVersion < storedVersion)) {
     return taskVersionConflict(storedVersion, clientVersion)
   }
 
@@ -479,12 +485,30 @@ export const PUT: APIRoute = withBoardScope({ resource: "task", action: "edit" }
     }
   }
 
-  // PRA-13: Time-blocking fields for calendar-driven focus sessions
-  if (body.time_block_start !== undefined) {
-    sanitized.time_block_start = typeof body.time_block_start === "string" ? body.time_block_start : null
-  }
-  if (body.time_block_end !== undefined) {
-    sanitized.time_block_end = typeof body.time_block_end === "string" ? body.time_block_end : null
+  let checkedPlan: Awaited<ReturnType<typeof checkWorkBlock>> | undefined
+  if (plansTime) {
+    const block = parseTaskWorkBlock(body.time_block_start, body.time_block_end)
+    if (!block && (body.time_block_start !== null || body.time_block_end !== null)) {
+      return apiError("Choose both UTC times between one minute and 24 hours apart, or clear both times.", 400)
+    }
+    if (block) {
+      const current = currentTaskForEdit ?? await repo.findTaskForCommand(resolvedId, "edit")
+      if (!current || !isWorkBlockEligible(current) || !isWorkBlockEligible({
+        status: typeof sanitized.status === "string" ? sanitized.status : current.status,
+        task_kind: typeof sanitized.task_kind === "string" ? sanitized.task_kind : current.task_kind,
+      })) {
+        return apiError("Select an open task that has not been deferred.", 409)
+      }
+      if ("work_block_context" in body || "work_block_timezone" in body) {
+        if (!canReadTask || agentToken) return apiError("Check planned times from the Board.", 403)
+        checkedPlan = await checkWorkBlock(scope, request, locals, resolvedId, block)
+        if (!checkedPlan.report || body.work_block_context !== checkedPlan.report.context || body.work_block_timezone !== checkedPlan.timezone) {
+          return Response.json({ code: "TASK_WORK_BLOCK_CONTEXT_CHANGED", timezone: checkedPlan.timezone }, { status: 409 })
+        }
+      }
+    }
+    sanitized.time_block_start = block?.start ?? null
+    sanitized.time_block_end = block?.end ?? null
   }
 
   // Phase 06: Eisenhower urgency/importance (0-5 integer)
@@ -625,6 +649,7 @@ export const PUT: APIRoute = withBoardScope({ resource: "task", action: "edit" }
       activity: resolveRecentActivityActor(locals, request),
       ...(requestId ? { activityRequestId: requestId } : {}),
       ...(version ? { version } : {}),
+      ...(checkedPlan ? { expectedWorkBlockOverlaps: checkedPlan.local } : {}),
       ...(expectedChecklists !== undefined ? { expectedChecklists } : {}),
       ...(expectedAssignedTo !== undefined ? { expectedAssignedTo } : {}),
       ...(reassignmentReceipt ? { reassignmentReceipt } : {}),
@@ -650,6 +675,9 @@ export const PUT: APIRoute = withBoardScope({ resource: "task", action: "edit" }
     return apiError("Could not save task completion. Try again.", 500)
   }
   if (!update.ok) {
+    if (update.errorCode === "work_block_changed") {
+      return Response.json({ code: "TASK_WORK_BLOCK_CONTEXT_CHANGED", timezone: checkedPlan?.timezone }, { status: 409 })
+    }
     if (update.errorCode === "assignee_mismatch") {
       return (await replayedAgentReassignment(repo, agentToken, resolvedId, body, expectedActor, scope.boardId)) ??
         apiError("Agent can only update tasks assigned to it", 403)
@@ -731,6 +759,10 @@ export const PUT: APIRoute = withBoardScope({ resource: "task", action: "edit" }
     // The App also owns the decision not to re-emit an acknowledged completion.
     ...(completionIntent ? ["task.completed"] : []),
   ], scope)
+  if (plansTime && Object.keys(sanitized).length === 2 && !hasPillarUpdate) {
+    // A planning-only edit must not change provider calendars, to-do lists or automations.
+    return Response.json(canReadTask ? taskPayload : { id: updatedRow.id }, { headers: { [HA_EVENT_AUTHORITY_HEADER]: "meitheal_task_updated" } })
+  }
   dispatchTaskEvent("task.updated", taskPayload, requestId || undefined, undefined, update.assignmentEventId, authority, scope).catch(() => {})
 
   // Notification preference guard

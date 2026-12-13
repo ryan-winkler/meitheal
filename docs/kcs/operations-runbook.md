@@ -6,6 +6,20 @@ description: "Diagnose and recover from operating problems."
 
 # Operations Runbook
 
+## Check a planned task
+
+Use an editable test task with a deadline. Set a block for the preceding day. Verify the planned hours in Calendar, move the block onto the deadline day, then clear the block. The task should appear once on the deadline day and keep its due date. A planning-only edit does not write to a connected calendar or to-do list.
+
+If availability is incomplete, check the selected Board, administrator status, Calendar binding and Core connection. Retry after an access or timezone change. A changed task requires a fresh read before another save. Check the original task after a lost response.
+
+Check the same free slot for two different tasks. Save both. The second save should return 409 and require a new check. Repeat with a new event on an approved calendar between check and save. Verify that the event stays unchanged and the user can review the overlap.
+
+For API updates, send `time_block_start` and `time_block_end` together as UTC timestamps with milliseconds. Set `updated_at` to the current `task_version`. Send two nulls to clear the block. A partial interval or missing version returns 400. A stale version returns 409. The browser uses `POST /api/tasks/{id}/work-block-conflicts` to check a proposal before saving.
+
+## Check an overdue notification
+
+Compare the test task deadline with `due_date` in the delivered event. The overdue record and the webhook omit planned work hours. If a new delivery includes either time block field, check the installed build and stop forwarding that payload until the sender is updated.
+
 ## Local build inputs and sign-in support
 
 Working-tree image builds exclude local `.keys` signing material, `.data` directories, `.db` databases and sidecars, and Python caches through `.dockerignore`. Keep these files outside the build inputs even when preparing a build from a working checkout. These exclusions do not replace backups or remove files from the checkout.
@@ -292,7 +306,7 @@ Change a Timeline filter during a drag. Confirm that the cursor resets and that 
 
 Open a Timeline bar popup and press `?` with **View Details** focused. Help covers the popup until Escape or **Close shortcuts** returns focus to **View Details**. Native dialogs, popovers and blocking prompts keep keyboard control while open, including when you press `K`.
 
-In the New Task form, press Down Arrow in **Due Date** to reach the calendar choices. Escape closes that calendar and returns focus to the field. Changing the due date updates the repeat presets for that weekday. If an event ends before it starts, submitting the form focuses the editable **Ends** field and leaves the task unsaved.
+In the New Task form, press Down Arrow in **Due Date** to reach the calendar choices. Repeat with the calendar button. In both cases Escape closes only the calendar, keeps the title and returns focus to the date field. Changing the due date updates the repeat presets for that weekday. If an event ends before it starts, submitting the form focuses the editable **Ends** field and leaves the task unsaved.
 
 With a Today AI handoff request pending, open Help and hold the pointer down on its text before the confirmation arrives. When the confirmation appears, release the pointer and use Tab and Escape in the confirmation. Escape returns focus to **Close shortcuts**, and a second Escape returns to **Ask AI**.
 

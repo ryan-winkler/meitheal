@@ -23,6 +23,7 @@
  */
 
 import { createSpriteIconElement, type IconName } from "../generated/icon-registry"
+import { hasPriorityOverlay } from "@lib/layout-shortcuts-controller"
 import { isDisabledCharacterShortcut } from "@lib/single-key-shortcuts"
 import { currentTaskApiContext } from "./task-api"
 import { taskApi } from "./task-api-client"
@@ -56,7 +57,6 @@ import { setupFocusStack } from "./controllers/today-focus-stack"
 import {
   setupMigrationPrompt,
   setupContextGrouping,
-  renderEffortIndicators,
   handleRecurrencePostComplete as _handleRecurrencePostComplete,
   cancelRecurrence as _cancelRecurrence,
 } from "./controllers/today-supplemental"
@@ -117,7 +117,6 @@ export function initTodayPage(options?: Partial<TodayControllerOptions>) {
   setupWipLimit(container)        // G32
   setupAutoRefresh(container)     // G33
   setupEveningReview(container, lm)   // G34
-  renderEffortIndicators(container) // G35
   void hydrateTaskAssignees(container, lm.signal)
   const refreshUnscheduled = setupUnscheduledSection(container, lm, scope => {
     addBatchCheckboxes(scope)
@@ -130,7 +129,6 @@ export function initTodayPage(options?: Partial<TodayControllerOptions>) {
     const list = row.parentElement
     if (!list) return
     addBatchCheckboxes(list)
-    renderEffortIndicators(list)
     void hydrateTaskAssignees(list, lm.signal)
   })
   setupQuickAdd(container, refreshReopened)
@@ -169,7 +167,7 @@ export function initTodayPage(options?: Partial<TodayControllerOptions>) {
 
 // ── Event Delegation ──────────────────────────────────────────────────────
 
-function setupEventDelegation(container: HTMLElement, refreshReopened: (id: string, status: string) => void) {
+function setupEventDelegation(container: HTMLElement, refreshReopened: ReturnType<typeof setupReopenedTodayTasks>) {
   lm.on(container, "click", async (e: Event) => {
     const origin = e.target as HTMLElement
     const target = origin.closest("button") ?? origin
@@ -385,10 +383,20 @@ function setupEventDelegation(container: HTMLElement, refreshReopened: (id: stri
         showToast("common.task_updated")
         closeSnoozePopover()
         const item = document.querySelector(`.tli[data-id="${CSS.escape(id)}"]`) as HTMLElement | null
+        // Moving the deadline can leave the task in Planned work or Promoted.
+        container.dispatchEvent(new CustomEvent("meitheal:today-deadline-changed"))
+        if (item?.querySelector(".tli__planned") && !isClosedStatus(item.dataset.status ?? "")) {
+          refreshReopened(id, item.dataset.status ?? "pending", true)
+          return
+        }
         if (item) {
           item.style.opacity = "0"
           item.style.transition = "opacity 0.3s"
-          setTimeout(() => item.remove(), 300)
+          setTimeout(() => {
+            const list = item.closest<HTMLElement>("[data-today-task-list]")
+            item.remove()
+            if (list) updateTodaySection(container, list)
+          }, 300)
         }
       } catch {
         showToast("common.failed", "error")
@@ -766,7 +774,7 @@ function setupKeyboardNav(container: HTMLElement) {
     const target = e.target
     if (!(target instanceof HTMLElement) || target.closest("input, select, textarea, button, a") || target.isContentEditable) return
 
-    if (isDisabledCharacterShortcut(e.key)) return
+    if (isDisabledCharacterShortcut(e.key) || hasPriorityOverlay()) return
 
     const items = getVisibleTasks()
     switch (e.key) {
@@ -851,6 +859,7 @@ function setupDragReorder(container: HTMLElement) {
   let reorderPending = false
 
   function enable(item: HTMLElement) {
+    if (item.closest("#today-work-blocks-list")) return
     item.setAttribute("draggable", "true")
 
     lm.on(item, "dragstart", (e: Event) => {
@@ -997,6 +1006,17 @@ function todayScopeParams(container: HTMLElement): URLSearchParams {
   return params
 }
 
+function updateTodaySection(container: HTMLElement, list: HTMLElement) {
+  const section = list.closest<HTMLElement>(".today-section")
+  if (!section) return
+  const openCount = list.querySelectorAll(".tli:not(.tli--done)").length
+  const count = section.querySelector(".today-section__count")
+  if (count) count.textContent = String(openCount)
+  if (list.id !== "today-due-list") section.hidden = !list.querySelector(".tli")
+  list.querySelector("[data-today-due-empty]")?.toggleAttribute("hidden", openCount > 0)
+  if (list.id === "today-carried-list") container.querySelector("[data-today-carried-empty]")?.toggleAttribute("hidden", Boolean(openCount))
+}
+
 function setupReopenedTodayTasks(
   container: HTMLElement,
   restoreFocusCard: (id: string, row?: HTMLElement) => void,
@@ -1005,21 +1025,24 @@ function setupReopenedTodayTasks(
   const lists = container.querySelectorAll<HTMLElement>("[data-today-task-list]")
   const shell = container.querySelector<HTMLElement>("#page-shell")
   const signal = lm.signal
-  const reopened = new Set<string>()
+  const pendingRows = new Set<string>()
+  const movedDeadlines = new Set<string>()
   let request: AbortController | undefined
   let refreshNumber = 0
 
-  return (id: string, status: string) => {
+  return (id: string, status: string, movedDeadline = false) => {
     if (!shell) return
-    if (isClosedStatus(status)) {
-      if (!reopened.delete(id)) return
+    // Completion must replace an in-flight deadline read, even when the row now disappears.
+    if (movedDeadline) movedDeadlines.add(id)
+    if (isClosedStatus(status) && !movedDeadlines.has(id)) {
+      if (!pendingRows.delete(id)) return
     } else {
       const row = container.querySelector<HTMLElement>(`.tli[data-id="${CSS.escape(id)}"]`)
-      if (!reopened.has(id) && row && !isClosedStatus(row.dataset.status ?? "")) return
-      reopened.add(id)
+      if (!movedDeadline && !pendingRows.has(id) && row && !isClosedStatus(row.dataset.status ?? "")) return
+      pendingRows.add(id)
     }
     request?.abort()
-    if (!reopened.size) return
+    if (!pendingRows.size) return
     request = new AbortController()
     const current = request
     const url = taskBackgroundUrl()
@@ -1041,7 +1064,7 @@ function setupReopenedTodayTasks(
         for (const list of lists) {
           const refreshedRows = incoming.querySelectorAll<HTMLElement>(`#${CSS.escape(list.id)} .tli[data-id]`)
           const currentRows = Array.from(list.querySelectorAll<HTMLElement>(".tli[data-id]"))
-          const affected = (row: HTMLElement) => reopened.has(row.dataset.id ?? "")
+          const affected = (row: HTMLElement) => pendingRows.has(row.dataset.id ?? "")
           const section = list.closest<HTMLElement>(".today-section")
           if (!section || (!Array.from(refreshedRows).some(affected) && !currentRows.some(affected))) continue
           const suggested = list.id === "today-suggested-list"
@@ -1066,14 +1089,9 @@ function setupReopenedTodayTasks(
             list.append(row)
             mountRow(row)
           }
-          const openCount = list.querySelectorAll(".tli:not(.tli--done)").length
-          const count = section.querySelector(".today-section__count")
-          if (count) count.textContent = String(openCount)
-          if (list.id !== "today-due-list") section.hidden = !list.querySelector(".tli")
-          list.querySelector("[data-today-due-empty]")?.toggleAttribute("hidden", openCount > 0)
-          if (list.id === "today-carried-list") container.querySelector("[data-today-carried-empty]")?.toggleAttribute("hidden", Boolean(openCount))
+          updateTodaySection(container, list)
         }
-        for (const id of reopened) restoreFocusCard(id, focusRows.get(id))
+        for (const id of pendingRows) restoreFocusCard(id, focusRows.get(id))
         const unscheduled = container.querySelector<HTMLElement>("#section-unscheduled")
         const refreshedUnscheduled = incoming.querySelector<HTMLElement>("#section-unscheduled")
         if (unscheduled && refreshedUnscheduled) {
@@ -1083,8 +1101,12 @@ function setupReopenedTodayTasks(
           if (count && refreshedCount !== undefined) count.textContent = refreshedCount
         }
         applyFilters(container)
+        if (movedDeadline && document.activeElement === document.body) {
+          container.querySelector<HTMLElement>(`.tli [data-work-block-task="${CSS.escape(id)}"]`)?.focus()
+        }
       }
-      reopened.clear()
+      pendingRows.clear()
+      movedDeadlines.clear()
     }).catch(() => {
       if (!signal.aborted && !current.signal.aborted) {
         showToast("Couldn’t refresh Today’s tasks. Reload Today to see the saved changes.", "warning")
@@ -1147,6 +1169,7 @@ function setupAutoRefresh(container: HTMLElement) {
     }
   }
   lm.on(container, "meitheal:today-status-committed", refreshCounts)
+  lm.on(container, "meitheal:today-deadline-changed", refreshCounts)
   lm.onInterval(refreshCounts, 30_000)
 }
 

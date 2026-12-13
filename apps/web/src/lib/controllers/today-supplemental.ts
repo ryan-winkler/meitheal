@@ -1,5 +1,5 @@
 /**
- * Today Supplemental Modules — G27, G29, G35, G40-G42
+ * Today Supplemental Modules — G27, G29, G40-G42
  *
  * @domain tasks
  * @bounded-context tasks (presentation)
@@ -7,7 +7,6 @@
  * Contains smaller Today page features:
  * - Migration prompt (G27) — morning triage banner for carried-forward tasks
  * - Context grouping (G29) — @-prefix label grouping
- * - Effort indicators (G35) — visual effort chips
  * - Recurrence management (G40-G42) — post-complete and cancel actions
  */
 
@@ -139,49 +138,6 @@ export function setupContextGrouping(container: HTMLElement): void {
     todaySection.appendChild(header)
     ungrouped.forEach(t => todaySection.appendChild(t))
   }
-}
-
-// ── G35: Effort Indicators ────────────────────────────────────────────────
-
-export function renderEffortIndicators(container: HTMLElement): void {
-  container.querySelectorAll<HTMLElement>(".tli").forEach(el => {
-    const priority = parseInt(el.dataset.priority ?? "3", 10)
-    const existing = el.querySelector(".tli__effort")
-    if (existing) return
-
-    let label: string
-    let icon: IconName
-    let color: string
-
-    if (priority <= 2) {
-      label = "Deep"
-      icon = "flame"
-      color = "rgba(239, 68, 68, 0.15)"
-    } else if (priority === 3) {
-      label = "Regular"
-      icon = "clock"
-      color = "rgba(245, 158, 11, 0.15)"
-    } else {
-      label = "Quick"
-      icon = "bolt"
-      color = "rgba(34, 197, 94, 0.15)"
-    }
-
-    const chip = document.createElement("span")
-    chip.className = "tli__effort"
-    chip.title = `Effort: ${label}`
-    chip.style.cssText = `
-      font-size: 10px; padding: 1px 6px; border-radius: 8px;
-      background: ${color}; color: var(--text-secondary); display: inline-flex; align-items: center;
-      gap: 2px; white-space: nowrap; margin-left: 4px;
-    `
-    chip.append(createSpriteIconElement(icon, { size: 12 }), document.createTextNode(label))
-
-    const metaRow = el.querySelector(".tli__meta")
-    if (metaRow) {
-      metaRow.appendChild(chip)
-    }
-  })
 }
 
 // ── G40-G42: Recurrence Management ────────────────────────────────────────

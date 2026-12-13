@@ -61,6 +61,10 @@ const pinState = { id: { type: "string" }, pinned: { type: "boolean" }, pinned_a
 const pinContextParameter = { name: "X-Meitheal-Pin-Context", in: "header", required: true, schema: pinContext }
 
 const schemas = {
+  WorkBlockMatch: {
+    type: "object", required: ["kind", "start", "end"],
+    properties: { kind: { type: "string", enum: ["task", "calendar"] }, start: { type: "string" }, end: { type: "string" } },
+  },
   WorkBinding: {
     type: "object", additionalProperties: false,
     required: ["id", "generation", "integration", "sourceId", "purpose", "enabled", "destination", "allowedOperations"],
@@ -672,6 +676,11 @@ const problemContent = (desc) => ({
   description: desc,
   content: { "application/problem+json": { schema: ref("ProblemDetail") } },
 })
+
+const workBlockConflict = {
+  type: "object", required: ["code", "timezone"],
+  properties: { code: { const: "TASK_WORK_BLOCK_CONTEXT_CHANGED" }, timezone: { type: "string" } },
+}
 
 const err400 = problemContent("Validation error (RFC 9457 — read invalidParams to self-correct)")
 const err500 = problemContent("Internal server error (RFC 9457)")
@@ -1367,8 +1376,8 @@ const paths = {
           nfc_tag_id: { type: ["string", "null"] },
           recurrence_rule: { type: ["string", "null"] },
           recurrence_anchor: { type: "string", enum: ["due_date", "completion_date"] },
-          time_block_start: { type: ["string", "null"] },
-          time_block_end: { type: ["string", "null"] },
+          time_block_start: { type: ["string", "null"], description: "Send both work block times as UTC ISO strings with milliseconds and the current task_version as updated_at. Set both to null to clear." },
+          time_block_end: { type: ["string", "null"], description: "Exclusive end, one minute to 24 hours after the start." },
           urgency: { type: "number", minimum: 0, maximum: 5 },
           importance: { type: "number", minimum: 0, maximum: 5 },
           eisenhower_override: { type: "boolean" },
@@ -1398,6 +1407,7 @@ const paths = {
           description: "Task version, intake state or checklist changed, dependencies remain open, or the destination is unavailable",
           content: {
             "application/json": { schema: { oneOf: [
+              workBlockConflict,
               {
                 type: "object",
                 required: ["error", "code", "checklists"],
@@ -1753,6 +1763,43 @@ const paths = {
         } }, "Account context changed or is missing"),
         413: problemContent("Body exceeds 1 KiB"), 415: problemContent("Expected JSON"),
         429: problemContent("Rate limited"),
+      },
+    },
+  },
+  "/api/tasks/{id}/work-block-conflicts": {
+    post: {
+      operationId: "checkTaskWorkBlock",
+      security: ingressSession,
+      tags: ["Tasks"],
+      summary: "Check planned hours against visible tasks and authorized calendars",
+      description: "Requires a signed-in Board editor. Returns times without titles. Incomplete coverage does not indicate free time.",
+      parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+      requestBody: {
+        required: true,
+        content: { "application/json": { schema: {
+          type: "object", required: ["start", "end"], additionalProperties: false,
+          properties: { start: { type: "string", format: "date-time" }, end: { type: "string", format: "date-time" } },
+        } } },
+      },
+      responses: {
+        200: jsonContent({ type: "object", properties: {
+          timezone: { type: "string" }, context: { type: "string" },
+          overlaps: { type: "array", items: ref("WorkBlockMatch") },
+          allDay: { type: "array", items: ref("WorkBlockMatch") },
+          coverage: { type: "object", properties: {
+            complete: { type: "boolean" }, localChecked: { type: "boolean" }, configured: { type: ["integer", "null"] },
+            checked: { type: "integer" }, failed: { type: "integer" }, skipped: { type: "integer" },
+          } },
+        } }, "Visible conflicts and calendar coverage"),
+        400: problemContent("Invalid interval"), 403: problemContent("Board editor required"),
+        404: problemContent("Task unavailable"),
+        409: {
+          description: "Task, schedule or calendar access changed. Check again before saving.",
+          content: {
+            "application/json": { schema: workBlockConflict },
+            "application/problem+json": { schema: ref("ProblemDetail") },
+          },
+        },
       },
     },
   },

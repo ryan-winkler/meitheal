@@ -174,10 +174,22 @@ test("the scheduler routes task.overdue to a configured n8n webhook even when re
     await settings.upsert("n8n_events", JSON.stringify(["task.overdue"]))
     await approveN8n()
     await addTask("n8n-task", new Date(START + 1_000).toISOString())
+    await getPersistenceClient().execute({
+      sql: "UPDATE tasks SET time_block_start = ?, time_block_end = ? WHERE id = ?",
+      args: ["2026-03-10T09:00:00.000Z", "2026-03-10T10:00:00.000Z", "n8n-task"],
+    })
     await checkDueDates(START)
     await checkDueDates(START + 2_000)
     await expect.poll(() => received.length).toBe(1)
     expect(received[0]).toMatchObject({ eventType: "task.overdue", payload: { id: "n8n-task", due_date: new Date(START + 1_000).toISOString() } })
+    const ledger = await getPersistenceClient().execute("SELECT payload FROM domain_events WHERE event_type='task.overdue' AND task_id='n8n-task'")
+    expect(ledger.rows).toHaveLength(1)
+    for (const payload of [received[0]!.payload, JSON.parse(String(ledger.rows[0]!.payload))]) {
+      expect(payload).toMatchObject({ id: "n8n-task", due_date: new Date(START + 1_000).toISOString() })
+      for (const field of ["time_block_start", "time_block_end", "request_id", "idempotency_key", "capture_attempt_digest", "operation_digest"]) {
+        expect(payload).not.toHaveProperty(field)
+      }
+    }
     await expect.poll(async () => (await settings.getByKey("n8n_last_delivery")) !== null).toBe(true)
     await checkDueDates(START + 3_000)
     expect(received).toHaveLength(1)

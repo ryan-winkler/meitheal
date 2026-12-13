@@ -57,6 +57,7 @@ import { changeBoardGrants } from "../../apps/web/src/domains/tasks/persistence/
 import { resolveIntegrationScope } from "../../apps/web/src/domains/tasks/board-automation"
 import { readTaskDeletionReceipt } from "../../apps/web/src/domains/tasks/persistence/task-deletion-receipt"
 import { calendarToday, shiftCalendarDay } from "../../apps/web/src/lib/date"
+import { workBlockContext, workBlockReport } from "../../apps/web/src/lib/work-block-planning"
 let ha: Awaited<ReturnType<typeof startHAWebSocketFixture>>
 const previousHA = {
   base: process.env.HA_BASE_URL,
@@ -587,4 +588,63 @@ test("Calendar cannot relay an originating service into another Area ceiling", a
   expect(
     (await new TaskRepository(db, await scope(owner, id)).findAll({ limit: 500 })).tasks
   ).toHaveLength(0)
+})
+
+test("planned time counts once per day and checks only the selected Board and approved feeds", async () => {
+  const owner = parent()
+  const id = await board(owner, "Workshop")
+  const other = await board(owner, "Office")
+  await bind(id)
+  const work = await scope(owner, id)
+  const db = getPersistenceClient()
+  const repo = new TaskRepository(db, work)
+  const planned = await task(work, "Fit shelves")
+  const neighbor = await task(work, "Other task")
+  const privateTask = await task(await scope(owner, other), "Personal")
+  const start = "2026-10-24T22:30:00.000Z"
+  const end = "2026-10-25T02:00:00.000Z"
+  const zone = "Europe/Dublin"
+  const pair = { time_block_start: start, time_block_end: end }
+  const due = "2026-10-24"
+  const update = await repo.updateTask(planned.id, { ...pair, due_date: due }, {
+    version: { updatedAt: Number(planned.updated_at) },
+  })
+  expect(update.ok).toBe(true)
+  const stale = await repo.updateTask(neighbor.id, pair, {
+    version: { updatedAt: Number(neighbor.updated_at) }, expectedWorkBlockOverlaps: [],
+  })
+  expect(stale).toEqual({ ok: false, errorCode: "work_block_changed" })
+  const counts = await repo.getCalendarTaskCounts("2026-10-01", "2026-10-31", zone)
+  expect(counts[due]?.count).toBe(1)
+  expect(counts["2026-10-25"]?.count).toBe(1)
+  expect((await repo.findAll({ calendarDay: due, timezone: zone })).total).toBe(1)
+  expect((await repo.findAll({ calendarDay: "2026-10-25", timezone: zone })).total).toBe(1)
+  expect((await repo.findAll({ dueDate: "2026-10-25", timezone: zone })).total).toBe(0)
+  for (const [boardId, item] of [[id, neighbor], [other, privateTask]] as const) {
+    const otherRepo = new TaskRepository(db, await scope(owner, boardId))
+    expect((await otherRepo.updateTask(item.id, pair, { version: { updatedAt: Number(item.updated_at) } })).ok).toBe(true)
+  }
+  ha.setCalendarEvents([
+    { summary: "Private event", start: "2026-10-24T23:00:00Z", end: "2026-10-25T00:00:00Z" },
+    { summary: "Ends on boundary", start: "2026-10-24T21:30:00Z", end: start },
+    { summary: "Birthday", start: { date: "2026-10-25" }, end: { date: "2026-10-26" } },
+  ])
+  const bounds = { start, end }
+  const req = new Request("https://fixture.invalid/")
+  const snapshot = await workBlockContext(work, req, { hassIsAdmin: true } as App.Locals, planned.id, bounds)
+  const report = await workBlockReport(work, bounds, snapshot, req.signal)
+  expect(report.coverage).toMatchObject({ complete: true, checked: 1 })
+  expect(report.overlaps.map(row => row.kind)).toEqual(["task", "calendar"])
+  expect(report.allDay).toEqual([{ kind: "calendar", start: "2026-10-25", end: "2026-10-26" }])
+  expect(JSON.stringify(report)).not.toMatch(/Private event|Birthday|Other task|Personal/)
+  ha.setCalendarEvents([])
+  const changed = await workBlockReport(work, bounds, snapshot, req.signal)
+  expect(changed.context).not.toBe(report.context)
+  expect(changed.overlaps).toEqual([{ kind: "task", ...bounds }])
+  const hidden = await workBlockContext(work, req, {} as App.Locals, planned.id, bounds)
+  expect(hidden.sources).toBeNull()
+  const restricted = await workBlockReport(work, bounds, hidden, req.signal)
+  expect(restricted.coverage.complete).toBe(false)
+  expect(restricted.overlaps).toEqual([{ kind: "task", ...bounds }])
+  expect(restricted.allDay).toEqual([])
 })

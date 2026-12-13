@@ -325,15 +325,23 @@ const peopleNotificationsSection = SETTINGS_SECTIONS.find((section) => section.i
           </div>
         </div>
 
-        <!-- Per-user toggles (populated by JS) -->
-        <div
-          id="notif-user-toggles"
-          style="display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--border); padding-top: 12px;"
-        >
-          <div style="font-weight: 600; font-size: 13px; margin-bottom: 4px;">
-            {t("settings.notif_per_user", locale)}
+        <div class="settings-section-divider settings-stack--sm">
+          <div class="settings-label">{t("settings.notif_per_user", locale)}</div>
+          <div id="notif-user-toggles" class="settings-stack--sm">
+            <span class="settings-description">{t("settings.notif_users_loading", locale)}</span>
           </div>
-          <span class="settings-description">{t("settings.notif_users_loading", locale)}</span>
+          <template id="notif-user-row">
+            <div class="settings-row justify-between">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="settings-label--inline"></span>
+                <span class="badge bg-secondary-lt">This workspace</span>
+              </div>
+              <label class="toggle-switch shrink-0">
+                <input type="checkbox" />
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+          </template>
         </div>
 
         <div>

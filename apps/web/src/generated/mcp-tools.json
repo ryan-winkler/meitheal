@@ -695,13 +695,15 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "Send both work block times as UTC ISO strings with milliseconds and the current task_version as updated_at. Set both to null to clear."
           },
           "time_block_end": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "Exclusive end, one minute to 24 hours after the start."
           },
           "urgency": {
             "type": "number",

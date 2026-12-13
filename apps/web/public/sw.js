@@ -275,7 +275,7 @@ function isNetworkOnlyPage(path, params) {
   return path === "/setup" || path === "/triage" || path === "/deferred" || path === "/review" ||
     path === "/.well-known/mcp.json" ||
     path === "/.well-known/agent.json" || path === "/.well-known/agent-card.json" || path.startsWith("/api/a2a/") ||
-    (/^\/api\/tasks\/[^/]+$/.test(path) && params.has("deferralRead")) ||
+    (/^\/api\/tasks\/[^/]+$/.test(path) && (params.has("deferralRead") || params.has("workBlockRead"))) ||
     (path === "/tasks" && (params.has("boardRefresh") || (params.get("view") === "table" && params.has("tableRefresh")))) ||
     (path === "/today" && params.has("unscheduledPage"))
 }
