@@ -204,15 +204,25 @@ test("Calendar Settings imports only checked CalDAV collections and keeps HA set
     { action: "discover", binding_id: destination, generation: 1 },
     { action: "enable", binding_id: destination, generation: 1, interval_ms: 0, collections: ["shared"] },
   ])
-  await controls.locator("[data-action=disable]").click()
-  await expect(page.locator("#cal-status")).toHaveText("0 registered")
-  expect(commands.at(-1)).toMatchObject({ action: "disable", binding_id: destination, generation: 2 })
+  const beforeHA = commands.length
+  const profiles: string[] = []
+  page.on("request", r => {
+    if (r.method() === "POST" && r.url().endsWith("/calendar/caldav-credentials")) profiles.push(r.method())
+  })
   await page.locator("#cal-enable-all").click()
   await page.locator("#cal-sync-interval").selectOption("0")
   await page.locator("#save-cal").click()
   await expect.poll(() => commands.at(-1)).toMatchObject({
     action: "configure", entities: ["calendar.school", "calendar.sport"], interval_ms: 0,
   })
+  await expect(page.locator("#save-cal")).toBeEnabled()
   expect(commands.at(-1)).not.toHaveProperty("entity_id")
+  expect(commands.slice(beforeHA).map(command => command.action)).toEqual(["configure"])
+  expect(profiles).toEqual([])
+  await expect(page.locator("#cal-sources")).toContainText("Manual only")
+  await expect(page.locator("#cal-status")).toHaveText("1 registered")
+  await controls.locator("[data-action=disable]").click()
+  await expect(page.locator("#cal-status")).toHaveText("0 registered")
+  expect(commands.at(-1)).toMatchObject({ action: "disable", binding_id: destination, generation: 2 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 })

@@ -72,6 +72,10 @@ After upgrading from a version that used one CalDAV profile for every collection
 
 Home Assistant calendar selection is separate. Enable each desired calendar and choose its direction. Save the settings and verify the registered sources for the current Board. A selected entity also needs an approved Board destination. Changing Home Assistant selections leaves direct CalDAV imports alone.
 
+**Save** applies Home Assistant changes even if the CalDAV profile is incomplete. Finish the profile and save again when ready. Changes made while a save is in progress stay in the form. Review them before you save again.
+
+If the source list is unavailable, choose **Check status again**. This only reads status. It does not repeat a save or start an import. You can still save a CalDAV profile while the list is unavailable. When the list returns, check the selected collections and frequency. If a saved import did not start, you can still choose **Pause imports**. Disabling one destination keeps your draft choices for other unchanged destinations.
+
 ## Troubleshooting
 
 ### A calendar selection will not save

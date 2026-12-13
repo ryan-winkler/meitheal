@@ -13,7 +13,7 @@ import { byId, domEl, PartialSettingsSave, saveSettings, showSettingsSaveError, 
 import { currentTaskApiContext } from "./task-api"
 import { settingsStore, settingsWriteHeaders } from "./settings-store"
 
-async function applySyncConfiguration(path: string, setting: string, payload: Record<string, unknown>): Promise<void> {
+async function applySyncConfiguration(path: string, setting: string, payload: Record<string, unknown>, saved = true): Promise<void> {
   try {
     const response = await fetch(path, { // nosemgrep
       method: "POST",
@@ -23,6 +23,7 @@ async function applySyncConfiguration(path: string, setting: string, payload: Re
     })
     if (!response.ok) throw new Error(`Sync configuration failed: ${response.status}`)
   } catch (cause) {
+    if (!saved) throw cause
     throw new PartialSettingsSave("Settings saved before sync configuration failed", { cause })
   }
 }
@@ -173,19 +174,25 @@ export function initCalendarTodoSettings(): void {
   }
 
   const calendarForm = byId("integration-calendar-body")
-  let haEdited = false
-  let profileEdited = false
-  if (calendarForm) pageLifecycle.on(calendarForm, "change", event => {
-    const target = event.target as HTMLElement
-    if (!target.closest("#caldav-details")) haEdited = true
-    if (target.matches("#caldav-url,#caldav-username,#caldav-password")) profileEdited = true
-  })
+  let haEdits = 0, savedHA = 0, profileEdits = 0, savedProfile = 0
+  if (calendarForm) {
+    pageLifecycle.on(calendarForm, "change", event => {
+      const target = event.target as HTMLElement
+      if (!target.closest("#caldav-details") && target.id !== "cal-entity-manual") haEdits++
+    })
+    pageLifecycle.on(calendarForm, "input", event => {
+      if ((event.target as HTMLElement).matches("#caldav-url,#caldav-username,#caldav-password")) profileEdits++
+    })
+  }
   const manual = byId("cal-add-manual")
-  if (manual) pageLifecycle.on(manual, "click", () => { haEdited = true })
+  if (manual) pageLifecycle.on(manual, "click", () => { haEdits++ })
+  const retry = byId<HTMLButtonElement>("cal-retry")
+  if (retry) pageLifecycle.on(retry, "click", withAsyncButton(retry, refreshCalendars))
 
   const saveCalBtn = byId<HTMLButtonElement>("save-cal")
   if (saveCalBtn) {
     pageLifecycle.on(saveCalBtn, "click", withAsyncButton(saveCalBtn, async () => {
+    const haRevision = haEdits, profileRevision = profileEdits
     const enabledEntities: string[] = []
     document.querySelectorAll<HTMLInputElement>(".cal-entity-toggle:checked").forEach((cb) => enabledEntities.push(cb.value))
     const syncModes: Record<string, string> = {}
@@ -196,17 +203,21 @@ export function initCalendarTodoSettings(): void {
     const globalMode = byId<HTMLSelectElement>("cal-sync-direction")?.value ?? "bidirectional"
     const caldavUrl = byId<HTMLInputElement>("caldav-url")!.value
     const caldavUsername = byId<HTMLInputElement>("caldav-username")!.value
-    const caldavPassword = byId<HTMLInputElement>("caldav-password")!.value
+    const passwordInput = byId<HTMLInputElement>("caldav-password")!
+    const caldavPassword = passwordInput.value
     const writeBack = byId<HTMLInputElement>("cal-write-back")?.checked ?? false
     const writeTicketDetails = byId<HTMLInputElement>("cal-write-ticket-details")?.checked ?? true
     const manualPushEnabled = byId<HTMLInputElement>("cal-manual-push")?.checked ?? true
     const intervalMs = Number(byId<HTMLSelectElement>("cal-sync-interval")?.value ?? "300000")
     const syncEnabledStr = enabledEntities.length > 0 ? "true" : "false"
-    if (profileEdited && (!caldavUrl || !caldavUsername || !caldavPassword)) {
-      showToast("URL, username, and password required", "error")
+    const saveHA = haRevision !== savedHA && calendarForm?.dataset.haReady === "true"
+    const incomplete = profileRevision !== savedProfile && (!caldavUrl || !caldavUsername || !caldavPassword)
+    if (!saveHA && profileRevision === savedProfile) return
+    if (!saveHA && incomplete) {
+      showToast("settings.caldav_incomplete", "error")
       return
     }
-    if (haEdited) {
+    if (saveHA) {
       await calendarRequest("configure", {
         entities: enabledEntities, write_back: writeBack, write_ticket_details: writeTicketDetails,
         manual_push: manualPushEnabled, interval_ms: intervalMs, sync_mode: globalMode, sync_modes: syncModes,
@@ -225,24 +236,34 @@ export function initCalendarTodoSettings(): void {
         calendarManualPushVisible: shouldShowManualCalendarPush(policy),
       }
       window.dispatchEvent(new Event("meitheal:calendar-push-policy-changed"))
-      haEdited = false
+      savedHA = haRevision
     }
-    if (caldavUrl && caldavUsername && caldavPassword) {
+    if (profileRevision !== savedProfile && profileRevision === profileEdits && !incomplete) {
       await applySyncConfiguration("/api/integrations/calendar/caldav-credentials", "caldav_url", {
         action: "save", url: caldavUrl, username: caldavUsername, password: caldavPassword,
-      })
-      profileEdited = false
+      }, saveHA)
+      savedProfile = profileRevision
       settingsStore.invalidate()
-      byId<HTMLInputElement>("caldav-password")!.value = ""
+      if (passwordInput.value === caldavPassword) passwordInput.value = ""
       byId("caldav-active-indicator")?.style.setProperty("display", "block")
     }
+    if (incomplete) showToast("settings.cal_ha_only", "warning")
+    else if (savedHA !== haEdits || savedProfile !== profileEdits) showToast("settings.cal_edits_pending", "warning")
+    else showToast("settings.calendar_saved")
     await refreshCalendars()
-    showToast("settings.calendar_saved")
     }, { loadingText: "Saving…", onError: showSettingsSaveError }))
   }
 
   const sync = byId<HTMLButtonElement>("test-cal")
-  if (sync) pageLifecycle.on(sync, "click", withAsyncButton(sync, () => requestSync()))
+  if (sync) pageLifecycle.on(sync, "click", async () => {
+    if (sync.disabled) return
+    sync.disabled = true
+    sync.setAttribute("aria-busy", "true")
+    try { await requestSync() } finally {
+      sync.removeAttribute("aria-busy")
+      sync.disabled = sync.dataset.inbound !== "true"
+    }
+  })
   // ───── Todo toggle label ─────
   const todoEnabledCb = byId("todo-enabled")
   if (todoEnabledCb) {
@@ -336,7 +357,7 @@ type Source = { bindingId: string, generation: number, entityId: string, source:
   syncIntervalMs: number, lastSuccessAt: number | null, committed: number | null, lastSyncError: string | null }
 type CalendarStatus = {
   calendars: { entity_id: string, friendly_name: string, state?: string }[]
-  destinations?: { id: string, generation: number, label: string }[]
+  destinations?: { id: string, generation: number, label: string, approvedIntervalMs?: number | null }[]
   sync?: { entities: Source[] }
 }
 
@@ -363,26 +384,59 @@ async function requestSync(source?: Source) {
   await refreshCalendars()
 }
 
+const pendingCalendarSettings = new WeakMap<HTMLElement, Record<string, unknown>>()
+let statusRequestId = 0
+
 async function refreshCalendars() {
-  const res = await fetch("/api/integrations/calendar/status", {
-    headers: settingsWriteHeaders("calendar_sync_enabled"), signal: pageLifecycle.signal,
-  })
-  if (!res.ok) throw new Error("Calendar status unavailable")
-  const data = await res.json() as CalendarStatus
-  const sources = data.sync?.entities ?? []
+  const requestId = ++statusRequestId
+  const signal = pageLifecycle.signal
   const list = byId("cal-sources")!
+  const stale = byId("cal-stale")!
+  const sync = byId<HTMLButtonElement>("test-cal")!
+  const imports = byId("caldav-destinations")!
+  try {
+    const res = await fetch("/api/integrations/calendar/status", {
+      headers: settingsWriteHeaders("calendar_sync_enabled"), signal,
+    })
+    if (!res.ok) throw new Error("Calendar status unavailable")
+    const data = await res.json() as CalendarStatus
+    if (signal.aborted || requestId !== statusRequestId) return
+    const settings = pendingCalendarSettings.get(list)
+    if (settings) {
+      hydrateCalendarStatus(settings, data.calendars)
+      pendingCalendarSettings.delete(list)
+    }
+    renderCalendarStatus(data, list, sync, imports)
+    stale.hidden = true
+    imports.hidden = false
+  } catch {
+    if (signal.aborted || requestId !== statusRequestId) return
+    stale.hidden = false
+    imports.hidden = true
+    list.replaceChildren()
+    const badge = byId("cal-status")!
+    badge.textContent = list.dataset.unavailable!
+    badge.className = "badge badge-pending"
+    sync.dataset.inbound = "false"
+    sync.disabled = true
+  }
+}
+
+function renderCalendarStatus(data: CalendarStatus, list: HTMLElement, sync: HTMLButtonElement, imports: HTMLElement) {
+  const sources = data.sync?.entities ?? []
   const labels = list.dataset
   const badge = byId("cal-status")!
   badge.textContent = `${sources.length} ${labels.active}`
   badge.className = sources.length ? "badge badge-active" : "badge badge-pending"
-  byId<HTMLButtonElement>("test-cal")!.disabled = !sources.some(source => source.syncMode !== "export")
+  sync.dataset.inbound = String(sources.some(source => source.syncMode !== "export"))
+  sync.disabled = sync.hasAttribute("aria-busy") || sync.dataset.inbound !== "true"
   const destinations = data.destinations ?? []
   const destinationLabel = (label = "") => [currentTaskApiContext()?.boardName, label].filter(Boolean).join(" · ")
   list.replaceChildren(...sources.map(source => {
     const name = source.source === "caldav" ? "CalDAV · " + destinationLabel(destinations.find(item => item.id === source.bindingId)?.label)
       : data.calendars.find(item => item.entity_id === source.entityId)?.friendly_name ?? source.entityId
     const row = domEl("div", "integration-action-row")
-    const frequency = source.syncMode === "export" ? "Export" : source.syncIntervalMs ? source.syncIntervalMs / 60000 + " min" : labels.manual
+    const frequency = source.syncMode === "export" ? labels.export : source.syncIntervalMs ? source.syncIntervalMs / 60000 + " min" : labels.manual
     row.append(domEl("strong", "", name), domEl("small", "", [
       frequency, source.lastSuccessAt && labels.latest + " " + new Date(source.lastSuccessAt).toLocaleString(),
       source.committed != null && `${source.committed} ${labels.committed}`, source.lastSyncError && labels.failed,
@@ -396,21 +450,33 @@ async function refreshCalendars() {
     }
     return row
   }))
-  const imports = byId("caldav-destinations")!
-  imports.replaceChildren()
-  for (const { id, generation, label } of destinations) {
+  // Keep the live controls and their drafts until this destination's approval changes.
+  const prior = new Map(Array.from(imports.querySelectorAll("fieldset"), field => [field.dataset.key, field]))
+  for (const [index, { id, generation, label, approvedIntervalMs }] of destinations.entries()) {
+    const key = JSON.stringify([id, generation])
+    const source = sources.find(item => item.bindingId === id && item.generation === generation)
+    const interval = approvedIntervalMs === undefined ? source?.syncIntervalMs : approvedIntervalMs
+    const previous = prior.get(key)
+    if (previous) {
+      prior.delete(key)
+      previous.querySelector("legend")!.textContent = destinationLabel(label) || "CalDAV"
+      previous.querySelector<HTMLElement>("[data-unregistered]")!.hidden = interval == null || !!source
+      previous.querySelector<HTMLButtonElement>("[data-action=disable]")!.hidden = interval == null
+      continue
+    }
     const copy = byId<HTMLTemplateElement>("caldav-import")!.content.cloneNode(true) as DocumentFragment
     const field = copy.querySelector("fieldset")!
+    field.dataset.key = key
+    field.querySelector<HTMLElement>("[data-unregistered]")!.hidden = interval == null || !!source
     field.querySelector("legend")!.textContent = destinationLabel(label) || "CalDAV"
-    const panel = field.querySelector<HTMLElement>("[hidden]")!
+    const panel = field.querySelector<HTMLElement>("div[hidden]")!
     const choices = panel.querySelector("div")!
     const status = field.querySelector("small")!
     const select = field.querySelector("select")!
-    const source = sources.find(item => item.bindingId === id)
-    select.value = String(source?.syncIntervalMs ?? 0)
+    setCalendarInterval(select, interval ?? 0)
     for (const button of field.querySelectorAll("button")) {
       const action = button.dataset.action!
-      button.hidden = action === "disable" && !source
+      button.hidden = action === "disable" && interval == null
       pageLifecycle.on(button, "click", withAsyncButton(button, async () => {
         const collections = Array.from(choices.querySelectorAll<HTMLInputElement>("input:checked"), item => item.value)
         if (action === "enable" && !collections.length) {
@@ -419,12 +485,13 @@ async function refreshCalendars() {
         }
         const data = await calendarRequest(action, { binding_id: id, generation, collections, interval_ms: Number(select.value) })
         if (action !== "discover") {
-          await refreshCalendars()
+          field.disabled = true
           showToast("settings.calendar_saved")
+          await refreshCalendars()
           return
         }
         panel.hidden = !data.collections.length
-        status.textContent = panel.hidden ? status.dataset.empty! : ""
+        status.textContent = data.unsupportedCollections > 0 ? status.dataset.unsupported! : panel.hidden ? status.dataset.empty! : ""
         choices.replaceChildren()
         for (const item of data.collections) {
           const option = domEl("label", "form-label")
@@ -437,76 +504,82 @@ async function refreshCalendars() {
         }
       }, { onError: error => { status.textContent = String(error) } }))
     }
-    imports.append(copy)
+    imports.insertBefore(copy, imports.children[index] ?? null)
   }
-  return data.calendars
+  for (const field of prior.values()) field.remove()
 }
 
-async function hydrateCalendarStatus(s: Record<string, unknown>) {
-  const statusEl = byId("cal-status")
+function setCalendarInterval(select: HTMLSelectElement, interval: number) {
+  if (!Number.isSafeInteger(interval) || interval < 0) return
+  const value = String(interval)
+  if (!Array.from(select.options).some(option => option.value === value)) {
+    select.add(new Option(interval % 60000 ? interval / 1000 + " s" : interval / 60000 + " min", value))
+  }
+  select.value = value
+}
+
+const haInputs = "#cal-add-manual,#cal-sync-direction,#cal-write-back,#cal-write-ticket-details,#cal-sync-interval,#cal-manual-push"
+
+function hydrateCalendarStatus(s: Record<string, unknown>, calendars: CalendarStatus["calendars"]) {
   const entitiesList = byId("cal-entities-list")
   const entitiesContainer = byId("cal-entities-container")
-  try {
-    const calendars = await refreshCalendars()
-    let savedEntities: string[] = []
-    const raw = s.calendar_entities ?? s.calendar_entity ?? s.cal_entity
-    if (Array.isArray(raw)) savedEntities = raw as string[]
-    else if (typeof raw === "string") {
-      try { const parsed = JSON.parse(raw); savedEntities = Array.isArray(parsed) ? parsed : [] }
-      catch { savedEntities = raw ? [raw] : [] }
-    }
-    for (const id of savedEntities) {
-      if (!calendars.some(item => item.entity_id === id)) calendars.push({ entity_id: id, friendly_name: id })
-    }
-    byId<HTMLButtonElement>("save-cal")!.disabled = false
-    if (calendars.length > 0 && entitiesList && entitiesContainer) {
-      entitiesList.style.display = "block"
-      let savedSyncModes: Record<string, string> = {}
-      let savedGlobalMode = "bidirectional"
-      if (s.calendar_sync_modes) { try { const parsed = typeof s.calendar_sync_modes === "string" ? JSON.parse(s.calendar_sync_modes as string) : s.calendar_sync_modes; if (parsed && typeof parsed === "object") savedSyncModes = parsed as Record<string, string> } catch { /* invalid */ } }
-      if (typeof s.calendar_sync_mode === "string") savedGlobalMode = s.calendar_sync_mode
-
-      const dirSelect = byId<HTMLSelectElement>("cal-sync-direction")
-      if (dirSelect && savedGlobalMode) dirSelect.value = savedGlobalMode
-
-      entitiesContainer.replaceChildren(
-        ...calendars.map((c) => {
-          const isEnabled = s.calendar_sync_enabled !== false && s.calendar_sync_enabled !== "false" && savedEntities.includes(c.entity_id)
-          return createEntityToggleCard({
-            entityId: c.entity_id,
-            name: c.friendly_name,
-            stateLabel: c.state === "off" ? "no active event" : c.state ?? "",
-            checked: isEnabled,
-            toggleClass: "cal-entity-toggle",
-            direction: { selected: savedSyncModes[c.entity_id] ?? savedGlobalMode, hidden: !isEnabled },
-          })
-        }),
-      )
-
-      // Global direction cascade
-      const globalDirSel = byId<HTMLSelectElement>("cal-sync-direction")
-      if (globalDirSel) {
-        let previousGlobal = globalDirSel.value
-        pageLifecycle.on(globalDirSel, "change", () => {
-          const newGlobal = globalDirSel.value
-          entitiesContainer.querySelectorAll<HTMLSelectElement>(".cal-direction-select").forEach((sel) => {
-            if (sel.value === previousGlobal) sel.value = newGlobal
-          })
-          previousGlobal = newGlobal
-        })
-      }
-
-      updateCalCountBadge()
-    } else {
-      if (entitiesList) {
-        entitiesList.style.display = "block"
-        const emptyState = byId("cal-no-entities")
-        if (emptyState) emptyState.style.display = "flex"
-      }
-    }
-  } catch {
-    if (statusEl) { statusEl.textContent = "Unavailable"; statusEl.className = "badge badge-pending" }
+  let savedEntities: string[] = []
+  const raw = s.calendar_entities ?? s.calendar_entity ?? s.cal_entity
+  if (Array.isArray(raw)) savedEntities = raw as string[]
+  else if (typeof raw === "string") {
+    try { const parsed = JSON.parse(raw); savedEntities = Array.isArray(parsed) ? parsed : [] }
+    catch { savedEntities = raw ? [raw] : [] }
   }
+  for (const id of savedEntities) {
+    if (!calendars.some(item => item.entity_id === id)) calendars.push({ entity_id: id, friendly_name: id })
+  }
+  if (calendars.length > 0 && entitiesList && entitiesContainer) {
+    entitiesList.style.display = "block"
+    let savedSyncModes: Record<string, string> = {}
+    let savedGlobalMode = "bidirectional"
+    if (s.calendar_sync_modes) { try { const parsed = typeof s.calendar_sync_modes === "string" ? JSON.parse(s.calendar_sync_modes as string) : s.calendar_sync_modes; if (parsed && typeof parsed === "object") savedSyncModes = parsed as Record<string, string> } catch { /* invalid */ } }
+    if (typeof s.calendar_sync_mode === "string") savedGlobalMode = s.calendar_sync_mode
+
+    const dirSelect = byId<HTMLSelectElement>("cal-sync-direction")
+    if (dirSelect && savedGlobalMode) dirSelect.value = savedGlobalMode
+
+    entitiesContainer.replaceChildren(
+      ...calendars.map((c) => {
+        const isEnabled = s.calendar_sync_enabled !== false && s.calendar_sync_enabled !== "false" && savedEntities.includes(c.entity_id)
+        return createEntityToggleCard({
+          entityId: c.entity_id,
+          name: c.friendly_name,
+          stateLabel: c.state === "off" ? "no active event" : c.state ?? "",
+          checked: isEnabled,
+          toggleClass: "cal-entity-toggle",
+          direction: { selected: savedSyncModes[c.entity_id] ?? savedGlobalMode, hidden: !isEnabled },
+        })
+      }),
+    )
+
+    // Global direction cascade
+    const globalDirSel = byId<HTMLSelectElement>("cal-sync-direction")
+    if (globalDirSel) {
+      let previousGlobal = globalDirSel.value
+      pageLifecycle.on(globalDirSel, "change", () => {
+        const newGlobal = globalDirSel.value
+        entitiesContainer.querySelectorAll<HTMLSelectElement>(".cal-direction-select").forEach((sel) => {
+          if (sel.value === previousGlobal) sel.value = newGlobal
+        })
+        previousGlobal = newGlobal
+      })
+    }
+
+    updateCalCountBadge()
+  } else {
+    if (entitiesList) {
+      entitiesList.style.display = "block"
+      const emptyState = byId("cal-no-entities")
+      if (emptyState) emptyState.style.display = "flex"
+    }
+  }
+  byId("integration-calendar-body")!.dataset.haReady = "true"
+  document.querySelectorAll<HTMLInputElement>(haInputs).forEach(item => { item.disabled = false })
 }
 
 // ───── Todo hydration ─────
@@ -597,7 +670,8 @@ export function restoreCalendarTodoSettings(s: Record<string, unknown>): void {
           if (credData.configured) {
             const indicator = byId("caldav-active-indicator")
             if (indicator) indicator.style.display = "block"
-            if (credData.username) byId<HTMLInputElement>("caldav-username")!.value = credData.username
+            const username = byId<HTMLInputElement>("caldav-username")!
+            if (credData.username && !username.value) username.value = credData.username
           }
         }
       } catch { /* optional */ }
@@ -615,7 +689,7 @@ export function restoreCalendarTodoSettings(s: Record<string, unknown>): void {
   }
   if (s.calendar_sync_interval_ms !== undefined && s.calendar_sync_interval_ms !== null) {
     const intervalSel = byId<HTMLSelectElement>("cal-sync-interval")
-    if (intervalSel) intervalSel.value = String(s.calendar_sync_interval_ms)
+    if (intervalSel) setCalendarInterval(intervalSel, Number(s.calendar_sync_interval_ms))
   }
   const manualPushEl = byId<HTMLInputElement>("cal-manual-push")
   const manualPushHint = byId("cal-manual-push-hint")
@@ -658,7 +732,13 @@ export function restoreCalendarTodoSettings(s: Record<string, unknown>): void {
     if (el) { el.textContent = "Active"; el.className = "badge badge-active" }
     window.expandIntegrationCard?.("integration-todo-body")
   }
-  void hydrateCalendarStatus(s)
+  const list = byId("cal-sources")
+  if (list) {
+    pendingCalendarSettings.set(list, s)
+    document.querySelectorAll<HTMLInputElement>(haInputs).forEach(item => { item.disabled = true })
+    byId<HTMLButtonElement>("save-cal")!.disabled = false
+    void refreshCalendars()
+  }
   void hydrateTodoStatus(s)
 
 }

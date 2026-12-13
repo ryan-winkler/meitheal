@@ -27,11 +27,17 @@ const locale = Astro.props.locale || "en"
   </IntegrationCardHeader>
 
   <div class="integration-card__body" id="integration-calendar-body" inert>
+    <div id="cal-stale" class="form-group" hidden>
+      <p class="form-hint" role="status">{t("settings.cal_stale", locale)}</p>
+      <button type="button" class="btn btn-secondary btn-sm" id="cal-retry">{t("settings.cal_retry", locale)}</button>
+    </div>
     <div id="cal-sources" aria-live="polite" class="form-group"
       data-active={t("settings.cal_registered", locale)}
       data-manual={t("settings.cal_sync_manual", locale)}
       data-failed={t("settings.cal_incomplete", locale)}
       data-committed={t("settings.cal_committed", locale)}
+      data-export={t("settings.cal_export_only", locale)}
+      data-unavailable={t("settings.cal_unavailable", locale)}
       data-latest={t("settings.cal_success", locale)}
       data-sync={t("settings.sync_now_btn", locale)}></div>
 
@@ -126,6 +132,7 @@ const locale = Astro.props.locale || "en"
         <template id="caldav-import">
           <fieldset class="form-group form-group--spaced">
             <legend class="form-label"></legend>
+            <p class="form-hint" data-unregistered hidden>{t("settings.caldav_unregistered", locale)}</p>
             <div class="integration-action-row">
               <button type="button" class="btn btn-secondary" data-action="discover">{t("settings.caldav_discover", locale)}</button>
               <button type="button" class="btn btn-ghost" data-action="disable">{t("settings.caldav_pause", locale)}</button>
@@ -144,7 +151,7 @@ const locale = Astro.props.locale || "en"
               </label>
               <button type="button" class="btn btn-primary" data-action="enable">{t("settings.caldav_enable", locale)}</button>
             </div>
-            <small role="status" data-empty={t("settings.caldav_empty", locale)}></small>
+            <small role="status" data-unsupported={t("settings.caldav_unsupported", locale)} data-empty={t("settings.caldav_empty", locale)}></small>
           </fieldset>
         </template>
       </details>

@@ -266,6 +266,8 @@ For a missing source, verify the current Board, destination and permissions. Rev
 4. Interrupt a settings read before the second Board. Verify that its existing import remains active. After a successful refresh, a removed profile or approval must stop the corresponding jobs.
 5. Add an unselected collection with a query string. The approved imports must remain healthy. Remove a selected collection and verify that sync reports the missing calendar.
 
+To check Calendar Settings recovery, build the web app and run `MEITHEAL_TEST_BROWSER=1 pnpm --filter @meitheal/tests test e2e/calendar-settings-recovery.spec.ts`. The browser fixtures interrupt a status read after a successful write. Confirm that **Check status again** reads the latest sources without sending a second write. Check that an approved destination still offers **Pause imports** when startup fails and that a custom frequency survives a refresh.
+
 ### Calendar Sync Loop & Ticket Details Check
 
 Use this after changing `calendar-bridge.ts`, `calendar-event-identity.ts`, `due-date-reminders.ts`, or `cleanup-corrupt-titles.ts`.
