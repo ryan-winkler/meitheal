@@ -2397,7 +2397,7 @@ body.has-docked-inspector #task-detail-panel {
   display: flex;
   flex-direction: column;
 }
-.td-chat-card .chat-bubbles {
+.td-chat-card .chat-bubbles:not([hidden]) {
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -2818,3 +2818,48 @@ body.has-docked-inspector #task-detail-panel {
   }
 }
 
+
+#td-comment-emoji:not([hidden]) {
+  position: absolute;
+  z-index: 250;
+  inset-inline-end: 0;
+  bottom: calc(100% + 6px);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(40px, 1fr));
+  width: min(100%, 256px);
+  max-height: min(136px, 45dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  transform-origin: bottom right;
+}
+#td-comment-emoji button {
+  min-height: 40px;
+  border-radius: var(--radius-sm);
+  font-size: 1.25rem;
+  cursor: pointer;
+}
+#td-comment-emoji button:is(:hover, :focus-visible) {
+  background: var(--bg-hover);
+}
+@media (prefers-reduced-motion: no-preference) {
+  #td-comment-emoji:not([hidden]) {
+    animation: td-emoji-open 130ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+  #td-comment-emoji button:active, .td-chat-tool-btn:active {
+    transform: scale(0.97);
+  }
+}
+@keyframes td-emoji-open {
+  from { opacity: 0; transform: scale(0.97); }
+}
+@container task-inspector (max-width: 480px) {
+  .td-chat-send-btn span { display: none; }
+  .td-chat-send-btn { padding: 0 12px; }
+  .td-chat-tool-btn { width: 40px; height: 40px; }
+  .td-chat-input-addons { padding: 0 2px; }
+}

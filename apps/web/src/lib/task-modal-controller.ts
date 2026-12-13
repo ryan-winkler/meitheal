@@ -33,7 +33,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
         import { pendingChecklistSave, showTaskChecklist } from "@lib/controllers/modal-checklist"
         import { notifyInactivityTaskChanged } from "@lib/inactivity-client"
         import { isActiveParticipantProblem } from "@lib/task-participant-problem"
-        import { mountReactions } from "@lib/controllers/modal-reactions"
+        import { bindCommentEmoji, mountReactions } from "@lib/controllers/modal-reactions"
         import { initModalDeferral } from "@lib/controllers/modal-deferral"
         import { initModalTaskPin } from "@lib/controllers/modal-task-pin"
         import { commentMentionWriteHeaders, readCommentMentionProblem } from "@lib/comment-mention-client"
@@ -286,7 +286,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
         let checklistAbortController: AbortController | null = null
         let queuedDescriptionTransition: (() => void) | undefined
         let currentCommentTarget: string | null = null
-        let commentsReady: Promise<void> = Promise.resolve()
+        let postingComment: AbortSignal | undefined
         let _modalAbortController: AbortController | null = null;
         __signal.addEventListener("abort", () => {
           _modalAbortController?.abort()
@@ -1666,21 +1666,31 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
               tdUpdated.textContent = updated ? `Last updated ${updated}` : "";
             mountTaskChecklist(taskId, t.checklists, modalSignal, typeof t.ticket_key === "string" ? t.ticket_key : undefined)
             const taskReactions = document.getElementById("td-task-reactions")
-            if (taskReactions) {
-              taskReactions.replaceChildren()
-              mountReactions(taskReactions, `/api/tasks/${encodeURIComponent(taskId)}/reactions`, modalSignal, taskId)
+            const refreshDiscussion = (signal: AbortSignal) => {
+              if (taskReactions) {
+                taskReactions.replaceChildren()
+                mountReactions(taskReactions, `/api/tasks/${encodeURIComponent(taskId)}/reactions`, signal, taskId)
+              }
+              const read = async (target: string | null) => {
+                if (commentButton) commentButton.disabled = true
+                await loadComments({ id: taskId, ticket_key: currentTicketKey }, signal, target)
+                if (commentButton && canComment(taskId, signal) && byId("td-retry-comments")?.hidden) commentButton.disabled = false
+              }
+              byId("td-retry-comments")?.addEventListener("click", () => read(null), { signal })
+              void read(signal === modalSignal ? commentTarget : null)
             }
 
             // Load comments for the current task.
             byId("td-comments")?.replaceChildren()
             byId("td-comment-link-status")?.replaceChildren()
             commentError?.setAttribute("hidden", "")
-            if (commentButton) commentButton.disabled = false
+            if (commentInput) commentInput.readOnly = !currentTaskActions.has("edit")
             if (commentInput && commentInput.dataset.taskId !== taskId) {
               commentInput.value = ""
               commentInput.dataset.taskId = taskId
             }
-            commentsReady = loadComments({ id: taskId, ticket_key: currentTicketKey }, modalSignal, commentTarget)
+            postingComment = undefined
+            refreshDiscussion(modalSignal)
 
             // Load attachments (Phase 23)
             loadAttachments(taskId);
@@ -1700,10 +1710,23 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
               if (!description) enterDescEdit(false)
             }
             resizeTitle()
+            let composerSignal: AbortSignal | undefined
             const finishLoadedTask = () => {
               const liveSignal = _modalAbortController?.signal
               if (!liveSignal || liveSignal.aborted || currentTaskId !== taskId || detailGeneration !== loadedGeneration) return
               _isPopulating = false
+              if (commentInput && composerSignal !== liveSignal) {
+                composerSignal = liveSignal
+                if (liveSignal !== modalSignal) {
+                  refreshDiscussion(liveSignal)
+                  if (postingComment && commentError && canComment(taskId, liveSignal)) {
+                    commentError.textContent = commentError.dataset.interrupted ?? ""
+                    commentError.hidden = false
+                  }
+                  postingComment = undefined
+                }
+                bindCommentEmoji(commentInput, liveSignal, () => canComment(taskId, liveSignal))
+              }
               if (descSaveBtn && !pendingDescriptionSave) descSaveBtn.disabled = false
               syncTaskActionControls()
               if (areaField) areaField.disabled = !areaFieldReady
@@ -2681,16 +2704,20 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
             }
           }, { signal: __signal });
 
+        function canComment(taskId: string, signal: AbortSignal) {
+          return !signal.aborted && taskLoaded && !boardWithheld && currentTaskId === taskId && currentTaskActions.has("edit")
+        }
+
         let commentAttempt: { taskId: string, draft: string, key: string } | undefined
         commentButton?.addEventListener("click", async () => {
           const taskId = currentTaskId
           const ticketKey = currentTicketKey
           const signal = _modalAbortController?.signal
-          const initialComments = commentsReady
           const draft = commentInput?.value
-          if (!taskId || !signal || !commentInput || !draft?.trim()) return
+          if (!taskId || !signal || !canComment(taskId, signal) || !commentInput || !draft?.trim()) return
 
           closeTaskReferences()
+          postingComment = signal
           commentButton.disabled = true
           commentError?.setAttribute("hidden", "")
           let participantDenied = false
@@ -2723,7 +2750,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
             if (commentInput.value === draft) commentInput.value = ""
             commentAttempt = undefined
             const { id } = receipt
-            await initialComments
+            postingComment = undefined
             if (!signal.aborted) await loadComments({ id: taskId, ticket_key: ticketKey }, signal, null, id)
           } catch {
             if (!signal.aborted && commentError) {
@@ -2734,7 +2761,10 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
               if ((participantDenied || mentionFailure) && [document.body, commentButton].includes(document.activeElement as HTMLElement)) commentInput.focus()
             }
           } finally {
-            if (!signal.aborted) commentButton.disabled = false
+            if (!signal.aborted) {
+              postingComment = undefined
+              commentButton.disabled = !byId("td-retry-comments")?.hidden
+            }
           }
         }, { signal: __signal })
 

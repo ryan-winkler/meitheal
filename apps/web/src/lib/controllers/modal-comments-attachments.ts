@@ -21,7 +21,7 @@ import { mountReactions } from "./modal-reactions"
 const log = createClientLogger("tasks", "comments-attachments")
 
 function attachCommentManagement(
-  wrapper: HTMLElement, bubble: HTMLElement, body: HTMLElement, content: string, taskLabel: string, taskId: string, url: string, signal: AbortSignal,
+  wrapper: HTMLElement, bubble: HTMLElement, body: HTMLElement, content: string, taskLabel: string, taskId: string, url: string, signal: AbortSignal, draft?: string,
 ): void {
   const template = document.querySelector<HTMLTemplateElement>("#td-comment-management")
   if (!template) return
@@ -49,12 +49,16 @@ function attachCommentManagement(
     edit.focus()
   }
 
-  edit.addEventListener("click", () => {
-    input.value = content
+  function beginEdit(text: string) {
+    input.value = text
     error.textContent = ""
     body.hidden = true
     actions.hidden = true
     form.hidden = false
+  }
+  if (draft !== undefined) beginEdit(draft)
+  edit.addEventListener("click", () => {
+    beginEdit(content)
     input.focus()
   }, { signal })
   cancel.addEventListener("click", endEdit, { signal })
@@ -147,6 +151,12 @@ export async function loadComments(
   const container = document.getElementById("td-comments")
   const status = document.getElementById("td-comment-link-status")
   if (!container) return
+  const retry = document.getElementById("td-retry-comments")
+  const full = postedCommentId === undefined
+  if (full) {
+    container.hidden = true
+    if (retry) retry.hidden = true
+  }
   const taskLabel = container.dataset.taskLabel ?? "Task"
   if (postedCommentId !== undefined && document.getElementById(`td-comment-${postedCommentId}`)) return
   const url = `/api/tasks/${encodeURIComponent(taskId)}/comments`
@@ -159,10 +169,7 @@ export async function loadComments(
 
   try {
     const res = await fetch(url, { signal, cache: "no-store" }) // nosemgrep
-    if (!res.ok) {
-      showLinkStatus(status?.dataset.loadFailed)
-      return
-    }
+    if (!res.ok) throw new Error("Comments unavailable")
     const data = (await res.json()) as {
       comments: Array<{
         id: number
@@ -173,6 +180,7 @@ export async function loadComments(
       }>
     }
     if (signal.aborted) return
+    if (full) container.hidden = false
     const comments = data.comments || []
     if (comments.length === 0 && postedCommentId === undefined) {
       const empty = document.createElement("div")
@@ -182,7 +190,14 @@ export async function loadComments(
       showLinkStatus(status?.dataset.unavailable)
       return
     }
-    container.querySelector(".td-chat-empty")?.remove()
+    const drafts = new Map<string, string>()
+    if (postedCommentId === undefined) {
+      for (const editor of container.querySelectorAll<HTMLTextAreaElement>("[data-comment-editor]:not([hidden]) textarea")) {
+        const id = editor.closest("article")?.id
+        if (id) drafts.set(id, editor.value)
+      }
+      container.replaceChildren()
+    } else container.querySelector(".td-chat-empty")?.remove()
 
     const authorInitials = (name: string): string => {
       const parts = name.trim().split(/\s+/).filter(Boolean)
@@ -240,7 +255,7 @@ export async function loadComments(
       wrapper.setAttribute("aria-label", `${c.author}, ${timestamp}`)
       wrapper.setAttribute("aria-describedby", body.id)
       bubble.append(title, body, footer)
-      if (isMine) attachCommentManagement(wrapper, bubble, body, c.content, taskLabel, taskId, `${url}/${c.id}`, signal)
+      if (isMine) attachCommentManagement(wrapper, bubble, body, c.content, taskLabel, taskId, `${url}/${c.id}`, signal, drafts.get(wrapper.id))
       mountReactions(footer, `${url}/${c.id}/reactions`, signal)
 
       if (isMine) {
@@ -255,6 +270,7 @@ export async function loadComments(
     else showLinkStatus(status?.dataset.unavailable)
   } catch {
     showLinkStatus(status?.dataset.loadFailed)
+    if (!signal.aborted && retry) retry.hidden = false
   }
 }
 
