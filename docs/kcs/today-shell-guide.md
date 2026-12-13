@@ -58,9 +58,19 @@ These anchors stay on the same route, which keeps the page ingress-safe in Home 
 
 When you sign in through Home Assistant, **Work → Due on other Boards** lists open tasks due today or earlier on active named Boards you can access. Today uses the household timezone from Settings and shows the earliest due dates first. Open a task to work in its Board with the permissions you have there. The list shows up to 30 task links and offers **Open Boards** when more are available.
 
+### Plan time for a task
+
+1. Use the clock button **Plan time** on a Today task or open the same action in Task Details. You need permission to edit the task. The first suggestion uses the saved estimate or 30 minutes.
+2. Set the start and duration in the household timezone. Choose **Check for overlaps**. The preview checks other visible work on this Board and the Home Assistant calendars available to you. Review any conflicts and check the coverage before you save. If calendars are unavailable, you can retry or choose **Save without a full check**.
+3. Open **Plan time** again to move the block or choose **Clear time**. If the task changed while you were planning, **Reload task** lets you compare the saved plan with your proposed time.
+
+The plan is visible to people who can read the task. The calendar check stays private. Saving a block leaves the deadline, estimate and Home Assistant calendars unchanged.
+
+A task planned for Tuesday and due on Friday appears on both days. On Tuesday, look in **Work → Planned work**. A promoted, overdue or due task shows its plan on the existing row. A block that ends exactly at midnight ends on the previous day. **Unscheduled** lists work without a deadline or a valid plan.
+
 ### Read the daily counters
 
-**Due Today** and **Carried Fwd** reflect their respective sections. **Remaining** includes both sections and shared favorites. **Completed** counts Household Board tasks marked Complete and last updated on the current date in the household timezone. Open **Pinned tasks** from the sidebar to see your personal pins.
+**Due Today** and **Carried Fwd** reflect their respective sections. **Remaining** counts each task once across these sections, **Promoted** and **Planned work**. **Completed** counts tasks in this view marked Complete and last updated on the current date in the household timezone. Open **Pinned tasks** from the sidebar to see your personal pins.
 
 Task rows label their current status. Custom statuses keep their stored value after a save or reload. Completed project tasks keep a struck-through title and a readable **Done** badge across light and dark themes.
 

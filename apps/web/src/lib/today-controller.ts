@@ -23,6 +23,7 @@
  */
 
 import { createSpriteIconElement, type IconName } from "../generated/icon-registry"
+import { hasPriorityOverlay } from "@lib/layout-shortcuts-controller"
 import { isDisabledCharacterShortcut } from "@lib/single-key-shortcuts"
 import { currentTaskApiContext } from "./task-api"
 import { taskApi } from "./task-api-client"
@@ -56,7 +57,6 @@ import { setupFocusStack } from "./controllers/today-focus-stack"
 import {
   setupMigrationPrompt,
   setupContextGrouping,
-  renderEffortIndicators,
   handleRecurrencePostComplete as _handleRecurrencePostComplete,
   cancelRecurrence as _cancelRecurrence,
 } from "./controllers/today-supplemental"
@@ -117,7 +117,6 @@ export function initTodayPage(options?: Partial<TodayControllerOptions>) {
   setupWipLimit(container)        // G32
   setupAutoRefresh(container)     // G33
   setupEveningReview(container, lm)   // G34
-  renderEffortIndicators(container) // G35
   void hydrateTaskAssignees(container, lm.signal)
   const refreshUnscheduled = setupUnscheduledSection(container, lm, scope => {
     addBatchCheckboxes(scope)
@@ -130,7 +129,6 @@ export function initTodayPage(options?: Partial<TodayControllerOptions>) {
     const list = row.parentElement
     if (!list) return
     addBatchCheckboxes(list)
-    renderEffortIndicators(list)
     void hydrateTaskAssignees(list, lm.signal)
   })
   setupQuickAdd(container, refreshReopened)
@@ -169,7 +167,7 @@ export function initTodayPage(options?: Partial<TodayControllerOptions>) {
 
 // ── Event Delegation ──────────────────────────────────────────────────────
 
-function setupEventDelegation(container: HTMLElement, refreshReopened: (id: string, status: string) => void) {
+function setupEventDelegation(container: HTMLElement, refreshReopened: ReturnType<typeof setupReopenedTodayTasks>) {
   lm.on(container, "click", async (e: Event) => {
     const origin = e.target as HTMLElement
     const target = origin.closest("button") ?? origin
@@ -385,6 +383,12 @@ function setupEventDelegation(container: HTMLElement, refreshReopened: (id: stri
         showToast("common.task_updated")
         closeSnoozePopover()
         const item = document.querySelector(`.tli[data-id="${CSS.escape(id)}"]`) as HTMLElement | null
+        // Moving the deadline can leave the task in Planned work or Promoted.
+        if (item?.querySelector(".tli__planned")) {
+          refreshReopened(id, item.dataset.status ?? "pending", true)
+          container.dispatchEvent(new CustomEvent("meitheal:today-deadline-changed"))
+          return
+        }
         if (item) {
           item.style.opacity = "0"
           item.style.transition = "opacity 0.3s"
@@ -766,7 +770,7 @@ function setupKeyboardNav(container: HTMLElement) {
     const target = e.target
     if (!(target instanceof HTMLElement) || target.closest("input, select, textarea, button, a") || target.isContentEditable) return
 
-    if (isDisabledCharacterShortcut(e.key)) return
+    if (isDisabledCharacterShortcut(e.key) || hasPriorityOverlay()) return
 
     const items = getVisibleTasks()
     switch (e.key) {
@@ -851,6 +855,7 @@ function setupDragReorder(container: HTMLElement) {
   let reorderPending = false
 
   function enable(item: HTMLElement) {
+    if (item.closest("#today-work-blocks-list")) return
     item.setAttribute("draggable", "true")
 
     lm.on(item, "dragstart", (e: Event) => {
@@ -1009,13 +1014,13 @@ function setupReopenedTodayTasks(
   let request: AbortController | undefined
   let refreshNumber = 0
 
-  return (id: string, status: string) => {
+  return (id: string, status: string, movedDeadline = false) => {
     if (!shell) return
     if (isClosedStatus(status)) {
       if (!reopened.delete(id)) return
     } else {
       const row = container.querySelector<HTMLElement>(`.tli[data-id="${CSS.escape(id)}"]`)
-      if (!reopened.has(id) && row && !isClosedStatus(row.dataset.status ?? "")) return
+      if (!movedDeadline && !reopened.has(id) && row && !isClosedStatus(row.dataset.status ?? "")) return
       reopened.add(id)
     }
     request?.abort()
@@ -1083,6 +1088,9 @@ function setupReopenedTodayTasks(
           if (count && refreshedCount !== undefined) count.textContent = refreshedCount
         }
         applyFilters(container)
+        if (movedDeadline && document.activeElement === document.body) {
+          container.querySelector<HTMLElement>(`.tli [data-work-block-task="${CSS.escape(id)}"]`)?.focus()
+        }
       }
       reopened.clear()
     }).catch(() => {
@@ -1147,6 +1155,7 @@ function setupAutoRefresh(container: HTMLElement) {
     }
   }
   lm.on(container, "meitheal:today-status-committed", refreshCounts)
+  lm.on(container, "meitheal:today-deadline-changed", refreshCounts)
   lm.onInterval(refreshCounts, 30_000)
 }
 
