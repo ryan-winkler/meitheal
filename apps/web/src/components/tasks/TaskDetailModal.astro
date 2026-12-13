@@ -20,7 +20,7 @@ const { suppressUrlOpen = false, namedBoard = false } = Astro.props
 const organization = await organizationLabelsFor(Astro)
 const locale = Astro.cookies.get("meitheal-locale")?.value === "ga" ? "ga" : "en"
 const commentEmoji = [
-  ["👍", "thumbs_up"], ["❤️", "heart"], ["🎉", "celebrate"], ["✅", "done"],
+  ["👍", "thumbs_up"], ["❤️", "heart"], ["🎉", "celebrate"], ["✅", "check_mark"],
   ["👀", "eyes"], ["😊", "smile"], ["🙏", "thanks"], ["😂", "laugh"],
   ["🙌", "raised_hands"], ["🛒", "shopping"], ["🏠", "home"], ["⏰", "alarm"],
 ] as const
