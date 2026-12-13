@@ -764,3 +764,9 @@ The browser sends the parent ID, a request key and the original checklist with a
 ### Comment controls after reconnect
 
 Open a disposable task as an editor. Insert an emoji into selected text. Confirm the comment stays in the field and the task reaction count stays the same. Reconnect with the same account. If comments cannot load, check the connection and use the retry control in Comments. Send becomes available after a successful refresh. Check for an existing post before resending an interrupted draft. Verify that a read-only account cannot post.
+
+### Task details and scheduling
+
+Open a Shopping List on a phone. Scroll to Comments and check that Close stays on screen. Under Scheduling, expand **Event details** to add a start, end or location. The section opens automatically on an event or a task with saved event information. Expanding it does not push an event to a calendar. Due and Plan time retain their usual eligibility rules.
+
+In a blank Description, select the writing area to show formatting controls. Use the Visual, Markdown and Preview tabs to change modes. If Preview is empty, choose Visual or Markdown to start typing.

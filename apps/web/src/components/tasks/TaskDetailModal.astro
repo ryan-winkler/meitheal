@@ -332,17 +332,17 @@ try {
                     </select>
                   </div>}
 
-                </div>
-                <div class="grid grid-cols-[100px_minmax(0,1fr)] items-center gap-2 min-w-0 mt-2">
-                  <label for="td-task-kind" class="text-xs text-text-secondary font-medium truncate">Kind</label>
-                  <select id="td-task-kind" class="form-select py-1.5 px-2 bg-bg-card hover:bg-bg-hover border border-border cursor-pointer transition-colors focus:ring-1 focus:ring-accent font-medium text-text-primary w-full min-w-0">
-                    <option value="standard_action">Task</option>
-                    <option value="calendar_event">Event</option>
-                    <option value="shopping_item">Shopping List</option>
-                    <option value="checklist">Checklist</option>
-                    <option value="quick_capture">Quick Capture</option>
-                    <option value="routine_instance" disabled hidden>Routine</option>
-                  </select>
+                  <div class="grid grid-cols-[100px_minmax(0,1fr)] items-center gap-2 min-w-0">
+                    <label for="td-task-kind" class="text-xs text-text-secondary font-medium truncate">Kind</label>
+                    <select id="td-task-kind" class="form-select py-1.5 px-2 bg-bg-card hover:bg-bg-hover border border-border cursor-pointer transition-colors focus:ring-1 focus:ring-accent font-medium text-text-primary w-full min-w-0">
+                      <option value="standard_action">Task</option>
+                      <option value="calendar_event">Event</option>
+                      <option value="shopping_item">Shopping List</option>
+                      <option value="checklist">Checklist</option>
+                      <option value="quick_capture">Quick Capture</option>
+                      <option value="routine_instance" disabled hidden>Routine</option>
+                    </select>
+                  </div>
                 </div>
               </TaskDetailSection>
 
@@ -408,34 +408,33 @@ try {
                 </div>
 
                     <p id="td-routine-date-hint" class="text-xs text-text-secondary" hidden>A generated Routine task keeps its original date.</p>
-                    <div id="td-event-schedule" class="td-event-schedule hidden">
-                      <div class="flex items-center justify-between gap-2">
-                        <span class="text-xs font-medium text-text-secondary flex items-center gap-1.5">
-                          <Icon name="calendar-event" size={13} sprite={true} />
-                          Event Schedule
-                        </span>
-                        <label class="inline-flex items-center gap-1.5 text-xs text-text-secondary cursor-pointer">
-                          <input type="checkbox" id="td-event-all-day" class="form-checkbox h-4 w-4 rounded border-border" />
-                          <span>All day</span>
-                        </label>
-                      </div>
-                      <div class="td-event-row">
-                        <label for="td-start-date" class="text-xs text-text-secondary">Start</label>
-                        <input id="td-start-date" type="datetime-local" step="any" class="form-input text-xs py-1.5" />
-                      </div>
-                      <div class="td-event-row">
-                        <label for="td-end-date" class="text-xs text-text-secondary">End</label>
-                        <input id="td-end-date" type="datetime-local" step="any" class="form-input text-xs py-1.5" />
-                      </div>
-                      <div class="td-event-row">
-                        <label for="td-event-location" class="text-xs text-text-secondary flex items-center gap-1">
-                          <Icon name="map-pin" size={13} sprite={true} />
-                          <span>Location</span>
-                        </label>
-                        <input id="td-event-location" type="text" placeholder="Add location..." maxlength="240" class="form-input text-xs py-1.5" />
-                      </div>
-                      <p id="td-event-date-error" class="text-xs text-danger" role="alert" hidden>End time must be after start time.</p>
-                    </div>
+                <details id="td-event-schedule" class="td-event-schedule">
+                  <summary>
+                    <Icon name="calendar-event" size={16} sprite />
+                    {t("task_modal.event_details", locale)}
+                    <Icon name="chevron-down" size={16} sprite />
+                  </summary>
+                  <label class="inline-flex items-center gap-1.5 text-xs text-text-secondary cursor-pointer">
+                    <input type="checkbox" id="td-event-all-day" class="form-checkbox h-4 w-4 rounded border-border" />
+                    <span>{t("task_modal.event_day", locale)}</span>
+                  </label>
+                  <div class="td-event-row">
+                    <label for="td-start-date" class="text-xs text-text-secondary">{t("task_modal.detail_event_start", locale)}</label>
+                    <input id="td-start-date" type="datetime-local" step="any" class="form-input text-xs py-1.5" />
+                  </div>
+                  <div class="td-event-row">
+                    <label for="td-end-date" class="text-xs text-text-secondary">{t("task_modal.detail_event_end", locale)}</label>
+                    <input id="td-end-date" type="datetime-local" step="any" class="form-input text-xs py-1.5" />
+                  </div>
+                  <div class="td-event-row">
+                    <label for="td-event-location" class="text-xs text-text-secondary flex items-center gap-1">
+                      <Icon name="map-pin" size={13} sprite={true} />
+                      <span>{t("task_modal.detail_event_location", locale)}</span>
+                    </label>
+                    <input id="td-event-location" type="text" placeholder={t("task_modal.add_location", locale)} maxlength="240" class="form-input text-xs py-1.5" />
+                  </div>
+                  <p id="td-event-date-error" class="text-xs text-danger" role="alert" hidden>{t("task_modal.event_order", locale)}</p>
+                </details>
               </TaskDetailSection>
 
             <TaskDetailSection name="metadata">
@@ -445,7 +444,7 @@ try {
                     <div class="flex items-center justify-between mb-2">
                       <label for="td-label-input" class="text-xs text-text-secondary font-medium">Labels</label>
                     </div>
-                    <div id="td-labels" class="flex flex-wrap gap-1.5 mb-2 min-h-[24px]"></div>
+                    <div id="td-labels" class="flex flex-wrap gap-1.5 mb-2 empty:hidden"></div>
                     <input id="td-label-input" class="form-input text-xs py-1.5 bg-bg-card border border-border hover:border-border-focus w-full transition-colors" placeholder="Add label (press enter)..." autocomplete="off" />
                   </div>
 
@@ -747,14 +746,24 @@ try {
 
 <style is:inline>
   .td-event-schedule {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    margin-top: 8px;
-    padding-top: 8px;
+    margin-top: 12px;
     border-top: 1px solid var(--border);
   }
+  .td-event-schedule > summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    cursor: pointer;
+    font-size: .875rem;
+    font-weight: 600;
+    list-style: none;
+  }
+  .td-event-schedule > summary::-webkit-details-marker { display: none; }
+  .td-event-schedule > summary svg:last-child { margin-inline-start: auto; }
+  .td-event-schedule[open] > summary svg:last-child { transform: rotate(180deg); }
   .td-event-row {
+    margin-top: 8px;
     display: grid;
     grid-template-columns: 100px minmax(0, 1fr);
     align-items: center;

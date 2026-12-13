@@ -105,3 +105,9 @@ This file is the canonical design-engineering specification and `learn-taste` le
 - **Before** The composer smile button toggled task reactions, and the same click dismissed the panel.
 - **After** The picker sits beside the draft. It inserts at the caret and returns focus to the text field. Each reaction stays with the item it changes.
 - **Why** A person can add an emoji while writing without publishing anything or losing their place.
+
+### Task details on phones and larger screens
+
+- **Before** A second scroll container could move Close out of reach. An empty label list reserved a row and ordinary tasks showed a blank event form.
+- **After** Only the reading column scrolls. Kind shares the properties grid. An empty description starts short, with mode controls visible. Event details opens for saved dates, a location or an event.
+- **Why** Keep the title, shopping list and due date easy to find. Leave room for full dates and assignments on a narrow phone.

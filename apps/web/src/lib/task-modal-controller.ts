@@ -1424,9 +1424,6 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
             byId("td-routine-date-hint")?.toggleAttribute("hidden", !dueInput.disabled)
             const startRaw = String(t.start_date ?? "");
             const endRaw = String(t.end_date ?? "");
-            const isEventSchedule = taskKind === "calendar_event" || Boolean(startRaw) || Boolean(endRaw);
-            const eventScheduleEl = byId("td-event-schedule");
-            eventScheduleEl?.classList.toggle("hidden", !isEventSchedule);
             const allDayEl = byId("td-event-all-day") as HTMLInputElement | null;
             const isAllDay = Boolean((startRaw && !startRaw.includes("T")) || (endRaw && !endRaw.includes("T")));
             if (allDayEl) allDayEl.checked = isAllDay;
@@ -1634,6 +1631,8 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
               const savedLoc = cfApi.getStructuredField("location");
               eventLocationEl.value = typeof savedLoc === "string" ? savedLoc : "";
             }
+
+            syncEventDisclosure(taskKind)
 
             // Pre-populate settings-defined fields that aren't already on this task
             for (const sf of _settingsFields) {
@@ -2008,7 +2007,17 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
           }
         }
 
+        function syncEventDisclosure(kind: string) {
+          const schedule = document.querySelector<HTMLDetailsElement>("#td-event-schedule")
+          if (!schedule) return
+          schedule.open = kind === "calendar_event" || [...schedule.querySelectorAll("input")].some(
+            input => input.type !== "checkbox" && (input.value || input.validity.badInput),
+          )
+        }
+
+        descEditContainer?.addEventListener("focusin", () => descEditContainer.removeAttribute("data-compact"), { signal: __signal })
         function enterDescEdit(focus = true) {
+          descEditContainer?.toggleAttribute("data-compact", !focus && !tdDescription.value)
           _descOriginalValue = tdDescription?.value ?? "";
           descEditContainer?.classList.remove("hidden");
           descView?.classList.add("hidden");
@@ -2227,12 +2236,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
             const tt = (byId("td-task-type") as HTMLSelectElement | null)?.value || "task"
             const typeIconEl = byId("td-type-icon")
             if (typeIconEl) typeIconEl.replaceChildren(createTypeIconElement(tt, 16, nextKind))
-            const startVal = (byId("td-start-date") as HTMLInputElement | null)?.value ?? ""
-            const endVal = (byId("td-end-date") as HTMLInputElement | null)?.value ?? ""
-            byId("td-event-schedule")?.classList.toggle(
-              "hidden",
-              nextKind !== "calendar_event" && !startVal && !endVal,
-            )
+            syncEventDisclosure(nextKind)
             sections.dataset.taskKind = nextKind
             updateSectionOrder()
             void saveTaskField("task_kind", nextKind)
