@@ -398,7 +398,8 @@ pageLifecycle.onPageLoad(signal => {
   }, { signal })
   for (const type of ["meitheal:board-hidden", "meitheal:board-revoked"]) {
     document.addEventListener(type, () => {
-      refreshAfterDetail = false
+      // A verified return can resume the same inspector after a pause.
+      if (type === "meitheal:board-revoked") refreshAfterDetail = false
       if (session) session.refresh = undefined
       if (dialog.open) dialog.close()
     }, { signal })

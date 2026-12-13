@@ -64,6 +64,12 @@ export async function openQuickAdd(trigger: HTMLElement | undefined, signal: Abo
     if (active.aborted || withheld || inspecting || !sameTaskApiContext(context, currentTaskApiContext())) return
     await openTablerModal(modal, trigger)
     if (withheld) return closeTablerModal(modal)
+    // A docked inspector leaves page controls accessible while it loads.
+    // Wait for a competing Tabler dialog to release focus before returning.
+    if (!modal.classList.contains("show")) {
+      document.addEventListener("meitheal:overlay-closed", restore, { once: true, signal: active })
+      return
+    }
     if (selectionRange) input.setSelectionRange(...selectionRange)
     selectionRange = undefined
   }

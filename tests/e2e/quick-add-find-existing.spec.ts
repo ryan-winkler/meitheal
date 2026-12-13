@@ -246,6 +246,10 @@ test("Plan time on Today waits for the draft to close before refreshing", async 
   await page.locator("#work-block-check").click()
   await page.locator("#work-block-save").click()
   await expect(page.locator("#td-work-block-status")).toContainText("17:00–17:30")
+  await page.evaluate(() => window.dispatchEvent(new Event("meitheal:work-access-stale")))
+  await expect(draft).toBeHidden()
+  await page.getByRole("button", { name: "Retry verification" }).click()
+  await expect(page.locator("#td-title")).toHaveValue(title)
   await page.locator("#td-close").click()
   await expect(draft).toBeFocused()
   await expect(draft).toHaveValue(title)
@@ -253,4 +257,39 @@ test("Plan time on Today waits for the draft to close before refreshing", async 
   await draft.press("Escape")
   await reload
   await expect(page.locator("#today-work")).toBeAttached()
+})
+
+test("failed docked inspection waits for Customize dashboard to close", async ({ household, request, page }) => {
+  await page.setViewportSize({ width: 1680, height: 980 })
+  const title = "Measure the desk"
+  const headers = await currentBoardWriteHeaders(request, "household", { origin: household.origin })
+  const created = await request.post("/api/tasks", { headers, data: { title } })
+  expect(created.status()).toBe(201)
+  const { id } = await created.json()
+  const { draft, find } = await startDraft(page)
+  await draft.fill(title)
+  await draft.evaluate((el: HTMLInputElement) => el.setSelectionRange(3, 3))
+  const release = deferred<void>()
+  const started = deferred<void>()
+  await page.route("**/api/tasks/" + id, async route => {
+    started.resolve()
+    await release.promise
+    await route.fulfill({ status: 500 })
+  })
+  const editor = page.getByRole("dialog", { name: "Customize dashboard" })
+  try {
+    await find.click()
+    await page.locator("#search-hub-results").getByRole("option").click()
+    await started.promise
+    await page.getByRole("button", { name: "Customize dashboard" }).click()
+    await expect(editor).toBeVisible()
+  } finally {
+    release.resolve()
+  }
+  await expect(page.locator("#task-detail-overlay")).not.toHaveClass(/active/)
+  await expect(draft).toBeHidden()
+  await editor.press("Escape")
+  await expect(draft).toBeFocused()
+  await expect(draft).toHaveValue(title)
+  expect(await draft.evaluate((el: HTMLInputElement) => el.selectionStart)).toBe(3)
 })
