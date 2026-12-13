@@ -103,6 +103,15 @@ pageLifecycle.onPageLoad(signal => {
         throw new Error("Invalid Deferred response")
       }
       if (!apply()) return
+      // An Area can disappear while this queue is open. Refresh the
+      // destinations and count without replacing focused tab links.
+      const tabs = doc.querySelectorAll<HTMLAnchorElement>(".work-queue-tabs a")
+      ui.root.querySelectorAll<HTMLAnchorElement>(".work-queue-tabs a").forEach((tab, index) => {
+        const updated = tabs[index]
+        if (!updated) return
+        tab.setAttribute("href", updated.getAttribute("href")!)
+        if (tab.hasAttribute("aria-current")) tab.replaceChildren(...updated.childNodes)
+      })
       ui.content.replaceChildren(fragment.content.cloneNode(true))
       visible = true
       showStatus(notice ?? "")

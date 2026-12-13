@@ -163,7 +163,7 @@ test("Deferred preserves the Board Area and can widen to all Areas", async ({ pa
   await expect(page.locator(`[data-deferred-card="${local.id}"]`)).toBeVisible()
   await expect(page.locator(`[data-deferred-card="${elsewhere.id}"]`)).toHaveCount(0)
   await expect(page.locator("[data-deferred-count]")).toContainText("1 deferred task")
-  await expect(page.getByRole("navigation", { name: "Task lifecycle views" }).getByRole("link", { name: "Back to Tasks" })).toHaveAttribute("href", `/tasks?area=${areaId}#kanban`)
+  await expect(page.getByRole("navigation", { name: "Task lifecycle views" }).getByRole("link", { name: "Back to Tasks" })).toHaveAttribute("href", `/boards/household?area=${areaId}#kanban`)
   await expect(page.getByRole("link", { name: "Reload Deferred" })).toBeHidden()
 
   await areaFilter.selectOption({ label: "All areas" })
@@ -172,9 +172,25 @@ test("Deferred preserves the Board Area and can widen to all Areas", async ({ pa
   await expect(page.locator(`[data-deferred-card="${elsewhere.id}"]`)).toBeVisible()
   await expect(page.locator(`[data-deferred-card="${local.id}"]`)).toBeVisible()
   await page.getByRole("navigation", { name: "Task lifecycle views" }).getByRole("link", { name: "Back to Tasks" }).click()
-  await expect(page).toHaveURL(/\/tasks\?area=#kanban$/)
+  await expect(page).toHaveURL(/\/boards\/household\?area=#kanban$/)
 
   for (const task of [local, elsewhere]) await request.delete(`/api/tasks/${task.id}`, { headers: boardHeaders, data: {} })
+})
+
+test("a refreshed queue keeps a removed Area explicit on both return links", async ({ page, request, boardHeaders }) => {
+  const created = await request.post("/api/areas", { headers: boardHeaders, data: { name: "Old workroom" } })
+  expect(created.status()).toBe(201)
+  const { id } = await created.json()
+  await page.goto(`/deferred?board_id=household&area=${id}`)
+  const back = page.getByRole("link", { name: "Back to Tasks" })
+  await expect(back).toHaveCount(2)
+  await expect(back.first()).toHaveAttribute("href", `/boards/household?area=${id}#kanban`)
+  const removed = await request.delete("/api/areas/" + id, { headers: boardHeaders, data: {} })
+  expect(removed.ok(), await removed.text()).toBe(true)
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("meitheal:deferral-reconciled", { detail: { dataOnly: true } })))
+  for (const link of [back.first(), back.last()]) {
+    await expect(link).toHaveAttribute("href", `/tasks?board_id=household&area=${id}#kanban`)
+  }
 })
 
 test("a missing Deferred Area stays visible on the Board until the user widens it", async ({ page, request, boardHeaders }) => {

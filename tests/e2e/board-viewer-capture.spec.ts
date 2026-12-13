@@ -3,7 +3,7 @@ import { expect } from "@playwright/test"
 import { currentBoardWriteHeaders } from "../helpers/current-board-http"
 import { test } from "../scripts/settings-persistence-fixture"
 
-test("viewers can open work but only members with permission can add tasks", async ({ household, request, page }) => {
+test("Board permissions control task creation and lane management separately", async ({ household, request, page }) => {
   const { origin } = household
   const headers = await currentBoardWriteHeaders(request, "household", { origin })
   const created = await request.post("/api/boards", { headers, data: { name: "Garden" } })
@@ -16,12 +16,17 @@ test("viewers can open work but only members with permission can add tasks", asy
     title: "Trim ivy", checklists: [{ text: "Gloves", done: true }, { text: "Compost", done: false }],
   } })
   expect(ticket.status(), await ticket.text()).toBe(201)
-  const grant = async (role: "viewer" | "member") => {
+  const grant = async (role: "viewer" | "member" | "owner") => {
     const response = await request.patch(api, { headers: scoped, data: {
       action: "member", memberId: "fixture-member-two", role, denyCompletion: role === "member",
     } })
     expect(response.status(), await response.text()).toBe(200)
   }
+  const laneControls = page.locator("#manage-lanes-btn, #lane-mgmt")
+  const laneWarnings: string[] = []
+  page.on("console", message => {
+    if (message.text().includes("Lane management panel skipped")) laneWarnings.push(message.text())
+  })
   await grant("viewer")
   await household.context.addCookies([{ name: "feedback-fixture", value: "member-two", url: origin }])
   await page.addInitScript(() => {
@@ -33,6 +38,8 @@ test("viewers can open work but only members with permission can add tasks", asy
   const pinned = page.locator('#sidebar-task-types [data-task-nav-pinned-item="standard"]')
   await page.goto(path)
   await expect(page.locator("#kanban-shell")).toHaveAttribute("data-kanban-booted", "true")
+  await expect(laneControls).toHaveCount(0)
+  await expect(page.locator("#toggle-fields-btn")).toBeVisible()
   await expect(page.locator("#sidebar-rail-new-task")).toBeDisabled()
   await expect(page.locator("#sidebar-task-types [data-task-creation-toggle]")).toBeHidden()
   await expect(pinned).toBeHidden()
@@ -63,6 +70,7 @@ test("viewers can open work but only members with permission can add tasks", asy
 
   await grant("member")
   await page.goto(path + "?view=kanban")
+  await expect(laneControls).toHaveCount(0)
   await expect(page.locator("#sidebar-rail-new-task")).toBeEnabled()
   await expect(page.locator("#sidebar-task-types [data-task-creation-toggle]")).toBeVisible()
   await expect(pinned).toBeVisible()
@@ -89,4 +97,14 @@ test("viewers can open work but only members with permission can add tasks", asy
   await page.goto("/today?board_id=" + id)
   await expect(page.locator("#quick-add-input")).toBeEnabled()
   await expect(page.locator("#clear-completed-btn")).toBeVisible()
+
+  await grant("owner")
+  await page.goto(path + "?view=kanban")
+  await expect(page.locator("#kanban-shell")).toHaveAttribute("data-kanban-booted", "true")
+  const lanes = page.getByRole("button", { name: "Lanes", exact: true })
+  await lanes.press("Enter")
+  await expect(page.locator("#lane-list .lane-item").first()).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(lanes).toBeFocused()
+  expect(laneWarnings).toEqual([])
 })
