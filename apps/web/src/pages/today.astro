@@ -86,7 +86,9 @@ const todayTimeZone = Astro.locals.timezone || "Europe/Dublin"
 const todayDate = new Date()
 const todayIsoDate = calendarToday(todayTimeZone, todayDate)
 const reopening = Astro.url.searchParams.has("todayRefresh")
-const canCompleteRoutine = scopePermits(workScope, { resource: "routine", action: "read" }) && scopePermits(workScope, { resource: "task", action: "complete" }) && scopePermits(workScope, { resource: "task", action: "create" })
+const canCreate = scopePermits(workScope, { resource: "task", action: "create" })
+const canArchive = scopePermits(workScope, { resource: "task", action: "delete" })
+const canCompleteRoutine = canCreate && scopePermits(workScope, { resource: "routine", action: "read" }) && scopePermits(workScope, { resource: "task", action: "complete" })
 
 function focusDueLabel(task: TaskViewItem): string | undefined {
   const scheduled = effectiveTaskScheduledDate(task)
@@ -233,6 +235,7 @@ const completionPercent = todayCompletionPercent(completedTodayCount, remainingC
   ...(dailyStreak !== undefined ? { dailyStreak } : {}),
 }}>
   <UnifiedBar
+    showNewTask={canCreate}
     title="Today"
     titleIcon="today"
     tabs={TODAY_SECTIONS.map((section) => ({
@@ -246,7 +249,7 @@ const completionPercent = todayCompletionPercent(completedTodayCount, remainingC
     slot="custom-header"
   >
     <Fragment slot="actions">
-    {!tasksUnavailable && <button
+    {!tasksUnavailable && canArchive && <button
       type="button"
       class="unified-bar__new-task-btn today-shell__clear-btn"
       id="clear-completed-btn"
@@ -322,7 +325,7 @@ const completionPercent = todayCompletionPercent(completedTodayCount, remainingC
       </div>
 
       )}
-      <div class="card today-shell__capture-card">
+      {canCreate && <div class="card today-shell__capture-card">
         <form id="quick-add-form" class="quick-add-form">
           <label class="sr-only" for="quick-add-input">Add a task for today</label>
           <input
@@ -342,7 +345,7 @@ const completionPercent = todayCompletionPercent(completedTodayCount, remainingC
           id="quick-add-feedback"
           style="display: none; font-size: 11px; color: var(--text-muted); margin-top: 4px; padding-left: 2px;"
         ></div>
-      </div>
+      </div>}
     </section>
 
     {tasksUnavailable ? TODAY_SECTIONS.filter(({ id }) => id === "today-focus" || id === "today-triage").map(({ id, label }) => (
@@ -577,7 +580,7 @@ const completionPercent = todayCompletionPercent(completedTodayCount, remainingC
             <EmptyState
               title={remainingCount === 0 && completedTodayCount > 0 ? "Today’s tasks are complete" : "Nothing due today"}
               icon="check"
-              actionText="Add a task"
+              actionText={canCreate ? "Add a task" : undefined}
               actionEvent="meitheal:new-task"
             />
           </div>
@@ -596,7 +599,7 @@ const completionPercent = todayCompletionPercent(completedTodayCount, remainingC
       <details class="today-completed-tasks" hidden={completedTaskSummaries.length === 0}>
         <summary>Completed today ({completedTodayCount})</summary>
         <p hidden={completedTaskSummaries.length >= completedTodayCount}>
-          Showing {completedTaskSummaries.length} of {completedTodayCount} completions. Archive applies to all {completedTodayCount}.
+          Showing {completedTaskSummaries.length} of {completedTodayCount} completions.{canArchive && ` Archive applies to all ${completedTodayCount}.`}
         </p>
         <ul>
           {completedTaskSummaries.map(task => (
@@ -608,11 +611,11 @@ const completionPercent = todayCompletionPercent(completedTodayCount, remainingC
             </li>
           ))}
         </ul>
-        <div class="today-completed-tasks__actions">
+        {canArchive && <div class="today-completed-tasks__actions">
           <button type="button" class="btn btn-outline" data-today-archive={todayIsoDate}>
             <Icon name="check" size={16} /> Archive completed
           </button>
-        </div>
+        </div>}
       </details>
 
       <div class:list={["today-section", { "today-section--collapsed": !unscheduled }]} id="section-unscheduled" hidden={!unscheduled && unscheduledCount <= 0}>

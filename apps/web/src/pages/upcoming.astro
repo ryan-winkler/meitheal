@@ -1,4 +1,5 @@
 ---
+import { scopePermits } from "@domains/tasks/board-scope"
 import { boardContextHref } from "@lib/board-workspace"
 import { readBoardPagePlacement } from "@lib/board-page-placement"
 import { resolveBoardPageScope, boardScopeResponse } from "@lib/board-http"
@@ -137,6 +138,7 @@ function dayLabelClass(day: DayGroup): string {
 
 <Layout title="Meitheal — Upcoming">
   <UnifiedBar
+    showNewTask={scopePermits(workScope, { resource: "task", action: "create" })}
     title="Upcoming"
     titleIcon="calendar"
     tabs={UPCOMING_SECTIONS.map((section) => ({

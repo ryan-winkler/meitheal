@@ -298,7 +298,8 @@ export function initCalendarPage(signal: AbortSignal): void {
         addBtn.dataset.dayViewAdd = "task"
         addBtn.dataset.date = date
         addBtn.textContent = "+ Add"
-        empty.append(txt, addBtn)
+        empty.append(txt)
+        if (byId("cal-mobile-fab")) empty.append(addBtn)
         streamEl.replaceChildren(empty)
       }
     }).catch(() => {
