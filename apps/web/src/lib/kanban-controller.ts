@@ -333,6 +333,7 @@ export function initKanbanArea(
     const groupSortables: Sortable[] = []
     let mountCardList: ((list: HTMLElement) => void) | undefined
     let dragLifetime: AbortController | undefined
+    let cancelBoardDrag: (() => void) | undefined
     let justDragged = false
     let dragGuardTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -360,6 +361,21 @@ export function initKanbanArea(
       const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches
       void import("sortablejs").then(({ default: Sortable }) => {
         if (__signal.aborted) return
+        // Sortable listens for cancellation on the document, including during its hold delay.
+        // End only this Board's gesture before a second finger can release it as a drop.
+        cancelBoardDrag = () => {
+          const item = Sortable.dragged
+          if (!item || !board.contains(item) || !item.matches(".kanban-card, .swimlane-group")) return
+          document.dispatchEvent(new Event("pointercancel"))
+          if (Sortable.dragged === item) document.dispatchEvent(new Event("touchcancel"))
+        }
+        const contactOptions = { signal: __signal, passive: true }
+        document.addEventListener("pointerdown", event => {
+          if (event.pointerType === "touch" && !event.isPrimary) cancelBoardDrag?.()
+        }, contactOptions)
+        document.addEventListener("touchstart", event => {
+          if (event.touches.length > 1) cancelBoardDrag?.()
+        }, contactOptions)
         const reorderMotion = {
           animation: reducedMotion ? 0 : 150,
           easing: "cubic-bezier(0.23, 1, 0.32, 1)",
@@ -499,7 +515,14 @@ export function initKanbanArea(
             ghostClass: "swimlane-order-ghost",
             chosenClass: "swimlane-order-chosen",
             onStart: event => { event.item.querySelector("details.swimlane-order")?.removeAttribute("open") },
-            onEnd: () => storeSwimlaneOrder(board, list),
+            onEnd: event => {
+              if ((event as Sortable.SortableEvent & { originalEvent?: Event }).originalEvent?.type.endsWith("cancel")) {
+                const siblings = [...list.children].filter(element => element !== event.item)
+                list.insertBefore(event.item, siblings[event.oldIndex ?? 0] ?? null)
+                return
+              }
+              storeSwimlaneOrder(board, list)
+            },
           }))
         }
         board.dataset.sortingReady = "true"
@@ -509,6 +532,7 @@ export function initKanbanArea(
     }
 
     __signal.addEventListener("abort", () => {
+      cancelBoardDrag?.()
       clearTimeout(dragGuardTimer)
       document.body.classList.remove("kanban-dragging")
       setHoveredLane(null)
