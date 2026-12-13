@@ -67,7 +67,7 @@ test("Dashboard ticket links keep keyboard focus in the originating Board widget
     // The local HTTP server’s default Origin blocks assets from this HTTPS ingress.
     await context.setExtraHTTPHeaders({})
     const page = await context.newPage()
-    const dashboard = app + "/?board_id=" + board
+    const dashboard = app + "/?board_id=" + board + "#dashboard-open"
     await page.goto(dashboard)
     await page.waitForFunction(() => typeof window.openTaskDetail === "function")
     const favorite = page.locator("#dashboard-favorites").getByRole("link", { name: new RegExp(title) })
@@ -102,8 +102,10 @@ test("Dashboard ticket links keep keyboard focus in the originating Board widget
       await refresh()
       await expect(link).not.toBeFocused()
       await page.keyboard.press("Escape")
-      await expect(link).toBeFocused()
       await expect(page).toHaveURL(dashboard)
+      // Native fragment restoration can blur the row after popstate.
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      await expect(link).toBeFocused()
       await refresh()
       await expect(link).toBeFocused()
     }

@@ -2738,7 +2738,22 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
         window.addEventListener("popstate", discardSearchDetail, { capture: true, signal: __signal })
         window.addEventListener("hashchange", discardSearchDetail, { capture: true, signal: __signal })
         window.addEventListener("pagehide", discardSearchDetail, { signal: __signal })
-        window.addEventListener("popstate", () => checkTaskLocation(true), { signal: __signal })
+        window.addEventListener("popstate", () => {
+          const returning = ticketClose || tdOverlay.classList.contains("active")
+          checkTaskLocation(true)
+          const origin = document.activeElement
+          if (!returning || !location.hash || !(origin instanceof HTMLElement) || !origin.closest("#dashboard-shell")) return
+
+          // The browser can clear the restored row focus when it scrolls to the fragment.
+          const generation = detailGeneration
+          const href = location.href
+          requestAnimationFrame(() => {
+            if (__signal.aborted || boardRevoked || boardWithheld || generation !== detailGeneration ||
+                location.href !== href || document.activeElement !== document.body || tdOverlay.classList.contains("active")) return
+            const target = origin.hasAttribute("data-dashboard-task") ? dashboardTaskFocus(origin) : origin
+            target?.focus({ preventScroll: true })
+          })
+        }, { signal: __signal })
         window.addEventListener("meitheal:ticket-history", () => checkTaskLocation(true), { signal: __signal })
         window.addEventListener("hashchange", () => checkTaskLocation(true), { signal: __signal })
         checkTaskLocation()
