@@ -514,6 +514,7 @@ try {
   import { createClientLogger } from "@lib/client-logger";
   import { pageLifecycle } from "@lib/page-lifecycle";
   import { createFocusTrap } from "@lib/focus-trap"
+  import { confirmDialog } from "@lib/confirm-dialog"
   import { privateIngressScope } from "@lib/network-only-worker"
   import { taskDraftText } from "@lib/task-draft-copy"
   import type { connectTaskDrafts } from "@lib/task-draft-controller"
@@ -656,7 +657,8 @@ try {
     let unconfirmedAttempt: string | undefined
     let captureContext: TaskApiContext | null = null
     let pendingContext: TaskApiContext | null = null
-    let boardWithheld = false
+    let boardWithheld = Boolean(document.body.dataset.workPaused)
+    let boardRevoked = false
     let revealCapture = false
     let recoveredTaskId: string | undefined
     let repeatAfterReceipt = false
@@ -1389,10 +1391,10 @@ try {
         cfAddBtn?.setAttribute("aria-expanded", "false")
       }, { signal });
     });
-    let calendarCaptureTask: string | undefined
-    function queueCreatedTask(taskId: string) {
+    let taskToOpen: string | undefined
+    function openCreatedTask(taskId: string) {
       if (document.querySelector("#calendar-shell[data-calendar-ready='true']")) {
-        calendarCaptureTask = taskId
+        openTaskDetailHandoff(taskId)
         return
       }
       const nextLocation = new URL(window.location.href)
@@ -1418,35 +1420,31 @@ try {
         focusTrap.deactivate()
         if (!unconfirmedAttempt || recoveredTaskId) clearCapture()
         captureContinues = Boolean(unconfirmedAttempt)
-        if (calendarCaptureTask) {
-          const taskId = calendarCaptureTask
-          calendarCaptureTask = undefined
-          openTaskDetailHandoff(taskId)
+        if (unconfirmedAttempt) {
+          resumeOriginTaskId = undefined
+          return
         }
-        if (captureNeedsRefresh && !unconfirmedAttempt) {
+        // Keep the page and its URL intact until the last editor closes.
+        const stacked = suspended.pop()
+        if (stacked) {
+          window.openNewTaskModal?.()
+          if (!overlay.classList.contains("active")) return
+          contextDue = stacked.contextDue
+          contextKind = stacked.contextKind
+          contextParent = stacked.parentContext
+          contextPlacement = stacked.snapshot.placement
+          applyParentContext(contextParent)
+          restoreCapture(stacked.snapshot)
+          resumeOriginTaskId = stacked.resumeOriginTaskId
+          titleInput?.focus()
+          return
+        }
+        if (taskToOpen) openCreatedTask(taskToOpen)
+        else if (resumeOriginTaskId) window.openTaskDetail?.(resumeOriginTaskId)
+        taskToOpen = resumeOriginTaskId = undefined
+        if (captureNeedsRefresh) {
           captureNeedsRefresh = false
           document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", { detail: { action: "created" } }))
-        }
-        if (!calendarCaptureTask && !unconfirmedAttempt) {
-          const stacked = suspended.pop()
-          if (stacked) {
-            window.openNewTaskModal?.()
-            if (!overlay.classList.contains("active")) return
-            contextDue = stacked.contextDue
-            contextKind = stacked.contextKind
-            contextParent = stacked.parentContext
-            contextPlacement = stacked.snapshot.placement
-            applyParentContext(contextParent)
-            restoreCapture(stacked.snapshot)
-            resumeOriginTaskId = stacked.resumeOriginTaskId
-            titleInput?.focus()
-          } else if (resumeOriginTaskId) {
-            const originId = resumeOriginTaskId
-            resumeOriginTaskId = undefined
-            window.openTaskDetail?.(originId)
-          }
-        } else {
-          resumeOriginTaskId = undefined
         }
       }
       if (reducedMotion) { finishClose(); return; }
@@ -1468,7 +1466,7 @@ try {
     }, { signal });
 
     document.addEventListener("keydown", (e) => {
-      if (overlay?.classList.contains("active") && !e.defaultPrevented && !e.isComposing) {
+      if (!boardWithheld && overlay?.classList.contains("active") && !e.defaultPrevented && !e.isComposing) {
         if (e.key === "Tab" && submitting) {
           e.preventDefault()
           captureFeedback?.focus()
@@ -1485,7 +1483,7 @@ try {
     }, { signal });
 
     document.addEventListener("meitheal:before-task-refresh", event => {
-      if (captureContinues || submitting) {
+      if (overlay.classList.contains("active") || unconfirmedAttempt) {
         event.preventDefault()
         captureNeedsRefresh = true
       }
@@ -1500,7 +1498,7 @@ try {
       refreshOnRestore = captureNeedsRefresh || submitting
       captureOptionsRequest?.abort()
       captureSession++
-      calendarCaptureTask = undefined
+      taskToOpen = undefined
       submitting = captureContinues = captureNeedsRefresh = draftLoading = false
       drafts?.close()
       overlay.classList.remove("active", "closing")
@@ -1522,6 +1520,19 @@ try {
       captureOptionsRequest?.abort()
       focusTrap.deactivate(false)
     }, { signal })
+    document.addEventListener("meitheal:board-revoked", () => {
+      boardRevoked = boardWithheld = true
+      captureSession++
+      captureOptionsRequest?.abort()
+      drafts?.close()
+      taskToOpen = undefined
+      suspended.length = 0
+      clearCapture()
+      focusTrap.deactivate(false)
+      overlay.remove()
+      overlay.replaceChildren()
+      document.body.style.overflow = ""
+    }, { signal })
     document.addEventListener("meitheal:board-session-updated", () => {
       const current = currentTaskApiContext()
       for (const frozen of [captureContext, pendingContext]) {
@@ -1529,6 +1540,7 @@ try {
       }
     }, { signal })
     document.addEventListener("meitheal:board-verified", () => {
+      if (boardRevoked) return
       boardWithheld = false
       // Verification cancels in-flight reads. A later receipt check needs a live signal.
       if (captureOptionsRequest?.signal.aborted && overlay.classList.contains("active")) {
@@ -2296,7 +2308,7 @@ try {
     }
 
     function canSubmitCapture() {
-      return Boolean(overlay?.matches(".active:not(.closing)")) &&
+      return !boardWithheld && Boolean(overlay?.matches(".active:not(.closing)")) &&
         !draftLoading && canRetryCreate() && (!drafts || drafts.canSubmit())
     }
 
@@ -2326,35 +2338,18 @@ try {
         if (addAnother) prepareNextCapture()
       },
       openTask(receipt) {
-        queueCreatedTask(receipt.taskId)
+        taskToOpen = receipt.taskId
         captureNeedsRefresh = true
         closeNewTaskModal()
       },
     } satisfies Parameters<typeof connectTaskDrafts>[1]
 
     const precommitRejections = new Set([400, 401, 403, 404, 413, 415, 422, 429])
-    async function refreshBoardSession(boardId: string, reqSignal: AbortSignal): Promise<string | null> {
+    async function readErrorPayload(res: Response): Promise<{ message?: string }> {
       try {
-        const res = await fetch(`/api/boards/${encodeURIComponent(boardId)}?view=authority`, { // nosemgrep
-          cache: "no-store",
-          signal: reqSignal,
-        })
-        const refreshed = res.headers.get("x-meitheal-board-session")
-        if (res.ok && refreshed) {
-          const meta = document.querySelector<HTMLMetaElement>('meta[name="meitheal-work-session"]')
-          if (meta) meta.content = refreshed
-          return refreshed
-        }
-      } catch { /* ignore refresh failure and surface 409 message */ }
-      return null
-    }
-
-    async function readErrorPayload(res: Response): Promise<{ errorCode?: string; message?: string }> {
-      try {
-        const data = await res.json() as { errorCode?: unknown; detail?: unknown; error?: unknown } | null
+        const data = await res.json() as { detail?: unknown; error?: unknown } | null
         const rawMsg = typeof data?.detail === "string" ? data.detail : typeof data?.error === "string" ? data.error : undefined
         return {
-          errorCode: typeof data?.errorCode === "string" ? data.errorCode : undefined,
           message: rawMsg?.trim() || undefined,
         }
       } catch {
@@ -2364,42 +2359,27 @@ try {
 
     async function createCapture(payload: Record<string, unknown>, attempt: string | undefined) {
       let response: Response | undefined
-      const reqSignal = AbortSignal.any([signal, ...(captureOptionsRequest ? [captureOptionsRequest.signal] : []), AbortSignal.timeout(30_000)])
-      const sendPost = (ctx: TaskApiContext) => fetch("/api/tasks", {
-        method: "POST",
-        headers: taskApiHeaders(ctx, {
-          "content-type": "application/json",
-          ...(attempt ? { "x-meitheal-capture-attempt": attempt } : {}),
-        }),
-        body: JSON.stringify(payload),
-        redirect: "error",
-        signal: reqSignal,
-      })
+      // Hiding the editor cancels option reads. The submitted write still
+      // needs its reply, including the reason for a rejected save.
+      const reqSignal = AbortSignal.any([signal, AbortSignal.timeout(30_000)])
       try {
         if (!captureContext) return { kind: "rejected" as const, message: "Choose an available Board before capturing." }
-        response = await sendPost(captureContext)
-        if (response.status === 409) {
-          const firstErr = await readErrorPayload(response)
-          if (firstErr.errorCode !== "capture_conflict") {
-            const refreshed = await refreshBoardSession(captureContext.boardId, reqSignal)
-            if (refreshed && refreshed !== captureContext.session && !reqSignal.aborted) {
-              captureContext = { ...captureContext, session: refreshed }
-              response = await sendPost(captureContext)
-            }
-          }
-          if (response.status === 409) {
-            const conflictErr = response.bodyUsed ? firstErr : await readErrorPayload(response)
-            return {
-              kind: "rejected" as const,
-              message: conflictErr.message || (conflictErr.errorCode === "capture_conflict"
-                ? "Capture already submitted. Check its receipt or start a new task."
-                : "This Board session changed. Refresh the page and try again."),
-            }
-          }
-        }
+        response = await fetch("/api/tasks", {
+          method: "POST",
+          headers: taskApiHeaders(captureContext, {
+            "content-type": "application/json",
+            ...(attempt ? { "x-meitheal-capture-attempt": attempt } : {}),
+          }),
+          body: JSON.stringify(payload),
+          redirect: "error",
+          signal: reqSignal,
+        })
+        // A final Board check may return 409 after the write committed.
+        // Keep the original attempt until its receipt confirms the result.
         if (response.status === 201) {
           const created = await response.json()
-          if (typeof created?.id === "string" && created.id.trim()) {
+          if (!boardWithheld && typeof created?.id === "string" && created.id.trim() &&
+            (created.board_id == null || created.board_id === captureContext.boardId)) {
             return { kind: "created" as const, task: created as { id: string; ticket_key?: string; task_kind?: string } }
           }
         }
@@ -2419,7 +2399,7 @@ try {
     }, { signal })
     checkSave?.addEventListener("click", async () => {
       if (recoveredTaskId) {
-        queueCreatedTask(recoveredTaskId)
+        taskToOpen = recoveredTaskId
         closeNewTaskModal()
         return
       }
@@ -2737,7 +2717,7 @@ try {
             unconfirmedAttempt = undefined
             pendingContext = null
             showFieldError(outcome.message ?? form.dataset.saveFailed)
-            if (!captureContinues) showToast(form.dataset.toastError || "Failed to create task", "error")
+            if (!boardWithheld && !captureContinues) showToast(form.dataset.toastError || "Failed to create task", "error")
             fieldError?.focus()
             return
           }
@@ -2775,7 +2755,7 @@ try {
           }
           const afterAction = afterCreateSelect?.value ?? readWorkspacePreferences().afterTaskCreate
           if (created && afterAction === "open" && created.task_kind !== "quick_capture") {
-            queueCreatedTask(created.id)
+            taskToOpen = created.id
           }
           submitting = false
           closeNewTaskModal()
@@ -2874,7 +2854,7 @@ try {
             const ctx = currentTaskApiContext()
             const parentRes = await fetch(`/api/tasks/${encodeURIComponent(prefill.parentId)}`, {
               cache: "no-store",
-              signal,
+              signal: AbortSignal.any([signal, AbortSignal.timeout(7000)]),
               ...(ctx ? { headers: taskApiHeaders(ctx) } : {}),
             })
             if (parentRes.ok) {
@@ -2886,26 +2866,29 @@ try {
                 area_id?: unknown
                 project_id?: unknown
               } | null
-              if (parentData && typeof parentData === "object") {
+              if (parentData?.id === prefill.parentId) {
                 resolvedParent = {
-                  parentId: String(parentData.id ?? prefill.parentId),
+                  parentId: prefill.parentId,
                   parentTitle: typeof parentData.title === "string" && parentData.title.trim()
                     ? parentData.title.trim()
-                    : prefill.parentId.slice(0, 8),
+                    : "Parent task",
                   parentTicketKey: typeof parentData.ticket_key === "string" ? parentData.ticket_key : null,
                   parentType: normalizeEditableTaskType(parentData.task_type),
                   areaId: typeof parentData.area_id === "string" ? parentData.area_id : null,
                   projectId: typeof parentData.project_id === "string" ? parentData.project_id : null,
                 }
               }
-            } else if (!signal.aborted) {
-              showToast("Parent task could not be loaded — opening standalone task", "warning")
             }
-          } catch {
-            if (!signal.aborted) {
-              showToast("Parent task could not be loaded — opening standalone task", "warning")
-            }
-          }
+          } catch { /* Ask before changing the requested relationship. */ }
+        }
+        if (url.searchParams.has("parent_id") && !resolvedParent) {
+          if (document.body.dataset.workPaused || !await confirmDialog({
+            title: "Parent task unavailable",
+            message: "Open this link again to retry, or start a separate task on this Board.",
+            confirmText: "Open without parent",
+            variant: "warning",
+            signal,
+          })) return
         }
         if (signal.aborted) return
         requestAnimationFrame(() => {

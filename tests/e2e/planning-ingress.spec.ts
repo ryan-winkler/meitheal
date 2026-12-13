@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { expect, test } from "@playwright/test"
 import { currentBoardWriteHeaders } from "../helpers/current-board-http"
 import { launchPinBrowser, startCoreFixture } from "../scripts/task-pins-fixture"
-import { deferred } from "./_helpers"
+import { watchIngressValidation } from "./_helpers"
 
 test.skip(process.env.MEITHEAL_TEST_BROWSER !== "1", "Requires a disposable built app")
 
@@ -24,6 +24,7 @@ test("Planning reads the live queue and saves a score inside managed ingress", a
     const context = await browser.newContext({ ignoreHTTPSErrors: true, extraHTTPHeaders: {} })
     await context.addCookies([{ name: "feedback-fixture", value: "member", url: origin }])
     const page = await context.newPage()
+    const validations = watchIngressValidation(context)
     expect((await page.goto(origin + prefix + "/fixture"))?.status()).toBe(200)
     const app = origin + prefix
     const headers = await currentBoardWriteHeaders(context.request, "household", { origin }, app)
@@ -51,6 +52,7 @@ test("Planning reads the live queue and saves a score inside managed ingress", a
     await expect(page.locator("[data-triage-card]")).toHaveCount(0)
     await expect(navigation).toBeHidden()
     await context.setOffline(false)
+    await expect(navigation).toBeVisible()
 
     await page.goto(origin + prefix + "/planning#rice")
     const scoreLink = page.locator(`[data-rice-task="${id}"] a`)
@@ -68,6 +70,7 @@ test("Planning reads the live queue and saves a score inside managed ingress", a
     await expect(page.locator(`[data-rice-task="${id}"] [data-rice-score]`)).toHaveText("0.75")
     await expect(scoreLink).toBeFocused()
     await expect(page).toHaveURL(origin + prefix + "/planning#rice")
+    expect(validations).toEqual([])
   } finally {
     await browser?.close()
     if (child.exitCode === null && child.signalCode === null) {
@@ -84,9 +87,6 @@ test("an interrupted scoring read cannot reload a Home Assistant navigation", as
   const child = startCoreFixture(work)
   child.stdout?.resume()
   child.stderr?.resume()
-  const taskNavigation = deferred<void>()
-  const allowTasks = deferred<void>()
-  const allowValidation = deferred<void>()
   let browser
   try {
     const [fixture] = await once(child, "message", { signal: AbortSignal.timeout(10_000) })
@@ -104,9 +104,9 @@ test("an interrupted scoring read cannot reload a Home Assistant navigation", as
     const { id } = await created.json() as { id: string }
     const page = await context.newPage()
     const matrix = app + "/eisenhower"
-    await page.goto(matrix)
     const matrixDocuments: string[] = []
-    const validationRequests: string[] = []
+    const validationRequests = watchIngressValidation(context)
+    await page.goto(matrix)
     await page.route(url => url.pathname === prefix + "/eisenhower", async route => {
       const outgoing = route.request()
       if (outgoing.headers()["x-meitheal-refresh"] === "1") {
@@ -117,18 +117,6 @@ test("an interrupted scoring read cannot reload a Home Assistant navigation", as
         await route.continue()
       }
     })
-    await page.route(origin + "/api/hassio/ingress/validate_session", async route => {
-      validationRequests.push(route.request().method())
-      await allowValidation.promise
-      await route.fulfill({ status: 200, json: { success: true } }).catch(() => {})
-    })
-    await page.route(url => url.pathname === prefix + "/tasks", async route => {
-      if (route.request().isNavigationRequest()) {
-        taskNavigation.resolve()
-        await allowTasks.promise
-      }
-      await route.continue().catch(() => {})
-    })
     await page.getByRole("button", { name: "Scoring Triage", exact: true }).click()
     await expect(page.locator("#st-task-title")).toHaveText("Ingress scoring fixture")
     await page.locator("#st-num-urgency").fill("4")
@@ -136,21 +124,14 @@ test("an interrupted scoring read cannot reload a Home Assistant navigation", as
     await page.locator("#st-save-btn").click()
     await expect(page.getByText(/Refresh the page to see/)).toBeVisible()
     const tasks = page.getByRole("link", { name: "Tasks", exact: true }).filter({ visible: true }).first()
-    const navigate = tasks.click()
-    void navigate.catch(() => {})
-    await taskNavigation.promise
-    allowValidation.resolve()
-    expect(validationRequests).toEqual([])
-    allowTasks.resolve()
-    await navigate
+    await tasks.click()
     await expect(page).toHaveURL(url => url.pathname === prefix + "/tasks")
     expect(matrixDocuments).toEqual([])
+    expect(validationRequests).toEqual([])
     const persisted = await context.request.get(app + "/api/tasks/" + id)
     expect(persisted.status()).toBe(200)
     expect(await persisted.json()).toMatchObject({ urgency: 4, importance: 5 })
   } finally {
-    allowValidation.resolve()
-    allowTasks.resolve()
     await browser?.close()
     if (child.exitCode === null && child.signalCode === null) {
       const exited = once(child, "exit", { signal: AbortSignal.timeout(3_000) })

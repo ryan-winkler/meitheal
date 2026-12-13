@@ -17,6 +17,121 @@ test("Today uses the configured new task shortcut instead of a second hardcoded 
   await expect(page.locator("#new-task-title-input")).toBeFocused()
 })
 
+test("Today shows a replayed task without replacing the next draft", async ({ household, request, page }) => {
+  const headers = await currentBoardWriteHeaders(request, "household", { origin: household.origin })
+  await page.goto("/today")
+  await expect(page.locator("#new-task-overlay")).toHaveAttribute("data-new-task-controller", "ready")
+  const input = page.locator("#quick-add-input")
+  await input.fill("Measure the shelves")
+  const due = await page.locator("#page-shell").getAttribute("data-today-day")
+  const result = await request.post("/api/tasks", { headers, data: { title: "Collect the boards", due_date: due } })
+  expect(result.status()).toBe(201)
+  const { id } = await result.json()
+  const row = page.locator(`#today-due-list .tli[data-id="${id}"]`)
+  await expect(row).toHaveCount(0)
+  await page.evaluate(() => document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", { detail: { dataOnly: true } })))
+  await expect(row).toBeVisible()
+  await expect(row).toHaveAttribute("draggable", "true")
+  await expect(input).toHaveValue("Measure the shelves")
+  await expect(input).toBeFocused()
+})
+
+test("Today refreshes a partially synced batch once after Board access returns", async ({ household, request, page }) => {
+  const headers = await currentBoardWriteHeaders(request, "household", { origin: household.origin })
+  await page.goto("/today")
+  await expect(page.locator("#new-task-overlay")).toHaveAttribute("data-new-task-controller", "ready")
+  const input = page.locator("#quick-add-input")
+  await input.fill("Keep the next draft")
+  const due = await page.locator("#page-shell").getAttribute("data-today-day")
+  const saved = await request.post("/api/tasks", { headers, data: { title: "Repair the shelf", due_date: due } })
+  expect(saved.status()).toBe(201)
+  const { id } = await saved.json()
+  let reads = 0
+  let writes = 0
+  page.on("request", req => {
+    if (new URL(req.url()).searchParams.has("todayRefresh")) reads++
+    if (req.method() === "POST" && req.url().endsWith("/api/tasks")) writes++
+  })
+  await page.evaluate(() => window.dispatchEvent(new Event("meitheal:ingress-session-expired")))
+  const retry = page.getByRole("button", { name: "Retry verification" })
+  await expect(retry).toBeVisible()
+  await page.evaluate(() => {
+    for (let i = 0; i < 2; i++) document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", { detail: { dataOnly: true } }))
+  })
+  expect(reads).toBe(0)
+  await retry.click()
+  await expect(page.locator(`#today-due-list .tli[data-id="${id}"]`)).toBeVisible()
+  await expect(input).toHaveValue("Keep the next draft")
+  expect(reads).toBe(1)
+  expect(writes).toBe(0)
+})
+
+test("Evening Review counts replayed tasks and snoozes only the ones still open", async ({ household, request, page }) => {
+  const headers = await currentBoardWriteHeaders(request, "household", { origin: household.origin })
+  await page.clock.setFixedTime(await page.evaluate(() => new Date().setHours(19, 0, 0, 0)))
+  await page.goto("/today")
+  await expect(page.locator("#new-task-overlay")).toHaveAttribute("data-new-task-controller", "ready")
+  const banner = page.locator(".evening-review-banner")
+  await expect(banner).toHaveCount(0)
+  const due = await page.locator("#page-shell").getAttribute("data-today-day")
+  async function replay(title: string) {
+    const result = await request.post("/api/tasks", { headers, data: { title, due_date: due } })
+    expect(result.status()).toBe(201)
+    const { id } = await result.json()
+    await page.evaluate(() => document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", { detail: { dataOnly: true } })))
+    await expect(page.locator(`#today-due-list .tli[data-id="${id}"]`)).toBeVisible()
+    return id
+  }
+  const completed = await replay("Buy paint")
+  await expect(banner).toContainText("1 task still open")
+  const pending = await replay("Paint shelves")
+  await expect(banner).toContainText("2 tasks still open")
+  await page.locator(`#today-due-list .tli[data-id="${completed}"] .tli__checkbox`).press("Space")
+  await expect(banner).toContainText("1 task still open")
+  const writes: string[] = []
+  page.on("request", req => {
+    if (req.method() === "PUT" && req.postDataJSON()?.due_date) writes.push(req.url().split("/").pop()!)
+  })
+  await banner.getByRole("button", { name: "Snooze All" }).click()
+  await expect(banner).toHaveCount(0)
+  expect(writes).toEqual([pending])
+})
+
+test("Today replaces a delayed replay snapshot when a task completes", async ({ household, request, page }) => {
+  const headers = await currentBoardWriteHeaders(request, "household", { origin: household.origin })
+  await page.goto("/today")
+  const due = await page.locator("#page-shell").getAttribute("data-today-day")
+  async function create(title: string) {
+    const result = await request.post("/api/tasks", { headers, data: { title, due_date: due } })
+    expect(result.status()).toBe(201)
+    return (await result.json()).id
+  }
+  const completed = await create("Measure shelves")
+  await page.reload()
+  const row = page.locator(`#today-due-list .tli[data-id="${completed}"]`)
+  await expect(row).toHaveAttribute("draggable", "true")
+  const pending = await create("Fit shelves")
+  let release!: () => void
+  const hold = new Promise<void>(resolve => { release = resolve })
+  let ready!: () => void
+  const snapshot = new Promise<void>(resolve => { ready = resolve })
+  await page.route(url => url.searchParams.has("todayRefresh"), async route => {
+    const response = await route.fetch()
+    ready()
+    await hold
+    await route.fulfill({ response })
+  }, { times: 1 })
+  await page.evaluate(() => document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", { detail: { dataOnly: true } })))
+  await snapshot
+  try {
+    await row.locator(".tli__checkbox").press("Space")
+    await expect(page.locator(`#today-due-list .tli[data-id="${pending}"]`)).toBeVisible()
+  } finally {
+    release()
+  }
+  await expect(page.locator(`#today-due-list .tli[data-id="${completed}"]:not(.tli--done)`)).toHaveCount(0)
+})
+
 test("Today keeps the selected Board and placement and protects the next task during a slow save", async ({ household, request, page }) => {
   const headers = await currentBoardWriteHeaders(request, "household", { origin: household.origin })
   const board = await request.post("/api/boards", { headers, data: { name: "Workshop" } })
@@ -101,13 +216,20 @@ for (const surface of ["Dashboard", "Quick Add"] as const) {
       ticket = (await saved.json()).ticket_key
       await route.abort()
     })
-    const check = page.waitForResponse(r => r.url().endsWith("/api/tasks?captureReceipt=1"))
+    let checks = 0
+    await page.route("**/api/tasks?captureReceipt=1", async route => {
+      checks++
+      // Quick Add can navigate as soon as the receipt reaches the browser.
+      const receipt = await route.fetch()
+      expect(receipt.status()).toBe(200)
+      expect((await receipt.json()).ticket_key).toBe(ticket)
+      expect(receipt.headers()["cache-control"]).toContain("no-store")
+      await route.fulfill({ response: receipt })
+    })
     await input.press("Enter")
-    const receipt = await check
-    expect((await receipt.json()).ticket_key).toBe(ticket)
-    expect(receipt.headers()["cache-control"]).toContain("no-store")
     if (dialog) await expect(input).toHaveCount(0)
     else await expect(page.locator("#dashboard-capture-result a")).toContainText(ticket)
+    expect(checks).toBe(1)
     expect(writes).toBe(1)
   })
 }

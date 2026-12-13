@@ -8,7 +8,7 @@
  * verification check paused and avoiding excessive background polling.
  */
 
-export type VerificationPauseReason = "offline" | "timeout" | "server" | "session"
+export type VerificationPauseReason = "offline" | "timeout" | "server" | "session" | "labels"
 
 export interface VerificationBannerCopy {
   title: string
@@ -27,6 +27,11 @@ export function describeVerificationPause(
   statusCode?: number,
 ): VerificationBannerCopy {
   switch (reason) {
+    case "labels":
+      return {
+        title: "Personal labels changed since this page opened.",
+        detail: "Your work stays hidden. Retry verification or refresh to load the current labels. Refreshing discards unsaved changes.",
+      }
     case "offline":
       return {
         title: BOARD_VERIFICATION_HEADLINE,
@@ -38,6 +43,10 @@ export function describeVerificationPause(
         detail: "The verification check timed out while reaching Meitheal or Home Assistant ingress. Retry when your connection stabilizes.",
       }
     case "server":
+      if (statusCode === 429) return {
+        title: BOARD_VERIFICATION_HEADLINE,
+        detail: "Too many requests. Wait a minute before trying again.",
+      }
       return {
         title: BOARD_VERIFICATION_HEADLINE,
         detail: statusCode

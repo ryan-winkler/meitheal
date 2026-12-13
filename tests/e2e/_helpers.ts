@@ -1,4 +1,12 @@
-import { expect, type Page } from "@playwright/test"
+import { expect, type BrowserContext, type Page } from "@playwright/test"
+
+export function watchIngressValidation(context: BrowserContext) {
+  const requests: string[] = []
+  context.on("request", request => {
+    if (new URL(request.url()).pathname.endsWith("/api/hassio/ingress/validate_session")) requests.push(request.method())
+  })
+  return requests
+}
 
 export function shouldSkipBrowserSpecs(): boolean {
   return !process.env.E2E_BASE_URL;

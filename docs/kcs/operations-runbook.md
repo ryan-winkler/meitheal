@@ -26,6 +26,19 @@ Working-tree image builds exclude local `.keys` signing material, `.data` direct
 
 Passkey sign-in is unavailable. The checked-in auth configuration leaves it disabled; there is no registration or authentication verifier to enable. Use the existing Home Assistant ingress or scoped API credential paths. The offline license signature verifier remains separate from sign-in.
 
+### Check recovery during Home Assistant sign-in
+
+Start a network trace before opening the App. Use disposable data in the Home Assistant devcontainer. Repeat in a panel and an installed shortcut on approved hardware. Keep credentials, session paths, proofs and task text out of diagnostic reports.
+
+1. Open a Board task form, then repeat with Quick add and a Project checklist shortcut. Change focus, hide and show the page, reconnect and leave it visible for 15 minutes. Check that Meitheal sends no Supervisor `validate_session` requests. A health response does not establish access.
+2. Compare an App permission denial with an unmarked ingress 401 or 403. The action should report its own permission error. An unmarked denial should hide the editor and show one recovery prompt. Check the response markers on real ingress HEAD requests.
+3. Open Home Assistant separately and return to the original page. Repeat **Retry verification** while the first check is pending. Expect one uncached Board HEAD and matching authority for the original account and Board. Where personal labels were rendered with a proof, also require a matching `/api/organization-labels` HEAD. Withhold either proof, time out or return HTTP 429 and verify that the input stays hidden. Restore access and check text, checklist steps, placement and the last save result.
+4. Confirm there is no automatic page replacement or task submission. Drop a save reply and check its receipt where available. Repeat with a stale access reply after a successful write. Verify that **Check save** still reads the original receipt. Run `offline-resume.spec.ts` with one saved offline task and a second unfinished title. Only the saved entry should sync after verification. Retry an unchanged shortcut entry deliberately. Confirm a single task. Trigger worker sync while access is uncertain and verify the outbox stays pending. Change accounts or remove Board access during verification and confirm the old fields never return.
+
+Run the built App browser cases in `planning-ingress.spec.ts`, `named-board-verification.spec.ts`, `pwa-board-capture.spec.ts`, `organization-labels.spec.ts` and `task-draft-browser.spec.ts`. After an update, save work before reopening old tabs to load the new behavior. Rolling back to a build with session probes restores those requests.
+
+Check `board-workspace-navigation.spec.ts` and `ordinary-sidebar-hierarchy-actions.spec.ts` for interrupted task entry. Save a second task while the first form is open. The first title and Project should return before a page refresh. A shared link with an unavailable parent must request a decision. A sidebar title on the current Board should return only to the same account, Board, Area and Project after verification. Check that the retry uses the original key and that revocation removes the form.
+
 ### Standalone Home Assistant startup
 
 When Home Assistant is unconfigured, startup checks retry at most once every five seconds for the same database, settings revision and environment. Normal settings saves, an environment change or a different database admit a new check immediately. An external database edit is discovered on the next request after that pause. Local due-date reminders start independently; configured connection failures retain the existing next-request retry.

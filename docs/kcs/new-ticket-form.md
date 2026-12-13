@@ -26,6 +26,8 @@ To choose a due date, press Arrow Down in the date field or open the calendar bu
 
 ## Create another task
 
+If you open a second task form while writing a task, finish or close the second form to return to the first. After **Create and add another**, press Escape in the empty form to return. Your first title and Project stay on the original Board. The page waits for you to finish before it reloads. Save a draft before leaving the page.
+
 Check the Board shown under **New Task**, then choose the Area and Project. Open **More create options** next to Create and choose **Create and add another**. For a saved private draft, choose **Publish and add another**. After confirmation the form focuses an empty title and keeps the selected Board, Area and Project.
 
 Press Ctrl+Shift+Enter or ⌘+Shift+Enter for the same action. In the menu, use the arrows, Home or End to move, Enter to choose and Escape to return to the toggle. **Back to board** and **Open created task** set the preference for ordinary creation. Adding another task leaves that preference in place.
@@ -33,6 +35,8 @@ Press Ctrl+Shift+Enter or ⌘+Shift+Enter for the same action. In the menu, use 
 If a creation reply is lost, copy any later edits before choosing **Check save**. When available, this action checks the original submission without creating another task. An unconfirmed check leaves the entries in place. After **Create and add another**, a confirmed save starts the next task if the form is unchanged. Editing the title cancels that automatic reset. If you see **Open task**, apply any copied edits there. After a reload, check the Board before creating another copy.
 
 **Copy prefilled link** builds a template for the selected Board. Anyone with the URL can read the included title, description, tags, priority, due date, work type and identifiers for the parent, Area and Project. Share it only with intended recipients. The copy action omits custom fields. Board permissions still govern access to the editor. Opening the link never submits the task automatically. In Home Assistant the link opens the installed App panel without including the current ingress session.
+
+If the parent in a shared link is unavailable, choose **Cancel** and open the original link again to retry. Choose **Open without parent** only if you want a separate task. Review the title and placement before saving.
 
 ## Form checks
 

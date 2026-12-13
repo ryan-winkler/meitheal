@@ -1,4 +1,4 @@
-import { currentTaskApiContext, taskApiHeaders } from "@lib/task-api"
+import { currentTaskApiContext, taskApiHeaders, verifyOfflineBoard } from "@lib/task-api"
 /**
  * Sync Engine — Background sync for offline operations
  *
@@ -17,6 +17,7 @@ import {
   incrementRetryCount,
   putTask,
   cleanupExpiredSyncOps,
+  type OfflinePartition,
   type PendingSyncOperation,
   type OfflineTask,
 } from "./offline-store"
@@ -38,6 +39,8 @@ export interface SyncResult {
 export interface SyncEventDetail {
   type: "sync-start" | "sync-complete" | "sync-error" | "conflict-resolved"
   result?: SyncResult | undefined
+  deferred?: OfflinePartition
+  interrupted?: boolean
   conflict?: { entityId: string; localUpdatedAt: string; serverUpdatedAt: string } | undefined
   error?: string | undefined
 }
@@ -72,6 +75,14 @@ export async function processSyncQueue(): Promise<SyncResult> {
   const result: SyncResult = { processed: 0, succeeded: 0, failed: 0, conflicts: 0 }
   const partition = currentOfflinePartition()
   if (!partition || !navigator.onLine || syncState === "syncing") return result
+  const run = new AbortController()
+  const { signal } = run
+  const stop = () => run.abort()
+  for (const event of ["meitheal:board-hidden", "meitheal:board-revoked", "astro:before-swap", "visibilitychange"]) {
+    document.addEventListener(event, stop, { signal })
+  }
+  window.addEventListener("pagehide", stop, { signal })
+  window.addEventListener("offline", stop, { signal })
   syncState = "syncing"
   emitSyncEvent({ type: "sync-start" })
   try {
@@ -83,9 +94,15 @@ export async function processSyncQueue(): Promise<SyncResult> {
         emitSyncEvent({ type: "sync-error", error: "An offline edit has no matching original account and Board. It remains saved for review." })
         break
       }
+      if (signal.aborted || document.hidden || !navigator.onLine || !await verifyOfflineBoard(partition.boardId) || signal.aborted) {
+        result.failed++
+        emitSyncEvent({ type: "sync-error", deferred: partition, interrupted: signal.aborted, error: "Verify access to the original Board before syncing. Offline changes remain saved." })
+        break
+      }
       result.processed++
       try {
-        const response = await executeOperation(op)
+        const response = await executeOperation(op, signal)
+        signal.throwIfAborted()
         assertOfflinePartition(partition)
         if (!response.ok) {
           result.failed++
@@ -102,6 +119,7 @@ export async function processSyncQueue(): Promise<SyncResult> {
         }
         if (op.operation !== "delete") {
           const task = await response.json() as Record<string, unknown>
+          signal.throwIfAborted()
           assertOfflinePartition(partition)
           // A write-only acknowledgement is never a full offline task snapshot.
           if (typeof task.title === "string" && typeof task.id === "string") {
@@ -116,10 +134,13 @@ export async function processSyncQueue(): Promise<SyncResult> {
             }, partition)
           }
         }
+        signal.throwIfAborted()
+        assertOfflinePartition(partition)
         await removeSyncOp(op.id, partition)
         result.succeeded++
       } catch {
         result.failed++
+        if (signal.aborted) break
         // An uncertain write is retained with the same operation ID. Never report
         // a conflict as a successful last-write-wins merge or drop an edit.
         assertOfflinePartition(partition)
@@ -129,13 +150,14 @@ export async function processSyncQueue(): Promise<SyncResult> {
       }
     }
   } finally {
+    stop()
     syncState = result.failed ? "error" : "idle"
     emitSyncEvent({ type: "sync-complete", result })
   }
   return result
 }
 
-async function executeOperation(op: PendingSyncOperation): Promise<Response> {
+async function executeOperation(op: PendingSyncOperation, signal: AbortSignal): Promise<Response> {
   assertOfflinePartition(op.partition)
   const context = currentTaskApiContext()
   if (!context || context.actorKey !== op.partition.actorKey || context.boardId !== op.partition.boardId) {
@@ -151,7 +173,7 @@ async function executeOperation(op: PendingSyncOperation): Promise<Response> {
     return await fetch(url, {
       method: op.operation === "create" ? "POST" : op.operation === "update" ? "PUT" : "DELETE",
       headers, ...(op.operation === "delete" ? {} : { body: op.payload }),
-      signal: controller.signal, cache: "no-store", redirect: "error", mode: "same-origin",
+      signal: AbortSignal.any([signal, controller.signal]), cache: "no-store", redirect: "error", mode: "same-origin",
     })
   } finally { clearTimeout(timeout) }
 }

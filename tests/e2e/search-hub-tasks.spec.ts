@@ -496,10 +496,17 @@ test("Search waits for a compatible worker, purges old results and remains fresh
     }), { prefix, variants, version })
     expect(cached).toEqual({ stale: [false, false, false, false], unrelated: [true, true, true, true], other: true })
 
-    await context.setOffline(true)
+    // Ingress hides the editor on disconnect. Lose connectivity between
+    // typing and the debounced search so the real worker sees an offline read.
+    await page.clock.install()
+    await page.clock.pauseAt(new Date(Date.now() + 1_000))
     await input.fill("Search")
+    await context.setOffline(true)
+    await page.clock.resume()
+    await expect(page.getByRole("button", { name: "Retry verification" })).toBeVisible()
+    await expect(input).toBeHidden()
     await expect(page.locator("#search-hub-status")).toContainText("Search is unavailable right now")
-    await expect(page.getByRole("option", { name: /Search current ingress fixture/ })).toHaveCount(0)
+    await expect(page.getByRole("option", { name: /Search current ingress fixture/, includeHidden: true })).toHaveCount(0)
   } finally {
     await browser?.close()
     if (child.exitCode === null && child.signalCode === null) {

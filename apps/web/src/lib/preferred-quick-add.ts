@@ -1,7 +1,7 @@
 import { currentTaskApiContext, type TaskApiContext } from "./task-api"
 import { taskCapturePlacement } from "./task-capture-placement"
-import { fetchQuickAddUsers, formatQuickAddPreviewText, quickAddDraft, quickAddPayload, type QuickAddUserCandidate } from "./quick-add"
-import { saveQuickTask } from "./inline-task-create"
+import { fetchQuickAddUsers, formatQuickAddPreviewText, quickAddDraft, type QuickAddUserCandidate } from "./quick-add"
+import { inlineTaskCreate } from "./inline-task-create"
 import { TaskApiError, sameTaskApiContext } from "./task-api-client"
 import { closeTablerModal, openTablerModal } from "./tabler-modal"
 import { openTaskDetailHandoff } from "./task-detail-handoff"
@@ -10,7 +10,7 @@ import { readWorkspacePreferences } from "./workspace-preferences"
 
 export async function openQuickAdd(trigger: HTMLElement | undefined, signal: AbortSignal,
   { context, placement }: { context: TaskApiContext | null; placement: ReturnType<typeof taskCapturePlacement> } = { context: currentTaskApiContext(), placement: taskCapturePlacement() }): Promise<void> {
-  if (!context || !sameTaskApiContext(context, currentTaskApiContext())) return
+  if (document.body.dataset.workPaused || !context || !sameTaskApiContext(context, currentTaskApiContext())) return
   const template = document.querySelector<HTMLTemplateElement>("#preferred-quick-add-template")
   const clone = template?.content.firstElementChild?.cloneNode(true)
   if (!(clone instanceof HTMLElement) || signal.aborted || document.getElementById("workspace-quick-add")) return
@@ -31,24 +31,55 @@ export async function openQuickAdd(trigger: HTMLElement | undefined, signal: Abo
     controller.abort()
     clone.remove()
   }
-  const setBusy = (busy: boolean, uncertain = false) => {
-    submit.disabled = full.disabled = busy || uncertain
+  let uncertain = false
+  const setBusy = (busy: boolean) => {
+    submit.disabled = busy
+    full.disabled = busy || uncertain
     submit.classList.toggle("btn-loading", busy)
     submit.setAttribute("aria-busy", String(busy))
     input.readOnly = busy || uncertain
     status.hidden = !busy
   }
   const fail = (rejected = false) => {
-    setBusy(false, !rejected)
-    error.textContent = (rejected ? error.dataset.rejected : error.dataset.uncertain) ?? ""
+    // A rejected retry tells us nothing about the first save.
+    uncertain ||= !rejected
+    setBusy(false)
+    error.textContent = (uncertain ? error.dataset.uncertain : error.dataset.rejected) ?? ""
     error.hidden = false
   }
   signal.addEventListener("abort", remove, { once: true, signal: controller.signal })
+  let withheld = false
   modal.addEventListener("hide.bs.modal", event => {
-    if (!status.hidden && !signal.aborted) event.preventDefault()
+    if (!withheld && !status.hidden && !signal.aborted) event.preventDefault()
   }, { signal: active })
-  modal.addEventListener("hidden.bs.modal", remove, { once: true, signal: active })
+  modal.addEventListener("hidden.bs.modal", () => {
+    if (!withheld) remove()
+  }, { signal: active })
+  document.addEventListener("meitheal:board-hidden", () => {
+    withheld = true
+    clone.inert = true
+    closeTablerModal(modal)
+  }, { signal: active })
+  document.addEventListener("meitheal:board-revoked", () => {
+    withheld = true
+    closeTablerModal(modal)
+    input.value = ""
+    remove()
+  }, { signal: active })
+  document.addEventListener("meitheal:board-session-updated", () => {
+    const current = currentTaskApiContext()
+    if (current?.actorKey && current.actorKey === context.actorKey && current.boardId === context.boardId) {
+      context.session = current.session
+    }
+  }, { signal: active })
+  document.addEventListener("meitheal:board-verified", () => {
+    if (!withheld || !sameTaskApiContext(context, currentTaskApiContext())) return
+    withheld = false
+    clone.inert = false
+    void openTablerModal(modal, trigger)
+  }, { signal: active })
 
+  const create = inlineTaskCreate(active)
   let users: QuickAddUserCandidate[] = []
   const updatePreview = () => {
     if (!preview) return
@@ -65,22 +96,23 @@ export async function openQuickAdd(trigger: HTMLElement | undefined, signal: Abo
   form.addEventListener("submit", async event => {
     event.preventDefault()
     const text = input.value.trim()
-    if (submit.disabled || !text) return
+    if (withheld || submit.disabled || !text) return
     error.hidden = true
     setBusy(true)
     try {
       if (text.includes("@")) await directory
       if (active.aborted) return
-      const { payload } = quickAddPayload(text, null, { users })
-      const created = await saveQuickTask({ ...payload, area_id: placement?.areaId ?? null, project_id: placement?.projectId ?? null }, active, context)
+      if (withheld) return fail(true)
+      const created = await create(text, context, placement?.areaId ?? null, placement?.projectId ?? null, null, users)
       if (active.aborted) return
+      if (withheld) return fail()
       setBusy(false)
       document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", { detail: { action: "quick-add" } }))
       showToast("common.task_created")
       closeTablerModal(modal)
       if (readWorkspacePreferences().afterTaskCreate === "open") openTaskDetailHandoff(created.id)
     } catch (cause) {
-      if (!active.aborted) fail(cause instanceof TaskApiError && [400, 403, 404, 422, 429].includes(cause.status))
+      if (!active.aborted) fail(cause instanceof TaskApiError && [400, 401, 403, 404, 413, 415, 422, 429].includes(cause.status))
     }
   }, { signal: active })
   full.addEventListener("click", () => {
@@ -93,6 +125,7 @@ export async function openQuickAdd(trigger: HTMLElement | undefined, signal: Abo
   try {
     await openTablerModal(modal, trigger)
   } finally {
-    if (!modal.classList.contains("show")) remove()
+    if (withheld) closeTablerModal(modal)
+    else if (!modal.classList.contains("show")) remove()
   }
 }

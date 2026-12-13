@@ -6,7 +6,7 @@
   import { showToast } from "./toast"
   import { TASK_COUNTS_CHANGED } from "./deferral-client"
 
-import { currentTaskApiContext, taskApiHeaders, type TaskApiContext } from "./task-api"
+import { currentTaskApiContext, taskApiHeaders } from "./task-api"
 import { sameTaskApiContext } from "./task-api-client"
 import { boardWorkspaceHref } from "./board-workspace"
 import { browserUuid } from "./browser-uuid"
@@ -36,11 +36,13 @@ export function bindSidebarHierarchyActions(nav: HTMLElement, pageSignal: AbortS
       ctrl.hide()
       for (const popup of ownedPortals) popup.remove()
       for (const timer of countTimers) clearTimeout(timer)
-      nav.querySelectorAll(".stree__task-form, .stree__inline-input, .stree__confirm-delete").forEach(element => element.remove())
     }, { once: true })
 
 
     const pending = new Map<AbortController, HTMLElement>()
+    // The directory can rebuild its rows before or after Board verification.
+    const drafts = new Map<string, () => void>()
+    let paused = false
     const ownerFor = (kind: "area" | "project", id: string) => nav.querySelector<HTMLElement>(kind === "area"
       ? `[data-area-group="${CSS.escape(id)}"]` : `.stree__project [data-project-id="${CSS.escape(id)}"]`)
     const entityBoard = (kind: "area" | "project", id: string) => ownerFor(kind, id)?.closest<HTMLElement>("[data-work-board]")?.dataset.workBoard ?? ""
@@ -48,7 +50,7 @@ export function bindSidebarHierarchyActions(nav: HTMLElement, pageSignal: AbortS
       const value = ownerFor(kind, id)?.closest<HTMLElement>("[data-work-actions]")?.dataset.workActions ?? ""
       return value.split(" ").includes(`${kind}/${action}`)
     }
-    const live = (owner: HTMLElement, context: TaskApiContext) => !areaActions.signal.aborted && owner.isConnected && sameTaskApiContext(documentContext, currentTaskApiContext()) && Boolean(context.boardId)
+    const live = (owner: HTMLElement) => !paused && !areaActions.signal.aborted && owner.isConnected && sameTaskApiContext(documentContext, currentTaskApiContext())
     async function entityCommand(kind: "area" | "project", id: string, init: RequestInit = {}, taskCounts = false) {
       if (!id || id === "." || id === "..") throw new Error("Original work context is unavailable")
       const resource = kind === "area" ? "areas" : "projects"
@@ -59,32 +61,49 @@ export function bindSidebarHierarchyActions(nav: HTMLElement, pageSignal: AbortS
       const boardId = owner?.closest<HTMLElement>("[data-work-board]")?.dataset.workBoard
       if (!owner || !boardId || !documentContext) throw new Error("Original work context is unavailable")
       const context = { ...documentContext, boardId }
-      if (!live(owner, context)) throw new Error("Original work context changed")
+      if (!live(owner)) throw new Error("Original work context changed")
       const request = new AbortController()
       pending.set(request, owner)
       try {
         const response = await window.fetch(endpoint, { ...init, mode: "same-origin", redirect: "error", headers: taskApiHeaders(context, init.headers),
           signal: AbortSignal.any([areaActions.signal, request.signal, ...(init.signal ? [init.signal] : []), AbortSignal.timeout(7_000)]) })
-        if (!live(owner, context)) throw new Error("Original work context changed")
+        if (!live(owner) || request.signal.aborted) throw new Error("Original work context changed")
         return response
       } finally { pending.delete(request) }
     }
+    let menuRevision = 0
+    const abandonMenu = () => { menuRevision++ }
     const abortPending = () => {
+      abandonMenu()
       for (const request of pending.keys()) request.abort()
       ctrl.hideAll()
       activeEntityId = null; activeEntityName = null; activeProjectIdForTask = null; activeEntityOwner = null
-      nav.querySelectorAll(".stree__task-form, .stree__inline-input, .stree__confirm-delete").forEach(node => node.remove())
+      nav.querySelectorAll(".stree__inline-input:not(form input), .stree__confirm-delete").forEach(node => node.remove())
+      if (paused || areaActions.signal.aborted) nav.querySelectorAll(".stree__task-form").forEach(node => node.remove())
     }
     const observer = new MutationObserver(() => {
       if (!sameTaskApiContext(documentContext, currentTaskApiContext())) { areaActions.abort(); return }
       if (activeEntityOwner && !activeEntityOwner.isConnected) abortPending()
-      for (const [request, owner] of pending) if (!owner.isConnected || !sameTaskApiContext(documentContext, currentTaskApiContext())) request.abort()
+      for (const [request, owner] of pending) if (!owner.isConnected) request.abort()
     })
     observer.observe(nav, { childList: true, subtree: true })
     observer.observe(document.head, { attributes: true, subtree: true, attributeFilter: ["content"] })
-    document.addEventListener("meitheal:board-hidden", abortPending, { signal: areaActions.signal })
-    document.addEventListener("meitheal:board-revoked", abortPending, { signal: areaActions.signal })
-    areaActions.signal.addEventListener("abort", () => { abortPending(); observer.disconnect() }, { once: true })
+    const options = { signal: areaActions.signal }
+    document.addEventListener("meitheal:board-hidden", () => {
+      paused = true
+      for (const restore of drafts.values()) restore()
+      abortPending()
+    }, options)
+    document.addEventListener("meitheal:board-session-updated", () => {
+      const current = currentTaskApiContext()
+      if (current?.boardId === documentContext.boardId && current.actorKey === documentContext.actorKey) documentContext.session = current.session
+    }, options)
+    document.addEventListener("meitheal:board-verified", () => {
+      paused = false
+      for (const restore of drafts.values()) restore()
+    }, options)
+    document.addEventListener("meitheal:board-revoked", () => areaActions.abort(), options)
+    areaActions.signal.addEventListener("abort", () => { drafts.clear(); abortPending(); observer.disconnect() }, { once: true })
 
     // ── i18n helper: read from window.mI18n or fallback ──
     function i18n(key: string, fallback: string): string {
@@ -136,14 +155,14 @@ export function bindSidebarHierarchyActions(nav: HTMLElement, pageSignal: AbortS
             ?? container.closest("[data-area-group]")?.querySelector<HTMLElement>("[data-area-toggle]")
           if (trigger && trigger.offsetParent !== null && !trigger.closest("[hidden], [inert]")) trigger.focus()
         }
-      }, { signal: areaActions.signal })
-      input.addEventListener("focus", () => clearTimeout(blurTimer), { signal: areaActions.signal })
+      }, options)
+      input.addEventListener("focus", () => clearTimeout(blurTimer), options)
       input.addEventListener("blur", () => {
         clearTimeout(blurTimer)
         blurTimer = setTimeout(() => {
           if (input.isConnected && document.activeElement !== input) submit()
         }, 100)
-      }, { signal: areaActions.signal })
+      }, options)
     }
 
     // ── Inline confirm helper (replaces confirm()) ──
@@ -263,6 +282,7 @@ export function bindSidebarHierarchyActions(nav: HTMLElement, pageSignal: AbortS
       const inlineInput = container.querySelector(".stree__inline-input")
       if (inlineInput) container.insertBefore(div, inlineInput)
       else container.appendChild(div)
+      drafts.get(projectId)?.()
       // Animate in
       div.style.opacity = "0"
       div.style.transition = "opacity 200ms ease"
@@ -477,7 +497,7 @@ export function bindSidebarHierarchyActions(nav: HTMLElement, pageSignal: AbortS
         unpinBtn.title = "Unpin"
         unpinBtn.setAttribute("aria-label", "Unpin project")
         unpinBtn.appendChild(createTablerSvgElement("pinned-off", 12))
-        unpinBtn.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); pinnedIds.delete(pinKey(id)); savePinned(); renderPinned() }, { signal: areaActions.signal })
+        unpinBtn.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); pinnedIds.delete(pinKey(id)); savePinned(); renderPinned() }, options)
         row.append(clone, unpinBtn)
         list.appendChild(row)
         container.hidden = false
@@ -521,7 +541,7 @@ export function bindSidebarHierarchyActions(nav: HTMLElement, pageSignal: AbortS
         const menuBtn = areaRow.querySelector<HTMLButtonElement>("[data-area-menu]")
         if (menuBtn) menuBtn.click()
       }
-    }, { signal: areaActions.signal })
+    }, options)
 
     // Area buttons also work on rows inserted without a page reload.
     function onAreaClick(event: MouseEvent) {
@@ -532,8 +552,8 @@ export function bindSidebarHierarchyActions(nav: HTMLElement, pageSignal: AbortS
         saveCollapsed()
       }
       if (button.hasAttribute("data-area-add")) addProjectToArea(button)
-      if (button.hasAttribute("data-area-menu")) showAreaMenu(button, event.detail === 0)
-      if (button.hasAttribute("data-project-menu")) showProjectMenu(button, event.detail === 0)
+      if (button.hasAttribute("data-area-menu")) showEntityMenu("area", button, event.detail === 0)
+      if (button.hasAttribute("data-project-menu")) showEntityMenu("project", button, event.detail === 0)
       if (button.hasAttribute("data-task-add-project")) {
         event.preventDefault()
         event.stopPropagation()
@@ -542,10 +562,21 @@ export function bindSidebarHierarchyActions(nav: HTMLElement, pageSignal: AbortS
     }
 
     // The sidebar element persists across Astro page swaps.
-    nav.addEventListener("click", onAreaClick, { signal: areaActions.signal })
-    window.addEventListener("resize", () => closeTreePopup(), { signal: areaActions.signal })
+    nav.addEventListener("click", onAreaClick, options)
+    const capture = { ...options, capture: true }
+    document.addEventListener("click", abandonMenu, capture)
+    document.addEventListener("keydown", event => {
+      if (event.key === "Escape" || event.key === "Tab") abandonMenu()
+    }, capture)
+    // An editor can request a layout pass without changing the viewport.
+    window.addEventListener("resize", event => {
+      if (event.isTrusted) {
+        abandonMenu()
+        closeTreePopup()
+      }
+    }, options)
     for (const popup of [areaMenuDropdown, projectMenuDropdown, taskKindDropdown, colorIconPopover]) {
-      popup?.addEventListener("keydown", dismissTreePopup, { signal: areaActions.signal })
+      popup?.addEventListener("keydown", dismissTreePopup, options)
     }
 
     function addProjectToArea(btn: HTMLButtonElement) {
@@ -585,34 +616,105 @@ export function bindSidebarHierarchyActions(nav: HTMLElement, pageSignal: AbortS
       )
     }
 
-    async function showAreaMenu(btn: HTMLButtonElement, focusManage: boolean) {
-      if (!areaMenuDropdown) return
+    function showColorIcon(kind: "area" | "project", entityId: string) {
+      ctrl.hide()
+      if (!colorIconPopover) return
+      const triggerBtn = nav.querySelector<HTMLButtonElement>(`[data-${kind}-menu="${entityId}"]`)
+      const currentIcon = (kind === "area" ? triggerBtn?.dataset.areaIcon : triggerBtn?.dataset.projectIconValue) || "📋"
+      const currentColor = (kind === "area" ? triggerBtn?.dataset.areaColor : triggerBtn?.dataset.projectColor) || "#146C4E"
+      // Sync icon preview + hidden input
+      const iconInput = colorIconPopover.querySelector<HTMLInputElement>("#entity-icon-input")
+      const iconPreview = colorIconPopover.querySelector<HTMLSpanElement>("#entity-icon-preview")
+      if (iconInput) iconInput.value = currentIcon
+      if (iconPreview) renderIconOrCustomEmoji(iconPreview, currentIcon, "folders", 18)
+      // Sync swatch selection
+      colorIconPopover.querySelectorAll<HTMLButtonElement>("[data-swatch-color]").forEach((s) => s.classList.toggle("selected", s.dataset.swatchColor === currentColor))
+      // Reset emoji tab to first
+      colorIconPopover.querySelectorAll<HTMLButtonElement>("[data-emoji-tab]").forEach((t, i) => t.classList.toggle("active", i === 0))
+      colorIconPopover.querySelectorAll<HTMLElement>("[data-emoji-panel]").forEach((p, i) => p.classList.toggle("hidden", i !== 0))
+      if (triggerBtn) {
+        ctrl.show(colorIconPopover, triggerBtn)
+        colorIconPopover.querySelector<HTMLElement>(".stree__emoji-tab")?.focus()
+      }
+    }
+
+    async function showEntityMenu(kind: "area" | "project", btn: HTMLButtonElement, focusManage: boolean) {
+      const area = kind === "area"
+      const menu = area ? areaMenuDropdown : projectMenuDropdown
+      if (!menu) return
+      const menuKey = area ? "areaMenu" : "projectMenu"
+      const revision = menuRevision
+      const current = () => revision === menuRevision && live(btn)
       try {
-        const response = await entityCommand("area", btn.dataset.areaMenu ?? "")
+        const response = await entityCommand(kind, btn.dataset[menuKey] ?? "")
         if (!response.ok) throw new Error("Unavailable")
         const record = await response.json() as { icon?: string; color?: string }
-        if (!btn.isConnected || areaActions.signal.aborted) return
-        btn.dataset.areaIcon = record.icon ?? "📋"
-        btn.dataset.areaColor = record.color ?? "#146C4E"
-      } catch { showToast("This work is unavailable. Refresh the Board to try again.", "error"); return }
+        if (!current()) return
+        btn.dataset[area ? "areaIcon" : "projectIconValue"] = record.icon ?? "📋"
+        btn.dataset[area ? "areaColor" : "projectColor"] = record.color ?? "#146C4E"
+      } catch {
+        if (current()) showToast("This work is unavailable. Refresh the Board to try again.", "error")
+        return
+      }
 
-      const isVisible = ctrl.isShowing(areaMenuDropdown) && activeEntityId === btn.dataset.areaMenu && activeEntityType === "area"
+      const isVisible = ctrl.isShowing(menu) && activeEntityId === btn.dataset[menuKey] && activeEntityType === kind
       ctrl.hideAll()
       if (isVisible) return
-      activeEntityType = "area"
-      activeEntityOwner = ownerFor("area", btn.dataset.areaMenu ?? "")
-      activeEntityId = btn.dataset.areaMenu!
-      activeEntityName = btn.dataset.areaName || ""
-      const manageLink = areaMenuDropdown.querySelector<HTMLAnchorElement>("[data-action='manage']")
-      if (manageLink) manageLink.href = safeIngressHref(boardWorkspaceHref(entityBoard("area", activeEntityId), { area: activeEntityId, groups: true }, "group-settings"))
-      const deletion = areaMenuDropdown.querySelector<HTMLButtonElement>("[data-action='delete']")
-      if (deletion) deletion.style.display = ""
-      for (const item of areaMenuDropdown.querySelectorAll<HTMLElement>("[data-action]")) {
-        const action = item.dataset.action
-        item.hidden = action !== "manage" && !allowed("area", activeEntityId, action === "delete" ? "delete" : "edit")
+      activeEntityType = kind
+      activeEntityOwner = ownerFor(kind, btn.dataset[menuKey] ?? "")
+      activeEntityId = btn.dataset[menuKey]!
+      activeEntityName = btn.dataset[area ? "areaName" : "projectTitle"] || ""
+      const manageLink = menu.querySelector<HTMLAnchorElement>("[data-action='manage']")
+      if (manageLink) {
+        const board = entityBoard(kind, activeEntityId)
+        manageLink.href = safeIngressHref(area
+          ? boardWorkspaceHref(board, { area: activeEntityId, groups: true }, "group-settings")
+          : boardWorkspaceHref(board, { project: activeEntityId, groups: true }, "project-settings"))
       }
-      ctrl.show(areaMenuDropdown, btn)
+      if (area) {
+        const deletion = menu.querySelector<HTMLButtonElement>("[data-action='delete']")
+        if (deletion) deletion.style.display = ""
+      }
+      for (const item of menu.querySelectorAll<HTMLElement>("[data-action]")) {
+        const action = item.dataset.action
+        item.hidden = action !== "manage" && !allowed(kind, activeEntityId, action === "delete" ? "delete" : "edit")
+      }
+      ctrl.show(menu, btn)
       if (focusManage) manageLink?.focus()
+    }
+
+    function updateFailed() {
+      showToast(i18n("sidebar.error_update_failed", "Failed to update"), "error")
+    }
+
+    function confirmEntityDelete(kind: "area" | "project", id: string) {
+      ctrl.hideAll()
+      const project = kind === "project"
+      const owner = ownerFor(kind, id)
+      const row = project ? owner?.closest<HTMLElement>(".stree__project")
+        : owner?.querySelector<HTMLElement>(".stree__area-row")
+      if (!row) return
+      showInlineConfirm(row, i18n("sidebar.delete_confirm_btn", "Confirm Delete"), async () => {
+        try {
+          const res = await entityCommand(kind, id, { method: "DELETE", headers: { "content-type": "application/json" } })
+          if (!res.ok) throw new Error("Delete failed")
+          const current = ownerFor(kind, id)
+          const removed = project ? current?.closest<HTMLElement>(".stree__project") : current
+          if (removed) {
+            removed.style.opacity = "0"
+            removed.style.transition = "opacity 200ms ease"
+            setTimeout(() => {
+              removed.remove()
+              if (project) {
+                pinnedIds.delete(pinKey(id))
+                savePinned()
+                renderPinned()
+              }
+            }, 200)
+          }
+          showToast(project ? i18n("sidebar.project_deleted", "Project deleted") : i18n("sidebar.area_deleted", "Area deleted"), "success")
+        } catch { showToast(i18n("sidebar.error_delete_failed", "Failed to delete"), "error") }
+      })
     }
 
     areaMenuDropdown?.addEventListener("click", async (e) => {
@@ -652,87 +754,17 @@ export function bindSidebarHierarchyActions(nav: HTMLElement, pageSignal: AbortS
                   add.title = `New project in ${newName}`
                   add.setAttribute("aria-label", add.title)
                 }
-              } else showToast(i18n("sidebar.error_update_failed", "Failed to update"), "error")
-            } catch { showToast(i18n("sidebar.error_update_failed", "Failed to update"), "error") }
+              } else updateFailed()
+            } catch { updateFailed() }
           },
           container.querySelector<HTMLElement>("[data-area-menu]"),
         )
       }
-      if (action === "color-icon") {
-        ctrl.hide()
-        if (!colorIconPopover) return
-        const triggerBtn = nav.querySelector<HTMLButtonElement>(`[data-area-menu="${entityId}"]`)
-        const currentIcon = triggerBtn?.dataset.areaIcon || "\ud83d\udccb"
-        const currentColor = triggerBtn?.dataset.areaColor || "#146C4E"
-        // Sync icon preview + hidden input
-        const iconInput = colorIconPopover.querySelector<HTMLInputElement>("#entity-icon-input")
-        const iconPreview = colorIconPopover.querySelector<HTMLSpanElement>("#entity-icon-preview")
-        if (iconInput) iconInput.value = currentIcon
-        if (iconPreview) renderIconOrCustomEmoji(iconPreview, currentIcon, "folders", 18)
-        // Sync swatch selection
-        colorIconPopover.querySelectorAll<HTMLButtonElement>("[data-swatch-color]").forEach((s) => s.classList.toggle("selected", s.dataset.swatchColor === currentColor))
-        // Reset emoji tab to first
-        colorIconPopover.querySelectorAll<HTMLButtonElement>("[data-emoji-tab]").forEach((t, i) => t.classList.toggle("active", i === 0))
-        colorIconPopover.querySelectorAll<HTMLElement>("[data-emoji-panel]").forEach((p, i) => p.classList.toggle("hidden", i !== 0))
-        if (triggerBtn) {
-          ctrl.show(colorIconPopover, triggerBtn)
-          colorIconPopover.querySelector<HTMLElement>(".stree__emoji-tab")?.focus()
-        }
-      }
-      if (action === "delete") {
-        ctrl.hideAll()
-        const areaRow = nav.querySelector(`[data-area-toggle="${entityId}"]`)?.closest<HTMLElement>(".stree__area-row")
-        if (!areaRow) return
-        showInlineConfirm(
-          areaRow,
-          i18n("sidebar.delete_confirm_btn", "Confirm Delete"),
-          async () => {
-            try {
-              const res = await entityCommand("area", entityId, { method: "DELETE", headers: { "content-type": "application/json" } })
-              if (res.ok) {
-                const areaGroup = nav.querySelector(`[data-area-group="${entityId}"]`) as HTMLElement | null
-                if (areaGroup) {
-                  areaGroup.style.opacity = "0"
-                  areaGroup.style.transition = "opacity 200ms ease"
-                  setTimeout(() => areaGroup.remove(), 200)
-                }
-                showToast(i18n("sidebar.area_deleted", "Area deleted"), "success")
-              }
-              else showToast(i18n("sidebar.error_delete_failed", "Failed to delete"), "error")
-            } catch { showToast(i18n("sidebar.error_delete_failed", "Failed to delete"), "error") }
-          },
-        )
-      }
-    }, { signal: areaActions.signal })
+      if (action === "color-icon") showColorIcon("area", entityId)
+      if (action === "delete") confirmEntityDelete("area", entityId)
+    }, options)
 
     // ── 5. Project ⋯ menu ──
-    async function showProjectMenu(btn: HTMLButtonElement, focusEdit: boolean) {
-      if (!projectMenuDropdown) return
-      try {
-        const response = await entityCommand("project", btn.dataset.projectMenu ?? "")
-        if (!response.ok) throw new Error("Unavailable")
-        const record = await response.json() as { icon?: string; color?: string }
-        if (!btn.isConnected || areaActions.signal.aborted) return
-        btn.dataset.projectIconValue = record.icon ?? "📋"
-        btn.dataset.projectColor = record.color ?? "#146C4E"
-      } catch { showToast("This work is unavailable. Refresh the Board to try again.", "error"); return }
-
-      const isVisible = ctrl.isShowing(projectMenuDropdown) && activeEntityId === btn.dataset.projectMenu && activeEntityType === "project"
-      ctrl.hideAll()
-      if (isVisible) return
-      activeEntityType = "project"
-      activeEntityOwner = ownerFor("project", btn.dataset.projectMenu ?? "")
-      activeEntityId = btn.dataset.projectMenu!
-      activeEntityName = btn.dataset.projectTitle || ""
-      const editLink = projectMenuDropdown.querySelector<HTMLAnchorElement>("[data-action='manage']")
-      if (editLink) editLink.href = safeIngressHref(boardWorkspaceHref(entityBoard("project", activeEntityId), { project: activeEntityId, groups: true }, "project-settings"))
-      for (const item of projectMenuDropdown.querySelectorAll<HTMLElement>("[data-action]")) {
-        const action = item.dataset.action
-        item.hidden = action !== "manage" && !allowed("project", activeEntityId, action === "delete" ? "delete" : "edit")
-      }
-      ctrl.show(projectMenuDropdown, btn)
-      if (focusEdit) editLink?.focus()
-    }
     projectMenuDropdown?.addEventListener("click", async (e) => {
       const target = (e.target as HTMLElement).closest<HTMLElement>("[data-action]")
       if (!target || !activeEntityId || activeEntityType !== "project") return
@@ -773,71 +805,22 @@ export function bindSidebarHierarchyActions(nav: HTMLElement, pageSignal: AbortS
                 if (activeEntityType === "project" && activeEntityId === entityId) activeEntityName = newTitle
                 renderPinned()
               }
-              else showToast(i18n("sidebar.error_update_failed", "Failed to update"), "error")
-            } catch { showToast(i18n("sidebar.error_update_failed", "Failed to update"), "error") }
+              else updateFailed()
+            } catch { updateFailed() }
           },
           container.querySelector<HTMLElement>("[data-project-menu]"),
         )
       }
-      if (action === "color-icon") {
-        ctrl.hide()
-        if (!colorIconPopover) return
-        const triggerBtn = nav.querySelector<HTMLButtonElement>(`[data-project-menu="${entityId}"]`)
-        const currentIcon = triggerBtn?.dataset.projectIconValue || "\ud83d\udccb"
-        const currentColor = triggerBtn?.dataset.projectColor || "#146C4E"
-        // Sync icon preview + hidden input
-        const iconInput = colorIconPopover.querySelector<HTMLInputElement>("#entity-icon-input")
-        const iconPreview = colorIconPopover.querySelector<HTMLSpanElement>("#entity-icon-preview")
-        if (iconInput) iconInput.value = currentIcon
-        if (iconPreview) renderIconOrCustomEmoji(iconPreview, currentIcon, "folders", 18)
-        // Sync swatch selection
-        colorIconPopover.querySelectorAll<HTMLButtonElement>("[data-swatch-color]").forEach((s) => s.classList.toggle("selected", s.dataset.swatchColor === currentColor))
-        // Reset emoji tab to first
-        colorIconPopover.querySelectorAll<HTMLButtonElement>("[data-emoji-tab]").forEach((t, i) => t.classList.toggle("active", i === 0))
-        colorIconPopover.querySelectorAll<HTMLElement>("[data-emoji-panel]").forEach((p, i) => p.classList.toggle("hidden", i !== 0))
-        if (triggerBtn) {
-          ctrl.show(colorIconPopover, triggerBtn)
-          colorIconPopover.querySelector<HTMLElement>(".stree__emoji-tab")?.focus()
-        }
-      }
-      if (action === "delete") {
-        ctrl.hideAll()
-        const projRow = nav.querySelector(`.stree__project [data-project-id="${entityId}"]`)?.closest(".stree__project") as HTMLElement | null
-        if (!projRow) return
-        showInlineConfirm(
-          projRow,
-          i18n("sidebar.delete_confirm_btn", "Confirm Delete"),
-          async () => {
-            try {
-              const res = await entityCommand("project", entityId, { method: "DELETE", headers: { "content-type": "application/json" } })
-              if (res.ok) {
-                const projRow = nav.querySelector(`.stree__project [data-project-id="${entityId}"]`)?.closest(".stree__project") as HTMLElement | null
-                if (projRow) {
-                  projRow.style.opacity = "0"
-                  projRow.style.transition = "opacity 200ms ease"
-                  setTimeout(() => {
-                    projRow.remove()
-                    // Remove from pinned if present
-                    pinnedIds.delete(pinKey(entityId))
-                    savePinned()
-                    renderPinned()
-                  }, 200)
-                }
-                showToast(i18n("sidebar.project_deleted", "Project deleted"), "success")
-              }
-              else showToast(i18n("sidebar.error_delete_failed", "Failed to delete"), "error")
-            } catch { showToast(i18n("sidebar.error_delete_failed", "Failed to delete"), "error") }
-          },
-        )
-      }
-    }, { signal: areaActions.signal })
+      if (action === "color-icon") showColorIcon("project", entityId)
+      if (action === "delete") confirmEntityDelete("project", entityId)
+    }, options)
 
     // ── 6. Color swatch + save (shared) ──
     colorIconPopover?.querySelectorAll<HTMLButtonElement>("[data-swatch-color]").forEach((swatch) => {
       swatch.addEventListener("click", () => {
         colorIconPopover!.querySelectorAll<HTMLButtonElement>("[data-swatch-color]").forEach((s) => s.classList.remove("selected"))
         swatch.classList.add("selected")
-      }, { signal: areaActions.signal })
+      }, options)
     })
 
     // ── 6b. Emoji picker tab switching + selection ──
@@ -848,7 +831,7 @@ export function bindSidebarHierarchyActions(nav: HTMLElement, pageSignal: AbortS
         tab.classList.add("active")
         const panel = colorIconPopover!.querySelector(`[data-emoji-panel="${tab.dataset.emojiTab}"]`)
         panel?.classList.remove("hidden")
-      }, { signal: areaActions.signal })
+      }, options)
     })
     colorIconPopover?.querySelectorAll<HTMLButtonElement>("[data-emoji-value]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -858,7 +841,7 @@ export function bindSidebarHierarchyActions(nav: HTMLElement, pageSignal: AbortS
         if (input) input.value = btn.dataset.emojiValue!
         colorIconPopover!.querySelectorAll<HTMLButtonElement>("[data-emoji-value]").forEach((b) => b.classList.remove("selected"))
         btn.classList.add("selected")
-      }, { signal: areaActions.signal })
+      }, options)
     })
 
     colorIconPopover?.querySelector<HTMLButtonElement>("#color-icon-save")?.addEventListener("click", async () => {
@@ -891,9 +874,9 @@ export function bindSidebarHierarchyActions(nav: HTMLElement, pageSignal: AbortS
           }
           showToast(i18n("sidebar.updated", "Updated"), "success")
         }
-        else showToast(i18n("sidebar.error_update_failed", "Failed to update"), "error")
-      } catch { showToast(i18n("sidebar.error_update_failed", "Failed to update"), "error") }
-    }, { signal: areaActions.signal })
+        else updateFailed()
+      } catch { updateFailed() }
+    }, options)
 
     // ── 7. Per-project task add (+) with kind picker — inline input ──
     function showTaskKind(btn: HTMLButtonElement) {
@@ -918,7 +901,7 @@ export function bindSidebarHierarchyActions(nav: HTMLElement, pageSignal: AbortS
       const row = owner?.closest<HTMLElement>(".stree__project")
       const boardId = row?.dataset.workBoard
       if (!kind || !projectId || !boardId || !(owner instanceof HTMLAnchorElement) || !row ||
-          owner.dataset.projectId !== projectId || !live(owner, documentContext)) return
+          owner.dataset.projectId !== projectId || !live(owner)) return
       ctrl.hideAll()
       const trigger = row.querySelector<HTMLButtonElement>("[data-task-add-project]")
       const areaId = row.closest<HTMLElement>("[data-area-group]")?.dataset.areaGroup || null
@@ -959,8 +942,16 @@ export function bindSidebarHierarchyActions(nav: HTMLElement, pageSignal: AbortS
       input.focus()
       const controller = new AbortController()
       const signal = AbortSignal.any([areaActions.signal, controller.signal])
+      if (boardId === documentContext.boardId) drafts.set(projectId, () => {
+        if (paused) return form.remove()
+        const next = ownerFor("project", projectId)?.closest<HTMLElement>(".stree__project")
+        if (!form.isConnected && next && live(next) && next.dataset.workBoard === boardId &&
+            next.closest<HTMLElement>("[data-area-group]")?.dataset.areaGroup === areaId && next.querySelector("[data-task-add-project]")) next.append(form)
+      })
       const close = () => {
         controller.abort()
+        drafts.delete(projectId)
+        const trigger = form.parentElement?.querySelector<HTMLButtonElement>("[data-task-add-project]")
         form.remove()
         trigger?.focus()
       }
@@ -981,7 +972,8 @@ export function bindSidebarHierarchyActions(nav: HTMLElement, pageSignal: AbortS
       form.addEventListener("submit", async event => {
         event.preventDefault()
         const title = input.value.trim()
-        if (!title || add.disabled || row.dataset.workBoard !== boardId) return
+        const owner = form.parentElement
+        if (!title || add.disabled || owner?.dataset.workBoard !== boardId || !live(owner)) return
         if (attempt?.title !== title) attempt = { title, key: browserUuid() }
         add.disabled = cancel.disabled = input.readOnly = true
         add.classList.add("btn-loading")
@@ -993,7 +985,7 @@ export function bindSidebarHierarchyActions(nav: HTMLElement, pageSignal: AbortS
             body: JSON.stringify({ title, project_id: projectId, area_id: areaId, task_kind: kind }),
           })
           const task = response.ok ? await response.json() : null
-          if (!form.isConnected || !live(owner, documentContext)) return
+          if (!live(owner)) throw new Error()
           if (typeof task?.id === "string" && task.id.trim() && (!task.board_id || task.board_id === boardId)) {
             close()
             void updateProjectTaskCount(projectId)
@@ -1004,13 +996,13 @@ export function bindSidebarHierarchyActions(nav: HTMLElement, pageSignal: AbortS
             error.textContent = i18n("sidebar.error_create_failed", "Could not add task. Check the title and try again.")
           }
         } catch { /* A missing reply can follow a committed write. Keep its retry key. */ }
-        if (!form.isConnected || signal.aborted) return
+        if (signal.aborted) return
         if (!error.textContent) error.textContent = i18n("task_modal.save_unconfirmed", "Save unconfirmed. Check the Project.")
         add.disabled = cancel.disabled = input.readOnly = false
         add.classList.remove("btn-loading")
         input.focus()
       }, { signal })
-    }, { signal: areaActions.signal })
+    }, options)
 
     // ── 8. New Area button — inline input ──
     // ── 9. Keyboard navigation (enhanced with Escape close) ──
@@ -1039,7 +1031,7 @@ export function bindSidebarHierarchyActions(nav: HTMLElement, pageSignal: AbortS
         case "Home": e.preventDefault(); if (items.length > 0) items[0]!.focus(); break
         case "End": e.preventDefault(); if (items.length > 0) items[items.length - 1]!.focus(); break
       }
-    }, { signal: areaActions.signal })
+    }, options)
 
     // ── 10. Project task counts (batched, non-blocking) ──
     async function updateProjectTaskCount(projectId: string, signal: AbortSignal = areaActions.signal) {
@@ -1074,7 +1066,7 @@ export function bindSidebarHierarchyActions(nav: HTMLElement, pageSignal: AbortS
     window.addEventListener(TASK_COUNTS_CHANGED, event => {
       const ids = (event as CustomEvent<{ projectIds?: string[] }>).detail?.projectIds ?? []
       for (const id of ids) void updateProjectTaskCount(id)
-    }, { signal: areaActions.signal })
+    }, options)
 
     // Layout owns the global New Task shortcut; these controls retain explicit Project capture.
 

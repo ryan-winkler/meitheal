@@ -1,5 +1,5 @@
 import { browserUuid } from "./browser-uuid"
-import { fetchQuickAddUsers, quickAddPayload } from "./quick-add"
+import { fetchQuickAddUsers, quickAddPayload, type QuickAddUserCandidate } from "./quick-add"
 import { safeFetch } from "./safe-fetch"
 import { currentTaskApiContext, taskApiHeaders, type TaskApiContext } from "./task-api"
 import { sameTaskApiContext, TaskApiError, type TaskCreatePayload } from "./task-api-client"
@@ -7,7 +7,7 @@ import { sameTaskApiContext, TaskApiError, type TaskCreatePayload } from "./task
 // A receipt lookup can confirm a lost reply. It must never send another create request.
 export async function saveQuickTask(payload: TaskCreatePayload, signal: AbortSignal, context: TaskApiContext, key = browserUuid()) {
   const available = !!document.querySelector("#new-task-overlay[data-capture-receipt]")
-  const active = () => !signal.aborted && sameTaskApiContext(context, currentTaskApiContext())
+  const active = () => !signal.aborted && !document.body.dataset.workPaused && sameTaskApiContext(context, currentTaskApiContext())
   const unconfirmed = new Error("Could not confirm the save. Check the Board before trying again.")
   const headers = taskApiHeaders(context, {
     [available ? "X-Meitheal-Capture-Attempt" : "Idempotency-Key"]: key,
@@ -47,10 +47,10 @@ export async function saveQuickTask(payload: TaskCreatePayload, signal: AbortSig
 // and checklist IDs even when the network drops after the server commits.
 export function inlineTaskCreate(signal: AbortSignal) {
   let pending: { selection: string, key: string, payload: TaskCreatePayload } | undefined
-  return async (text: string, context: TaskApiContext, area: string | null, project: string | null, due: string | null) => {
+  return async (text: string, context: TaskApiContext, area: string | null, project: string | null, due: string | null, directory?: QuickAddUserCandidate[]) => {
     const selection = JSON.stringify([context.actorKey ?? context.session, context.boardId, area, project, text])
     if (pending?.selection !== selection) {
-      const users = text.includes("@") ? await fetchQuickAddUsers(signal) : []
+      const users = directory ?? (text.includes("@") ? await fetchQuickAddUsers(signal) : [])
       signal.throwIfAborted()
       const { payload } = quickAddPayload(text, due, { users })
       pending = { selection, key: browserUuid(), payload: { ...payload, area_id: area, project_id: project } }

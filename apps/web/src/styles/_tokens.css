@@ -190,6 +190,26 @@
     --text: var(--text-primary);
   }
 
+  /* These dark themes derive their surfaces and text from RGB channels.
+     Liquid Glass overrides the translucent surfaces and borders below. */
+  [data-theme="knight-rider"],
+  [data-theme="plainspace"],
+  [data-theme="velvet"],
+  [data-theme="liquid-glass"],
+  [data-theme="rainbow"] {
+    --bg-primary: rgb(var(--bg-primary-rgb));
+    --bg-secondary: rgb(var(--bg-secondary-rgb));
+    --bg-card: rgb(var(--bg-card-rgb));
+    --bg-hover: rgb(var(--bg-hover-rgb));
+    --bg-input: rgb(var(--bg-input-rgb));
+    --text-primary: rgb(var(--text-primary-rgb));
+    --text-secondary: rgb(var(--text-secondary-rgb));
+    --text-muted: rgb(var(--text-muted-rgb));
+    --palette-accent-hover: rgb(var(--accent-hover-rgb));
+    --border: rgb(var(--border-rgb));
+    --border-focus: rgb(var(--border-focus-rgb));
+  }
+
   /* Knight Rider — Super Productivity's charcoal workspace and blue actions. */
   [data-theme="knight-rider"] {
     --bg-primary-rgb: 19 19 20;
@@ -205,21 +225,10 @@
     --accent-hover-rgb: 125 165 246;
     --border-rgb: 54 54 58;
     --border-focus-rgb: 166 192 249;
-    --bg-primary: rgb(var(--bg-primary-rgb));
-    --bg-secondary: rgb(var(--bg-secondary-rgb));
-    --bg-card: rgb(var(--bg-card-rgb));
-    --bg-hover: rgb(var(--bg-hover-rgb));
-    --bg-input: rgb(var(--bg-input-rgb));
-    --text-primary: rgb(var(--text-primary-rgb));
-    --text-secondary: rgb(var(--text-secondary-rgb));
-    --text-muted: rgb(var(--text-muted-rgb));
     --palette-accent: #6495ED;
-    --palette-accent-hover: rgb(var(--accent-hover-rgb));
     --palette-accent-light: rgb(var(--accent-rgb) / 0.14);
     --palette-on-accent: #131314;
     --accent-text: var(--personal-accent-text-dark, #ACC5FC);
-    --border: rgb(var(--border-rgb));
-    --border-focus: rgb(var(--border-focus-rgb));
     --color-success: rgb(var(--success-rgb) / 0.9);
     --success: #76C99B;
     --success-rgb: 118 201 155;
@@ -247,21 +256,10 @@
     --accent-hover-rgb: 240 173 125;
     --border-rgb: 68 60 52;
     --border-focus-rgb: 229 154 102;
-    --bg-primary: rgb(var(--bg-primary-rgb));
-    --bg-secondary: rgb(var(--bg-secondary-rgb));
-    --bg-card: rgb(var(--bg-card-rgb));
-    --bg-hover: rgb(var(--bg-hover-rgb));
-    --bg-input: rgb(var(--bg-input-rgb));
-    --text-primary: rgb(var(--text-primary-rgb));
-    --text-secondary: rgb(var(--text-secondary-rgb));
-    --text-muted: rgb(var(--text-muted-rgb));
     --palette-accent: #E59A66;
-    --palette-accent-hover: rgb(var(--accent-hover-rgb));
     --palette-accent-light: rgb(var(--accent-rgb) / 0.16);
     --palette-on-accent: #1A1714;
     --accent-text: var(--personal-accent-text-dark, #F2B88F);
-    --border: rgb(var(--border-rgb));
-    --border-focus: rgb(var(--border-focus-rgb));
     --control-border: #6E6154;
     --success: #7FD1AE;
     --success-rgb: 127 209 174;
@@ -290,21 +288,10 @@
     --accent-hover-rgb: 149 176 255;
     --border-rgb: 53 53 82;
     --border-focus-rgb: 124 156 255;
-    --bg-primary: rgb(var(--bg-primary-rgb));
-    --bg-secondary: rgb(var(--bg-secondary-rgb));
-    --bg-card: rgb(var(--bg-card-rgb));
-    --bg-hover: rgb(var(--bg-hover-rgb));
-    --bg-input: rgb(var(--bg-input-rgb));
-    --text-primary: rgb(var(--text-primary-rgb));
-    --text-secondary: rgb(var(--text-secondary-rgb));
-    --text-muted: rgb(var(--text-muted-rgb));
     --palette-accent: #7C9CFF;
-    --palette-accent-hover: rgb(var(--accent-hover-rgb));
     --palette-accent-light: rgb(var(--accent-rgb) / 0.16);
     --palette-on-accent: #101222;
     --accent-text: var(--personal-accent-text-dark, #A9C0FF);
-    --border: rgb(var(--border-rgb));
-    --border-focus: rgb(var(--border-focus-rgb));
     --control-border: #5E5E8A;
     --success: #6EE7B7;
     --success-rgb: 110 231 183;
@@ -326,16 +313,11 @@
     --accent-hover-rgb: 147 197 253;
     --border-rgb: 84 110 148;
     --border-focus-rgb: 125 211 252;
-    --bg-primary: rgb(var(--bg-primary-rgb));
     --bg-secondary: rgba(18, 28, 46, 0.78);
     --bg-card: rgba(24, 37, 59, 0.72);
     --bg-hover: rgba(42, 62, 94, 0.78);
     --bg-input: rgba(12, 20, 35, 0.78);
-    --text-primary: rgb(var(--text-primary-rgb));
-    --text-secondary: rgb(var(--text-secondary-rgb));
-    --text-muted: rgb(var(--text-muted-rgb));
     --palette-accent: #60A5FA;
-    --palette-accent-hover: rgb(var(--accent-hover-rgb));
     --palette-accent-light: rgba(96, 165, 250, 0.16);
     --palette-on-accent: #081221;
     --accent-text: var(--personal-accent-text-dark, #93C5FD);
@@ -375,21 +357,10 @@
     --accent-hover-rgb: 216 180 254;
     --border-rgb: 64 56 94;
     --border-focus-rgb: 232 121 249;
-    --bg-primary: rgb(var(--bg-primary-rgb));
-    --bg-secondary: rgb(var(--bg-secondary-rgb));
-    --bg-card: rgb(var(--bg-card-rgb));
-    --bg-hover: rgb(var(--bg-hover-rgb));
-    --bg-input: rgb(var(--bg-input-rgb));
-    --text-primary: rgb(var(--text-primary-rgb));
-    --text-secondary: rgb(var(--text-secondary-rgb));
-    --text-muted: rgb(var(--text-muted-rgb));
     --palette-accent: #C084FC;
-    --palette-accent-hover: rgb(var(--accent-hover-rgb));
     --palette-accent-light: rgb(var(--accent-rgb) / 0.16);
     --palette-on-accent: #13111C;
     --accent-text: var(--personal-accent-text-dark, #E9D5FF);
-    --border: rgb(var(--border-rgb));
-    --border-focus: rgb(var(--border-focus-rgb));
     --control-border: #6B5E99;
     --success: #4ADE80;
     --success-rgb: 74 222 128;

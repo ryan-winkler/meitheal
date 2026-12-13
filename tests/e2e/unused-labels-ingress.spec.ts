@@ -73,6 +73,11 @@ test("a current admin reviews labels across pages, safely confirms and clears on
     await expect(page.locator(".kanban-card[data-task-id]")).toHaveCount(2)
     await expect(page.locator(`.kanban-card[data-task-id="${firstTask.body.id}"]`)).toBeVisible()
     await expect(page.locator(`.kanban-card[data-task-id="${secondTask.body.id}"]`)).toBeVisible()
+    // Issuing a credential changes Board authority. Load the Settings page with that grant in place.
+    const credential = await pinRequest(page, prefix + "/api/agent-tokens", "POST", {
+      name: "Synthetic label cleanup denial", scopes: ["tasks:read", "tasks:write"],
+    })
+    expect(credential.status).toBe(201)
     await page.goto(origin + prefix + "/settings#tasks-boards-settings")
     await expect(page.locator("#settings-panels")).not.toHaveAttribute("inert", "")
     const cleanup = page.locator("[data-label-cleanup]")
@@ -122,10 +127,6 @@ test("a current admin reviews labels across pages, safely confirms and clears on
     const memberDenied = await page.request.post(origin + api, { headers: memberHeaders,
       data: { action: "preview", afterId: null } })
     expect(memberDenied.status(), await memberDenied.text()).toBe(403)
-    const credential = await pinRequest(page, prefix + "/api/agent-tokens", "POST", {
-      name: "Synthetic label cleanup denial", scopes: ["tasks:read", "tasks:write"],
-    })
-    expect(credential.status).toBe(201)
     const agentDenied = await page.request.post(origin + api, {
       headers: { ...headers, authorization: "Bearer " + credential.body.token }, data: { action: "preview", afterId: null },
     })
@@ -252,10 +253,19 @@ test("a current admin reviews labels across pages, safely confirms and clears on
     child.send({ type: "fixture-core", user: "admin", groupIds: ["system-users"], isOwner: false })
     await changed
     await page.evaluate(() => window.dispatchEvent(new Event("focus")))
-    await expect(cleanup.locator("[data-cleanup-status]")).toHaveText("Open Labels with a current Home Assistant administrator account.")
+    // The Settings authority changed. The whole private page must be discarded,
+    // including the cleanup panel and any late preview from the previous role.
+    const expired = page.locator("[data-board-expired]")
+    await expect(expired.getByRole("button", { name: "Refresh Board settings" })).toBeVisible()
+    await expect(cleanup).toHaveCount(0)
     await expect(checkboxes).toHaveCount(0)
+    const revoked = await page.request.post(origin + api, { headers: adminHeaders, data: { action: "preview", afterId: null } })
+    expect(revoked.status()).toBe(403)
+    expect(await revoked.json()).toMatchObject({ ok: false, errorCode: "denied" })
     releasePreview?.()
     await expect.poll(() => finished).toBe(true)
+    await expect(expired).toBeVisible()
+    await expect(cleanup).toHaveCount(0)
     await expect(checkboxes).toHaveCount(0)
     await page.unroute("**" + api, revokedPreview)
   } catch (error) {

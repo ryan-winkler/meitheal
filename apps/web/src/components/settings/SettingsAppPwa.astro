@@ -1647,7 +1647,7 @@ const aboutDocs = await readRepoAboutDocs()
         updateQueueBadge(res.remaining)
         if (res.synced > 0) {
           showToast(`Synced ${res.synced} offline ${res.synced === 1 ? "change" : "changes"}`, "success")
-          document.dispatchEvent(new CustomEvent("meitheal:tasks-changed"))
+          document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", { detail: { dataOnly: true } }))
         } else if (res.remaining > 0) {
           showToast("Pending changes remain saved for the original Board.", "info")
         } else {

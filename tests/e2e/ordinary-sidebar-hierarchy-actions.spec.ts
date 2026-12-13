@@ -332,6 +332,53 @@ test("Project capture requires confirmation, keeps text on rejection and retries
     url.searchParams.get("area") === area.id && url.searchParams.get("kind") === "calendar_event" && url.searchParams.get("capture") === "1")
 })
 
+test("Project capture resumes after verification only in its original Board and keeps the retry key", async ({ page }) => {
+  const { area, project } = await fixtureProject(work)
+  await sidebar(page, work)
+  const row = await openProject(page, work, area.id, project.id)
+  const open = async () => {
+    await row.locator(`[data-task-add-project="${project.id}"]`).click()
+    await page.locator("#task-kind-dropdown [data-task-kind=standard_action]").click()
+  }
+  await open()
+  const input = row.locator(".stree__task-form input")
+  const attempts: string[] = []
+  await page.route(origin + "/api/tasks", async route => {
+    attempts.push(route.request().headers()["idempotency-key"] ?? "")
+    if (attempts.length === 1) return route.fulfill({ status: 201, json: {} })
+    return route.fallback()
+  })
+  await input.fill("Collect seeds")
+  await input.press("Enter")
+  await expect(row.getByRole("alert")).toBeVisible()
+  await page.evaluate(() => {
+    document.dispatchEvent(new Event("meitheal:board-hidden"))
+    window.dispatchEvent(new Event("offline"))
+    window.dispatchEvent(new Event("online"))
+  })
+  await expect(row.locator(`[data-task-add-project="${project.id}"]`)).toHaveCount(1)
+  await expect(input).toHaveCount(0)
+  await page.evaluate(() => {
+    document.querySelector<HTMLMetaElement>('meta[name="meitheal-work-session"]')!.content = "new-session"
+    document.dispatchEvent(new Event("meitheal:board-session-updated"))
+    document.dispatchEvent(new Event("meitheal:board-verified"))
+  })
+  await expect(input).toHaveValue("Collect seeds")
+  expect(attempts).toHaveLength(1)
+  const retry = page.waitForRequest(request => request.method() === "POST")
+  await input.press("Enter")
+  const headers = (await retry).headers()
+  expect(headers["x-meitheal-board-session"]).toBe("new-session")
+  expect(headers["x-meitheal-board-id"]).toBe(work)
+  expect(headers["idempotency-key"]).toBe(attempts[0])
+  await page.evaluate(() => {
+    document.dispatchEvent(new Event("meitheal:board-hidden"))
+    document.dispatchEvent(new Event("meitheal:board-revoked"))
+    document.dispatchEvent(new Event("meitheal:board-verified"))
+  })
+  await expect(input).toHaveCount(0)
+})
+
 test("Sidebar peer commands cancel after the original document identity changes", async ({ page }) => {
   const { area, project } = await fixtureProject(work)
   await sidebar(page)
