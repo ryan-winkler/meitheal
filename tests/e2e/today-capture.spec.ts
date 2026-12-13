@@ -120,13 +120,20 @@ for (const surface of ["Dashboard", "Quick Add"] as const) {
       ticket = (await saved.json()).ticket_key
       await route.abort()
     })
-    const check = page.waitForResponse(r => r.url().endsWith("/api/tasks?captureReceipt=1"))
+    let checks = 0
+    await page.route("**/api/tasks?captureReceipt=1", async route => {
+      checks++
+      // Quick Add can navigate as soon as the receipt reaches the browser.
+      const receipt = await route.fetch()
+      expect(receipt.status()).toBe(200)
+      expect((await receipt.json()).ticket_key).toBe(ticket)
+      expect(receipt.headers()["cache-control"]).toContain("no-store")
+      await route.fulfill({ response: receipt })
+    })
     await input.press("Enter")
-    const receipt = await check
-    expect((await receipt.json()).ticket_key).toBe(ticket)
-    expect(receipt.headers()["cache-control"]).toContain("no-store")
     if (dialog) await expect(input).toHaveCount(0)
     else await expect(page.locator("#dashboard-capture-result a")).toContainText(ticket)
+    expect(checks).toBe(1)
     expect(writes).toBe(1)
   })
 }
