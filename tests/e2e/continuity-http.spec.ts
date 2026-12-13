@@ -77,8 +77,12 @@ function governedRecords(work: string) {
   const db = new DatabaseSync(databasePath(work), { readOnly: true })
   try {
     const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all()
-      .map(row => String(row.name)).filter(name => /^(tasks$|task_|board_|named_board_|organization_|areas$|goals$|projects$)/.test(name))
-    return Object.fromEntries(tables.map(name => [name, db.prepare(`SELECT * FROM "${name}" ORDER BY rowid`).all()]))
+      .map(row => String(row.name)).filter(name => /^(tasks$|task_|board_|ticket_key_history$|named_board_|organization_|areas$|goals$|projects$)/.test(name))
+    return Object.fromEntries(tables.map(name => {
+      // Both bookmark tables use WITHOUT ROWID. Compare every reservation in primary key order.
+      const order = name === "board_key_history" ? "prefix" : name === "ticket_key_history" ? "ticket_key" : "rowid"
+      return [name, db.prepare(`SELECT * FROM "${name}" ORDER BY ${order}`).all()]
+    }))
   } finally { db.close() }
 }
 
