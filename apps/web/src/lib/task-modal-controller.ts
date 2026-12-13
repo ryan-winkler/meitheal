@@ -1,3 +1,6 @@
+import { isWorkBlockEligible, parseTaskWorkBlock } from "@domains/tasks/task-work-block"
+import { calendarDayFromInput, resolveTimezone } from "./date"
+import { formatTaskWorkBlock } from "./work-block-display"
 import { dashboardTaskFocus } from "./dashboard-task-focus"
 import { currentTaskApiContext, taskApiHeaders } from "./task-api"
 import { deleteVersionedTask, publishTaskTypeChange, saveVersionedTask, sameTaskApiContext, taskRecordVersion, type SavedTaskTypeChange } from "./task-api-client"
@@ -644,6 +647,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
             search?.handoff.onDismiss(reason)
             reconcileAreaGrouping()
             reconcileEpicGrouping()
+            document.dispatchEvent(new Event("meitheal:task-detail-closed"))
             reopenAfterTicketClose()
           };
 
@@ -724,6 +728,42 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
           }
         }
 
+        function displayPlan(task: Record<string, unknown> | null) {
+          const button = byId<HTMLButtonElement>("td-work-block")
+          const link = byId<HTMLAnchorElement>("td-work-block-status")
+          if (!button || !link) return
+          button.hidden = link.hidden = true
+          delete button.dataset.workBlockTask
+          link.removeAttribute("href")
+          link.textContent = ""
+          if (!task || !isWorkBlockEligible({
+            status: String(task.status), task_kind: String(task.task_kind), deferred_at: task.deferred_at == null ? null : 1,
+          })) return
+          const block = parseTaskWorkBlock(task.time_block_start, task.time_block_end)
+          const context = currentTaskApiContext()
+          if (!context || task.board_id !== context.boardId || task.id !== currentTaskId) return
+          if (currentTaskActions.has("edit")) {
+            button.dataset.workBlockTask = String(task.id)
+            button.hidden = false
+            button.querySelector("span")!.textContent = window.mI18n!.get(block ? "work_block.move" : "work_block.open")
+          }
+          if (!block) return
+          const zone = resolveTimezone(window.mSettings?.timezone)
+          const day = calendarDayFromInput(block.start, zone)
+          const key = document.querySelector<HTMLMetaElement>('meta[name="meitheal-board-key"]')?.content ?? context.boardId
+          link.href = buildIngressPagePath(`/boards/${encodeURIComponent(key)}?view=calendar&calView=day&date=${day}`, "calendar")
+          link.textContent = window.mI18n!.get("work_block.saved").replace("{time}",
+            formatTaskWorkBlock(block, zone, window.mI18n?.locale === "ga" ? "ga-IE" : "en-IE", true))
+          link.hidden = false
+        }
+
+        document.addEventListener("meitheal:work-block-current", event => {
+          const { task, previousVersion } = (event as CustomEvent).detail ?? {}
+          if (!taskLoaded || boardWithheld || !task || currentTaskId !== task.id) return
+          if (currentTaskVersion === previousVersion) currentTaskVersion = taskRecordVersion(task)
+          displayPlan(task)
+        }, { signal: __signal })
+
         document.addEventListener("meitheal:task-type-changed", event => {
           const { taskId, taskType, version, previousVersion, status } = (event as CustomEvent<SavedTaskTypeChange>).detail ?? {}
           if (!taskLoaded || boardWithheld || currentTaskId !== taskId ||
@@ -778,6 +818,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
           hasChecklistTextDraft = undefined
           currentTaskVersion = null
           currentTaskActions.clear()
+          displayPlan(null)
           if (!sameTicket) {
             labelsApi.resetChild()
             sessionTicketId = null
@@ -890,6 +931,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
             currentTaskId = taskId
             tdOverlay.dataset.openTaskId = taskId
             currentTaskVersion = taskRecordVersion(t)
+            displayPlan(t)
             taskSaveConflict = false
             byId("td-write-conflict")?.remove()
             document.dispatchEvent(new CustomEvent("meitheal:ha-location-task", { detail: taskId }))
@@ -1842,6 +1884,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
             if (result.ok) {
               if (generation === detailGeneration) {
                 currentTaskVersion = result.version
+                displayPlan(result.task)
                 setTicketSaveFeedback("saved", primaryField)
               }
               if (Object.hasOwn(patch, "area_id")) {

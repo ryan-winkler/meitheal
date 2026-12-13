@@ -1,0 +1,64 @@
+---
+import { t } from "../../i18n/translations"
+import { WORK_BLOCK_MAX_MINUTES } from "@domains/tasks/task-work-block"
+
+interface Props { locale: "en" | "ga" }
+const { locale } = Astro.props
+---
+
+<dialog id="work-block-dialog" aria-labelledby="work-block-heading" aria-describedby="work-block-task">
+  <form id="work-block-form" class="modal-content">
+    <div>
+      <h2 id="work-block-heading" tabindex="-1" autofocus class="text-lg font-semibold">{t("work_block.open", locale)}</h2>
+      <p id="work-block-task" class="mt-1 break-words" dir="auto"></p>
+      <p id="work-block-due" class="text-sm text-text-secondary"></p>
+      <p id="work-block-current" class="text-sm font-medium"></p>
+    </div>
+    <fieldset id="work-block-fields" class="grid min-w-0 gap-3" disabled>
+      <label class="grid min-w-0 gap-1 text-sm">
+        <span>{t("work_block.start", locale)} · <span id="work-block-zone" class="text-text-secondary"></span></span>
+        <input id="work-block-start" type="datetime-local" data-native-date="true" class="form-input min-h-11 w-full min-w-0" required />
+      </label>
+      <label id="work-block-offset-field" class="grid gap-1 text-sm" hidden>
+        {t("work_block.offset", locale)}
+        <select id="work-block-offset" class="form-select min-h-11 w-full"></select>
+      </label>
+      <label class="grid gap-1 text-sm">
+        {t("work_block.duration", locale)}
+        <input id="work-block-minutes" type="number" min="1" max={WORK_BLOCK_MAX_MINUTES} step="1" class="form-input min-h-11 w-full" required />
+      </label>
+    </fieldset>
+    <p class="text-sm text-text-secondary">{t("work_block.shared", locale)}</p>
+    <div role="status" aria-atomic="true" class="space-y-2 text-sm">
+      <p id="work-block-status" class="empty:hidden"></p>
+      <ul id="work-block-results" aria-label={t("work_block.calendar_check", locale)} class="space-y-1 border-s border-border ps-3 empty:hidden"></ul>
+    </div>
+    <div class="flex flex-wrap justify-end gap-2">
+      <button id="work-block-clear" class="btn btn-ghost min-h-11 me-auto" type="button" hidden>{t("work_block.clear", locale)}</button>
+      <button id="work-block-close" class="btn btn-secondary min-h-11" type="button">{t("common.cancel", locale)}</button>
+      <button id="work-block-reload" class="btn btn-primary min-h-11" type="button" hidden>{t("work_block.reload", locale)}</button>
+      <button id="work-block-check" class="btn btn-primary min-h-11" type="submit" disabled>{t("work_block.check", locale)}</button>
+      <button id="work-block-save" class="btn btn-primary min-h-11" type="submit" hidden>{t("work_block.save", locale)}</button>
+    </div>
+  </form>
+</dialog>
+
+<style>
+  #work-block-dialog { width: min(30rem, calc(100% - 2rem)); overflow-wrap: anywhere; }
+  #work-block-form {
+    width: 100%;
+    margin: 0;
+    max-height: calc(100dvh - 2rem);
+    overflow-y: auto;
+    gap: 1rem;
+    padding: clamp(1rem, 4vw, 1.5rem);
+    background-color: var(--bg-card);
+  }
+  #work-block-form > * { flex-shrink: 0; min-width: 0; }
+  [hidden] { display: none; }
+  .btn { white-space: normal; }
+</style>
+
+<script>
+  import "@lib/work-block-controller"
+</script>
