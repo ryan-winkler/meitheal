@@ -543,7 +543,7 @@ test("Deferred keeps the named Board through Area filtering, Details and Back to
     await context.addCookies([{ name: "feedback-fixture", value: "member", url: origin }])
     const householdProof = await currentBoardWriteHeaders(context.request, "household", { origin }, root)
     const board = await context.request.post(root + "/api/boards", {
-      headers: householdProof, data: { name: "Deferred work Board" },
+      headers: householdProof, data: { name: "Deferred work Board", ticketPrefix: "WORK" },
     })
     expect(board.status(), await board.text()).toBe(201)
     const { id: boardId } = await board.json()
@@ -555,7 +555,7 @@ test("Deferred keeps the named Board through Area filtering, Details and Back to
       headers, data: { title: "Deferred workshop task", area_id: areaId, status: "pending" },
     })
     expect(task.status(), await task.text()).toBe(201)
-    const { id, task_version: version } = await task.json()
+    const { id, task_version: version, ticket_key: key } = await task.json()
     const deferred = await context.request.patch(root + "/api/tasks/" + id + "/deferral", {
       headers, data: { deferred: true, updated_at: version, deferral_revision: null },
     })
@@ -628,6 +628,8 @@ test("Deferred keeps the named Board through Area filtering, Details and Back to
     await expect(page).toHaveURL(root + queuePath + "&area=" + areaId)
     const row = page.locator(`[data-deferred-card="${id}"]`)
     await expect(row.getByRole("heading")).toHaveText("Deferred workshop task")
+    expect(key).toMatch(/^WORK-[0-9]+$/)
+    await expect(row.getByText(key, { exact: true })).toBeVisible()
     const details = row.getByRole("link", { name: "Details" })
     await expect(details).toHaveAttribute("href", fixture.configuredPath + queuePath + "&area=" + areaId + "&open=" + id)
     await details.click()

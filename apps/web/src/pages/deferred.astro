@@ -108,7 +108,7 @@ function pageHref(target: number, open?: string) {
                   <li class="work-queue-row" data-deferred-card={task.id} data-version={task.updated_at}
                     data-revision={task.deferral_revision ?? ""} data-project={task.project_id ?? ""}>
                     <div>
-                      <p class="work-queue-subtle">{formatTicketKey(task.ticket_number)}</p>
+                      <p class="work-queue-subtle">{task.ticket_key ?? formatTicketKey(task.ticket_number)}</p>
                       <h2>{task.title}</h2>
                       <p class="work-queue-subtle">
                         {definition ? t(definition.i18nKey, locale) : task.status}

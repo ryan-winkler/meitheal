@@ -1452,7 +1452,7 @@ export class TaskRepository {
   async findDeferredPage(requestedPage: number, areaId = ""): Promise<{
     page: number
     total: number
-    tasks: Array<DeferralState & Pick<TaskRow, "title" | "project_id" | "ticket_number"> & { automatic: boolean }>
+    tasks: Array<DeferralState & Pick<TaskRow, "title" | "project_id" | "ticket_number" | "ticket_key"> & { automatic: boolean }>
   }> {
     const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1
     const scope = areaId ? ` AND (${planningProjection("areas", "tasks.area_id")}) = ?` : ""
@@ -1463,7 +1463,7 @@ export class TaskRepository {
               SELECT total, MAX(1, MIN(?, (total + 24) / 25)) AS page FROM totals
             ), items AS (
               SELECT id, title, ${planningProjection("projects", "tasks.project_id")} AS project_id,
-                     status, ticket_number, deferred_at, deferral_revision,
+                     status, ticket_number, ticket_ref AS ticket_key, deferred_at, deferral_revision,
                      ${taskTimestampMs("updated_at")} AS updated_at,
                      COALESCE((SELECT actor = '${inactivityRuleActor}' AND actor_type = 'system'
                       FROM task_activity_log WHERE task_id = tasks.id AND field = 'deferred_at'
@@ -1480,7 +1480,7 @@ export class TaskRepository {
       total: Number(rows[0]?.total ?? 0),
       tasks: rows.filter(row => row.id !== null).map(row => ({
         ...row, automatic: Number(row.automatic) === 1,
-      })) as unknown as Array<DeferralState & Pick<TaskRow, "title" | "project_id" | "ticket_number"> & { automatic: boolean }>,
+      })) as unknown as Array<DeferralState & Pick<TaskRow, "title" | "project_id" | "ticket_number" | "ticket_key"> & { automatic: boolean }>,
     }
   }
 
