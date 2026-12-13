@@ -160,7 +160,7 @@ Within a Board, Meitheal organizes work on a single `tasks` model using `task_ty
   - **Task** can contain nested **Task** child items.
   - Standalone tasks with no Area, Project, or Parent remain valid across all Board and Personal workspaces.
 - **Child Items vs. Checklist Steps vs. Markdown Task Lists**:
-  - **Child Items** (`parent_id`) are tracked work items on the Board with their own ticket keys, status lanes, assignees, and due dates. Selecting **Full form…** from **Child Items** opens `NewTaskModal` with the parent prelinked while preserving any unsaved draft on the parent (`task-editor-draft-stack.ts`).
+  - **Child Items** (`parent_id`) are tracked work items on the Board with their own ticket keys, status lanes, assignees, and due dates. Type a title in **Child Items**, then choose **Full form…** to keep the title, parent and placement. Inline Add waits for confirmation. If the reply is lost, check the child list. Retrying unchanged input in the same editor reuses the original request key.
   - **Checklist Steps** (`tasks.checklists`) are lightweight steps stored inside one task and never double-counted as child tickets. Use **Convert to child task** on a checklist item to promote an individual step into its own tracked work item.
   - **Markdown `- [ ]` lists** inside descriptions remain plain formatted text unless explicitly added as structured Checklist Steps.
 - **Promoted vs. Pins**:
