@@ -485,6 +485,24 @@ for (const deletion of ["recorded", "unproven"]) {
   })
 }
 
+test("a weekly series does not obscure a single same-title move", async ({ environment: { db, ha } }) => {
+  const { uid, ...first } = event("Swim")
+  ha.setCalendarEvents([first])
+  await start(0)
+  expect((await requestSync()).status).toBe(200)
+  const original = (await db.execute("SELECT id FROM tasks WHERE title = 'Swim'")).rows[0]!
+  const moved = { ...first, start: first.start.replace("T10", "T09") }
+  const weekly = [1, 8, 15].map(offset => {
+    const day = new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10)
+    return { summary: first.summary, start: day + "T15:00:00+00:00", end: day + "T16:00:00+00:00" }
+  })
+  ha.setCalendarEvents([...weekly, moved])
+  expect((await requestSync()).status).toBe(200)
+  const tasks = (await db.execute("SELECT id, due_date FROM tasks WHERE title = 'Swim'")).rows
+  expect(tasks).toHaveLength(2)
+  expect(tasks).toContainEqual({ id: original.id, due_date: moved.start })
+})
+
 test("a same-title appointment at another hour cannot take an absent HA series", async ({
   environment: { db, ha }
 }) => {

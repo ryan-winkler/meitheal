@@ -1401,6 +1401,8 @@ async function _syncEntityFromHAInner(
     for (const series of seriesList) {
       const { summary, uid } = series.representative
       if (!summary || uid?.trim() ||
+          series.recurrenceRule || series.occurrences.length !== 1 || series.representative.recurrence_id ||
+          series.seriesUid.startsWith(`ha-cal-series-${entityId}-`) ||
           series.legacyCandidateUids.some(key => existingMap.has(key) || tombstones.has(key) || suppressedUids.has(key)) ||
           series.aliasCandidateUids.some(key => suppressedUids.has(key) || tombstones.has(key))) continue
       unmatched.set(summary, unmatched.has(summary) ? null : series)
@@ -1420,9 +1422,7 @@ async function _syncEntityFromHAInner(
       if (!series) continue
       const previous = readPreviousSyncedFields(ref.payload)
       if (previous?.title !== task.title || !previous.start ||
-          previous.series || previous.rrule || previous.inferredRrule ||
-          series.recurrenceRule || series.occurrences.length !== 1 || series.representative.recurrence_id ||
-          series.seriesUid.startsWith(`ha-cal-series-${entityId}-`)) continue
+          previous.series || previous.rrule || previous.inferredRrule) continue
       if (ref.externalId !== `ha-cal-${entityId}-${task.title}-${previous.start}`) continue
       moves.set(series, moves.has(series) ? null : ref)
     }

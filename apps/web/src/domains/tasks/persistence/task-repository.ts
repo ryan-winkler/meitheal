@@ -3929,7 +3929,7 @@ export class TaskRepository {
         let references = entities.get(entity)
         if (!references) { references = await this.boundSyncReferenceRows(tx, context, entity); entities.set(entity, references) }
         const known = references.find(item => item.confirmationId === ref.confirmationId && item.taskId === ref.taskId && item.externalId === ref.externalId && !item.suppressed)
-        if (!known) continue
+        if (!known || known.taskDeleted) continue
         const result = await tx.execute(sql`DELETE FROM calendar_confirmations WHERE confirmation_id = ${ref.confirmationId} AND task_id = ${ref.taskId} AND provider_event_id = ${ref.externalId} AND binding_id = ${context.binding.id}`)
         released += result.rowsAffected
       }
