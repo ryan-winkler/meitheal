@@ -751,6 +751,8 @@ Restart through the actual runtime startup path, including runtime table/trigger
 
 Review integrations in Board settings. A denied or retired destination pauses its job. Never retarget it to another Board as a repair. Changing a global provider profile requires management of every affected Board. Verify an old in-flight request cannot send or commit after the binding generation changes.
 
+Retire a disposable Board with a Calendar destination. Check that a different administrator without access cannot change the profile. As the owner, change the selected calendars, restore the Board and check that its destination stays disabled. Review the destination before you enable it again.
+
 Startup no longer deletes tasks by matching recursive ticket prefixes in their titles. Provider import normalization remains in the scoped command path. Review existing duplicates and repair them through ordinary authorized task commands.
 
 Native Home Assistant integration setup binds a credential to an explicit Board. Only unambiguous current server credential metadata can migrate an older entry. Private work stays out of global HA entities and logbook. Human calls use the official current-user Supervisor ingress path and retain the configured credential as a separate ceiling; an absent or invalid user proof cannot fall back to a broader credential. Verify this in the native Supervisor tier before acceptance.
