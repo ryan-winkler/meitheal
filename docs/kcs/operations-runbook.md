@@ -86,7 +86,7 @@ Use this after changing dashboard shell, search-launcher, or top-level navigatio
 
 ### Check Dashboard task links
 
-On a named Board, promote an open task. Tab to it in Promoted and in Focus Queue. Check the focus outline on desktop and at 375 px. Press Enter, change the title, then close Details. Confirm focus stays in the list you used. Open the link in a new tab through Home Assistant ingress and check the Board and title. Complete the task from Focus Queue. Close Details and confirm the person filter has focus.
+On a named Board, promote an open task. Tab to it in Promoted and in Focus Queue. Check the focus outline on desktop and at 375 px. Press Enter, change the title, then close Details. Confirm focus stays in the list you used. In a fresh tab, open the Dashboard with `#dashboard-open`. Open a queue task, press Escape, then check focus after the browser returns to the bookmarked section. Open the link in a new tab through Home Assistant ingress and check the Board and title. Complete the task from Focus Queue. Close Details and confirm the person filter has focus.
 
 ## Habits Shell Verification
 
