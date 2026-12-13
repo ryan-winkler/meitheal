@@ -53,6 +53,8 @@ const SYS_REQ = "caldav-system"
 
 // ─── Types ──────────────────────────────────────────────────────────
 
+type CalendarOccurrence = ExpandedOccurrence & { periodDuration?: string }
+
 export interface CalDAVConfig {
   url: string
   username: string
@@ -84,7 +86,7 @@ export interface CalDAVEvent {
   rrule?: string | undefined
   exdates?: string[] | undefined
   /** Explicit starts and optional period ends, independent of the RRULE count. */
-  rdates?: ExpandedOccurrence[] | undefined
+  rdates?: CalendarOccurrence[] | undefined
   unsupportedRule?: boolean | undefined
   recurrenceIssue?: "date" | "timezone" | "limit" | undefined
   recurrenceId?: string | undefined
@@ -606,7 +608,7 @@ function explicitTimestamp(raw: string, allDay: boolean, timezone?: string): str
 }
 
 /** A PERIOD supplies its own end. Other explicit starts inherit the event span. */
-function additionalOccurrence(date: AdditionalDate, master: CalDAVEvent): ExpandedOccurrence | undefined {
+function additionalOccurrence(date: AdditionalDate, master: CalDAVEvent): CalendarOccurrence | undefined {
   const { allDay, tzid, dtstart, dtend, duration } = master
   const type = date.params.VALUE?.toUpperCase() ?? (date.value.includes("T") ? "DATE-TIME" : "DATE")
   const period = type === "PERIOD"
@@ -617,12 +619,14 @@ function additionalOccurrence(date: AdditionalDate, master: CalDAVEvent): Expand
   const start = explicitTimestamp(parts[0]!, allDay, timezone)
   if (!start || start.endsWith("Z") !== dtstart.endsWith("Z")) return
   let end: string | undefined
+  let periodDuration: string | undefined
   if (period) {
     const rawEnd = parts[1]!
     end = /^\+?P/i.test(rawEnd)
       ? eventEndFromDuration(start, rawEnd, false, timezone ?? "UTC")
       : explicitTimestamp(rawEnd, false, timezone)
     if (!end || end.endsWith("Z") !== start.endsWith("Z") || occurrenceTime(end) <= occurrenceTime(start)) return
+    periodDuration = /^\+?P/i.test(rawEnd) ? rawEnd : `PT${(occurrenceTime(end) - occurrenceTime(start)) / 1000}S`
   } else if (duration) {
     end = eventEndFromDuration(start, duration, allDay, tzid ?? "UTC")
     if (!end) return
@@ -633,13 +637,13 @@ function additionalOccurrence(date: AdditionalDate, master: CalDAVEvent): Expand
     end = allDay ? iso.slice(0, 10) : iso.slice(0, 19) + (start.endsWith("Z") ? "Z" : "")
   }
   return {
-    start, end,
+    start, end, ...(periodDuration ? { periodDuration } : {}),
     inclusiveEndDate: allDay ? end && end > start ? shiftCalendarDay(end, -1) : start : undefined
   }
 }
 
 function addExplicitDates(master: CalDAVEvent, dates: AdditionalDate[]): void {
-  const occurrences = new Map<string, ExpandedOccurrence>()
+  const occurrences = new Map<string, CalendarOccurrence>()
   for (const date of dates) {
     const occurrence = additionalOccurrence(date, master)
     if (!occurrence) {
@@ -864,7 +868,7 @@ function shiftWallClock(value: string, deltaMs: number, timezone: string, allDay
 function applyThisAndFutureOverride(
   master: CalDAVEvent,
   override: CalDAVEvent,
-  occ: { start: string; end?: string | undefined; inclusiveEndDate?: string | undefined }
+  occ: CalendarOccurrence
 ): CalDAVEvent {
   const timezone = safeTimeZone(master.tzid)
   const allDay = master.allDay
@@ -882,12 +886,13 @@ function applyThisAndFutureOverride(
     inclusiveEndDate: occ.inclusiveEndDate ?? master.inclusiveEndDate
   }
   // The override's own length applies to every later instance, including when it adds an end
-  // the master never had. Without an override end, the master's length is kept.
+  // the master never had. A time-only move keeps each explicit period length.
   const overrideSpan = override.dtend
     ? wallClockMs(override.dtend, timezone, override.allDay) -
       wallClockMs(override.dtstart, timezone, override.allDay)
     : null
-  const duration = override.duration ?? (override.dtend ? undefined : master.duration)
+  const duration = override.duration ?? (override.dtend ? undefined : occ.periodDuration ?? master.duration)
+  result.duration = duration
   if (duration) {
     result.dtend = eventEndFromDuration(start, duration, allDay, timezone)
     if (allDay) result.inclusiveEndDate = result.dtend ? shiftCalendarDay(result.dtend, -1) : start
@@ -935,7 +940,7 @@ function instanceOverlapsWindow(
 /** Unite by original start before applying any range moves (RFC 5545 §3.8.5). */
 function includeAdditionalDates(
   master: CalDAVEvent, generated: ExpandedOccurrence[], exclusions: string[], timezone: string
-): ExpandedOccurrence[] {
+): CalendarOccurrence[] {
   if (!master.rdates?.length) return generated
   const starts = new Map(generated.map(occ => [occ.start, occ]))
   const excluded = new Set(exclusions.map(value => {
@@ -1098,8 +1103,21 @@ export function expandCalDAVEventsInWindow(
       }
     }
 
-    for (const ov of overrides) {
-      if (ov.cancelled) continue
+    // The range anchor was excluded from the generated set above. Apply the
+    // same duration rule to it before the overlap test, including an explicit PERIOD.
+    const parent = masters.length === 1 ? masters[0] : undefined
+    const periods = new Map(parent?.rdates?.map(date => [date.start, date.periodDuration]))
+    for (const override of overrides) {
+      if (override.cancelled) continue
+      let ov = override
+      if (parent && override.recurrenceRange === "THISANDFUTURE" && !override.dtend && !override.duration) {
+        const duration = periods.get(override.recurrenceId!) ?? parent.duration
+        if (duration) {
+          const dtend = eventEndFromDuration(override.dtstart, duration, override.allDay, safeTimeZone(override.tzid ?? parent.tzid))
+          ov = { ...override, duration, dtend }
+          if (dtend && ov.allDay) ov.inclusiveEndDate = shiftCalendarDay(dtend, -1)
+        }
+      }
       const occs = expandRRuleOccurrences({
         dtstart: ov.dtstart,
         dtend: ov.dtend,

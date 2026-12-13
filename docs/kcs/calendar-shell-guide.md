@@ -138,6 +138,8 @@ Home Assistant sends the date of each occurrence, so a difference there usually 
 - a weekday in a given month each year, such as the last Sunday in March;
 - an end date or a set number of repeats.
 
+If an organizer moves this and all later appointments, an extra period keeps its own length. A new duration or end on the change replaces that length for the affected dates.
+
 A CalDAV calendar can also supply extra dates (`RDATE`), with or without a repeat rule. Meitheal counts each original start once. An extra date leaves the rule's repeat count unchanged. A supplied period can give that occurrence its own end time or duration. Exclusions (`EXDATE`) remove both scheduled and extra dates. A moved or cancelled occurrence uses its original start to select the occurrence to change. These rules also apply when a provider moves this and all future occurrences.
 
 A single extra date in the sync window still belongs to the original series. The Calendar can show the date even if the task has no repeat rule. Edit the series in the calendar app.

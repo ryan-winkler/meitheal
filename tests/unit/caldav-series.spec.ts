@@ -136,3 +136,17 @@ test("an explicit date cannot resurrect an excluded UTC or local occurrence", ()
     "2026-06-01T10:00:00Z", "2026-06-03T09:00:00Z",
   ])
 })
+
+test("a range move keeps each explicit period unless the override sets its own length", () => {
+  const master = event(
+    "DTSTART:20260901T090000Z", "DURATION:PT10M", "RRULE:FREQ=DAILY;COUNT=4",
+    "RDATE;VALUE=PERIOD:20260902T090000Z/PT2H,20260903T090000Z/20260903T101500Z",
+  )
+  const moved = (...length: string[]) => expandCalDAVEventsInWindow(parse(master, event(
+    "RECURRENCE-ID;RANGE=THISANDFUTURE:20260902T090000Z", "DTSTART:20260902T100000Z", ...length,
+  )), first, last).map(instance => instance.dtend)
+  expect(moved()).toEqual(["2026-09-01T09:10:00Z", "2026-09-02T12:00:00Z", "2026-09-03T11:15:00Z", "2026-09-04T10:10:00Z"])
+  for (const length of ["DURATION:PT30M", "DTEND:20260902T103000Z"]) {
+    expect(moved(length)).toEqual(["2026-09-01T09:10:00Z", "2026-09-02T10:30:00Z", "2026-09-03T10:30:00Z", "2026-09-04T10:30:00Z"])
+  }
+})

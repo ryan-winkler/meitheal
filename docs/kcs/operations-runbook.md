@@ -261,6 +261,8 @@ Use this after changing `calendar-bridge.ts`, `calendar-event-identity.ts`, `due
 3. Confirm bidirectional calendars expose `calendar_write_ticket_details` (default on) to append a blank line, ticket key, and direct Meitheal link while preserving `Added from Meitheal` attribution when disabled.
 4. Confirm outbound calendar syncs and due-date calendar reminders record a `calendar_sync` confirmation entry in `task_activity_log`.
 
+For CalDAV series, run `tests/unit/caldav-series.spec.ts`. Check a range change on the first extra period, a second extra period with its own end and a normal date. Repeat with an explicit replacement duration.
+
 ## Kanban Shell Verification
 
 Use this after changing the Kanban shell or `kanban-controller.ts`.
