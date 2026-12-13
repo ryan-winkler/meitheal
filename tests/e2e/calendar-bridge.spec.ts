@@ -1018,6 +1018,20 @@ test("HA sync adopts an ID-less series saved under the earlier household-time ke
     })))
     expect((await syncFromHA("calendar.household")).created).toBe(0)
     expect((await repo.findAll({ limit: 10 })).tasks).toHaveLength(0)
+
+    // US daylight saving starts before Dublin changes clocks. The original
+    // 23:00 key is no longer a candidate based on the March dates alone.
+    const appointment = (day: string, offset: string) => ({
+      summary: "Drawing", start: day + "T18:00:00" + offset, end: day + "T19:00:00" + offset
+    })
+    ha.setCalendarEvents(["2027-01-03", "2027-01-10", "2027-01-17"].map(day => appointment(day, "-05:00")))
+    expect((await syncFromHA("calendar.household")).created).toBe(1)
+    await db.execute("UPDATE calendar_confirmations SET provider_event_id = 'ha-cal-series-calendar.household-drawing::23:00' WHERE provider_event_id = 'ha-cal-series-calendar.household-drawing::18:00'")
+    ha.setCalendarEvents(["2027-03-14", "2027-03-21"].map(day => appointment(day, "-04:00")))
+    expect((await syncFromHA("calendar.household")).created).toBe(0)
+    const drawing = await db.execute("SELECT payload FROM calendar_confirmations WHERE provider_event_id = 'ha-cal-series-calendar.household-drawing::18:00'")
+    expect(drawing.rows).toHaveLength(1)
+    expect(JSON.parse(String(drawing.rows[0]?.payload)).occurrences).toHaveLength(2)
   } finally {
     stopCalendarSync()
     stopEntitySubscription()
@@ -1138,6 +1152,19 @@ test("HA sync keeps two ID-less series that share an earlier household-time key 
       args: [`ha-cal-series-calendar.household-swim::${sharedHour}:00`]
     })
     expect(JSON.parse(String(active.rows[0]?.payload)).occurrences).toHaveLength(2)
+
+    // Two individually confirmed dates can also share an unavailable alias.
+    const visits = earlier.slice(0, 2).map(event => ({ ...event, summary: "Visits" }))
+    const lateVisits = evening.map(event => ({ ...event, summary: "Visits" }))
+    ha.setCalendarEvents([...visits, ...lateVisits])
+    expect((await syncFromHA("calendar.household")).created).toBe(3)
+    await db.execute({
+      sql: "DELETE FROM tasks WHERE id IN (SELECT task_id FROM calendar_confirmations WHERE provider_event_id = ?)",
+      args: ["ha-cal-series-calendar.household-visits::23:00"]
+    })
+    ha.setCalendarEvents(visits.map(event => ({ ...event, end: event.end.replace(":30:", ":45:") })))
+    expect((await syncFromHA("calendar.household")).updated).toBe(2)
+    expect((await db.execute("SELECT id FROM tasks WHERE title = 'Visits' AND end_date LIKE '%:45:%'")).rows).toHaveLength(2)
 
     // Reverse the collision. A legacy Dublin-time key already occupies the
     // current source hour before the later appointment ever appears.

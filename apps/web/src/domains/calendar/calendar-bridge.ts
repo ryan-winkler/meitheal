@@ -1104,17 +1104,27 @@ function groupHAEventsIntoSeries(
     const priorKey = householdSeriesKey(evt, timezone)
     if (priorKey !== key) {
       const alias = `ha-cal-series-${entityId}-${priorKey}`
-      const saved = knownSeriesKeys.get(alias)
-      if (!saved) continue
-      // A different appointment may use the old household clock as its
-      // actual local time. Verify the source clock before adopting its link.
-      const previous = readPreviousSyncedFields(saved.payload ?? null)
-      if (!saved.suppressed && (!previous?.title || !previous.start ||
-          haSeriesKey({ summary: previous.title, start: previous.start, end: "" }, timezone) !== key)) continue
-      const prior = priorHouseholdKeys.get(key) ?? new Set<string>()
-      prior.add(alias)
-      priorHouseholdKeys.set(key, prior)
+      if (knownSeriesKeys.get(alias)?.suppressed) {
+        const prior = priorHouseholdKeys.get(key) ?? new Set<string>()
+        prior.add(alias)
+        priorHouseholdKeys.set(key, prior)
+      }
     }
+  }
+
+  // The household and source clocks may change on different dates. Resolve
+  // a previous household key from its stored date, not the current offset.
+  const prefix = `ha-cal-series-${entityId}-`
+  for (const [alias, saved] of knownSeriesKeys) {
+    if (!alias.startsWith(prefix) || saved.suppressed) continue
+    const previous = readPreviousSyncedFields(saved.payload ?? null)
+    if (!previous?.title || !previous.start) continue
+    const original = { summary: previous.title, start: previous.start, end: "" }
+    const key = haSeriesKey(original, timezone)
+    if (!withoutUid.has(key) || alias === prefix + key || alias !== prefix + householdSeriesKey(original, timezone)) continue
+    const prior = priorHouseholdKeys.get(key) ?? new Set<string>()
+    prior.add(alias)
+    priorHouseholdKeys.set(key, prior)
   }
 
   const seriesList: GroupedCalendarSeries<CalendarEvent>[] = []
@@ -1166,6 +1176,18 @@ function groupHAEventsIntoSeries(
     const seriesKeyUid = collision || knownSeriesKeys.has(sourceUid) ? sourceUid : keyUid
     // A verified exact identity takes precedence over an unavailable alias.
     const priorKeys = knownSeriesKeys.has(seriesKeyUid) ? [] : [...(priorHouseholdKeys.get(key) ?? [])]
+    // An unverified alias cannot group or suppress independently confirmed
+    // appointments. Keep unknown dates withheld until the alias is resolved.
+    if (priorKeys.some(alias => knownSeriesKeys.get(alias)?.suppressed)) {
+      const handled = new Set<string>()
+      group.forEach((evt, index) => {
+        const id = legacyPerOcc[index]!
+        if (handled.has(id)) return
+        handled.add(id)
+        finalizeGroup(id, [id], [evt], knownSeriesKeys.has(id) ? [] : priorKeys)
+      })
+      continue
+    }
     // Keep the series key even when this response has only one date. Rewriting
     // it to that occurrence's key would lose the evidence needed on the next
     // sync, when two dates are not enough to infer a new series.
@@ -1262,33 +1284,31 @@ async function _syncEntityFromHAInner(
       }
     }
 
-    const seriesKeyCandidates = haSeriesKeyUids(entityId, inboundEvents, timezone)
-    const knownSeriesKeys = seriesKeyCandidates.length
-      ? await mod.findTasksByExternalSyncIds(
-          { source: "calendar", entityId, externalIds: seriesKeyCandidates },
-          context
-        )
-      : new Map()
+    const repository = new TaskRepository(client, context.scope)
+    const references = await repository.listCalendarSyncReferences(context, entityId)
+    // Resolve occurrence and series keys in one scoped lookup before
+    // grouping. Only keys used by the final groups can claim a task.
+    const candidates = new Set(haSeriesKeyUids(entityId, inboundEvents, timezone))
+    for (const ref of references) {
+      if (ref.source === "ha.calendar_sync" && !ref.suppressed && ref.externalId.startsWith(`ha-cal-series-${entityId}-`))
+        candidates.add(ref.externalId)
+    }
+    for (const evt of inboundEvents) {
+      candidates.add(evt.uid?.trim() || `ha-cal-${entityId}-${evt.summary}-${evt.start}`)
+    }
+    const existingLookup = await mod.findTasksByExternalSyncIds(
+      { source: "calendar", entityId, externalIds: [...candidates] },
+      context
+    )
     const seriesList = groupHAEventsIntoSeries(
       entityId,
       inboundEvents,
       todayStr,
       timezone,
-      knownSeriesKeys
+      existingLookup
     )
-
-    // Batch dedup: pre-fetch existing provider_event_ids scoped to entityId in <= 200-param chunks
-    const lookupUids = Array.from(
-      new Set(seriesList.flatMap((s) => [...s.legacyCandidateUids, ...s.aliasCandidateUids]))
-    )
-    const existingLookup = await mod.findTasksByExternalSyncIds(
-      {
-        source: "calendar",
-        entityId,
-        externalIds: lookupUids
-      },
-      context
-    )
+    const used = new Set(seriesList.flatMap(series => [...series.legacyCandidateUids, ...series.aliasCandidateUids]))
+    for (const key of existingLookup.keys()) if (!used.has(key)) existingLookup.delete(key)
     const existingMap = new Map<string, string>()
     const suppressedUids = new Set<string>()
     for (const [uid, match] of existingLookup.entries()) {
@@ -1349,8 +1369,6 @@ async function _syncEntityFromHAInner(
       }
     }
 
-    const repository = new TaskRepository(client, context.scope)
-    const references = await repository.listCalendarSyncReferences(context, entityId)
     // A rescheduled live task retains its opaque operation history. If its old
     // external key returns as a separate event, use the current proven reference
     // incarnation rather than replaying that original creation onto the moved task.
