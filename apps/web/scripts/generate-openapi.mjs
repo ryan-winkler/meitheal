@@ -1039,8 +1039,8 @@ const paths = {
       operationId: "manageBrowserSession",
       tags: ["System"],
       summary: "Sign in or manage this standalone browser and local accounts",
-      description: "Same-origin browser requests only. The session accepts browser, 1, 7, 30, 90, 365 or unlimited. Use the active browser proof for signed-in requests. Confirm the local password to change duration, manage accounts, link an assignee or start a provider link. Board membership is separate. Never use automation credentials.",
-      responses: { 200: { description: "Action accepted" }, 400: { description: "Invalid request" }, 401: { description: "Sign in again" }, 403: { description: "Permission required" }, 429: { description: "Try later" } },
+      description: "Same-origin browser requests only. The session accepts browser, 1, 7, 30, 90, 365 or unlimited. Use the active browser proof for signed-in requests. A configured provider verifies enrolment, session changes and account administration by default. Local passwords are available without a provider or by explicit host choice. Linking an existing password requires proof of both identities. Board membership is separate. Never use automation credentials.",
+      responses: { 200: { description: "Action accepted" }, 400: { description: "Invalid request" }, 401: { description: "Sign in again" }, 403: { description: "Permission required" }, 409: { description: "Account or confirmation changed" }, 429: { description: "Try later" }, 503: { description: "Provider unavailable" } },
     },
   },
   "/api/health": {
