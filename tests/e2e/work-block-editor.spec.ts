@@ -27,6 +27,12 @@ test("Plan time keeps the Board and deadline, checks time changes and clears one
   await page.locator(`.kanban-card[data-id="${task.id}"] .card-open-btn`).press("Enter")
   const open = page.locator("#td-work-block")
   await expect(open).toBeVisible()
+  for (const invalid of ["..", "other/task", "name?board=other", "%2e%2e"]) {
+    await open.evaluate((el, id) => el.setAttribute("data-work-block-task", id), invalid)
+    await open.press("Enter")
+    await expect(page.locator("#work-block-dialog")).toBeHidden()
+  }
+  await open.evaluate((el, id) => el.setAttribute("data-work-block-task", id), task.id)
   await page.setViewportSize({ width: 320, height: 720 })
   await open.press("Enter")
   const dialog = page.locator("#work-block-dialog")

@@ -1,6 +1,7 @@
 import { isWorkBlockEligible, parseTaskWorkBlock, WORK_BLOCK_MAX_MINUTES, type TaskWorkBlock } from "@domains/tasks/task-work-block"
 import { calendarDayFromInput, calendarToday, formatTimeInZone, householdTimeCandidates, resolveTimezone, timezoneOffsetAt } from "./date"
 import { pageLifecycle } from "./page-lifecycle"
+import { safeFetch } from "./safe-fetch"
 import { currentTaskApiContext, taskApiHeaders, type TaskApiContext } from "./task-api"
 import { sameTaskApiContext } from "./task-api-client"
 import { showToast } from "./toast"
@@ -143,8 +144,10 @@ pageLifecycle.onPageLoad(signal => {
   async function send<T>(active: Session, method: "GET" | "POST" | "PUT", body?: unknown, attempt?: AbortSignal): Promise<T | null> {
     if (!live(active)) return null
     const suffix = method === "GET" ? "?workBlockRead=1" : method === "POST" ? "/work-block-conflicts" : ""
-    const reply = await fetch(`/api/tasks/${encodeURIComponent(active.id)}${suffix}`, {
+    const reply = await safeFetch(`/api/tasks/${encodeURIComponent(active.id)}${suffix}`, {
       method,
+      redirect: "error",
+      timeoutMs: 12_000,
       headers: taskApiHeaders(active.context, { "Content-Type": "application/json", "X-Meitheal-Local-Conflict": "1" }),
       cache: "no-store",
       ...(body ? { body: JSON.stringify(body) } : {}),
@@ -343,7 +346,8 @@ pageLifecycle.onPageLoad(signal => {
     const opener = (event.target as Element).closest<HTMLElement>("[data-work-block-task]")
     const id = opener?.dataset.workBlockTask
     const context = currentTaskApiContext()
-    if (!id || !opener || !context || dialog.open) return
+    // Keep the task in one path segment, including for imported task keys.
+    if (!id || !/^[a-zA-Z0-9_:-][a-zA-Z0-9_.:-]*$/.test(id) || !opener || !context || dialog.open) return
     session?.lifetime.abort()
     session = { id, opener, context, lifetime: new AbortController() }
     get("task").textContent = get("due").textContent = ""
