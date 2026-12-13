@@ -14,7 +14,8 @@ async function submitTask(page: Page) {
     await route.fulfill({ response })
   })
   const response = page.waitForResponse(r => r.url().endsWith("/api/tasks") && r.request().method() === "POST")
-  await page.locator("#submit-new-task-btn").click()
+  // Wait for Today's refresh before navigating to the ticket.
+  await Promise.all([page.waitForEvent("load"), page.locator("#submit-new-task-btn").click()])
   expect((await response).status()).toBe(201)
   await page.unroute("**/api/tasks")
   expect(task).toMatchObject({ id: expect.any(String), ticket_key: expect.any(String) })
