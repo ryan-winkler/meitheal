@@ -106,9 +106,9 @@ if [ "${MEITHEAL_MODE-ha}" != "ha" ]; then
   exit 1
 fi
 export MEITHEAL_MODE=ha
-if ! s6-setuidgid meitheal node scripts/check-launch.mjs; then
-  exec s6-setuidgid meitheal node scripts/locked.mjs
-fi
+s6-setuidgid meitheal node scripts/check-launch.mjs || {
+  exec s6-setuidgid meitheal node scripts/locked.mjs "$?"
+}
 STARTUP_TS=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 echo "{\"event\":\"addon.startup\",\"version\":\"${MEITHEAL_VERSION}\",\"time\":\"${STARTUP_TS}\"}"
 

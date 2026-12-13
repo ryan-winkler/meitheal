@@ -18,9 +18,14 @@ function fixture() {
   const db = join(root, "household.db")
   const preload = join(root, "supervisor.mjs")
   writeFileSync(preload, `
+    let delayed = process.env.DELAYED === "1"
     globalThis.fetch = async (url, options) => {
       if (options.headers.authorization !== "Bearer fixture" || options.redirect !== "error" || !options.signal) {
         throw new Error("Missing Supervisor checks")
+      }
+      if (delayed && url.endsWith("/info") && !url.includes("/addons/")) {
+        delayed = false
+        return new Response(null, { status: 503 })
       }
       const paths = {
         "http://172.30.32.2/info": { supervisor: process.env.VERSION || "2026.10.4" },
@@ -33,7 +38,7 @@ function fixture() {
     }
   `)
   return {
-    db,
+    db, preload,
     markerPath: join(root, "journal"),
     migrate(options: Record<string, string>, code = 0, check = false) {
       const result = spawnSync(process.execPath, ["--import", preload, "scripts/migrate.mjs", ...(check ? ["--check"] : [])], {
@@ -156,5 +161,17 @@ test("standalone permits an HTTP loopback origin and refuses a missing installat
     const db = new DatabaseSync(f.db)
     try { db.exec("DELETE FROM auth_installation") } finally { db.close() }
     f.migrate(dev, 1)
+  } finally { f.close() }
+})
+
+test("a delayed Supervisor restarts the locked service without opening the database", () => {
+  const f = fixture()
+  try {
+    const result = spawnSync(process.execPath, ["--import", f.preload, "scripts/locked.mjs", "75"], {
+      cwd: web, encoding: "utf8", timeout: 12_000,
+      env: { ...ha, HOST: "127.0.0.1", PORT: "0", DELAYED: "1", MEITHEAL_DB_URL: "file:" + f.db },
+    })
+    expect(result.status, result.stderr).toBe(75)
+    expect(existsSync(f.db)).toBe(false)
   } finally { f.close() }
 })
