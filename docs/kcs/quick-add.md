@@ -18,9 +18,9 @@ Choose **Open full task form** to check dates, priority, tags, assignment and in
 
 Choose **Find existing** beside the Board name. If you selected part of the draft, Quick Add searches for those words. Otherwise it starts with the parsed title. You can also start with an empty field to see recent open tasks. Type a different title or a ticket number such as `DIY-12` without changing the draft.
 
-Check the ticket number when two tasks have the same title. Only open tasks on this Board appear. Use the arrow keys and Enter or select a result to inspect it. Close the ticket to return to the draft. From search, choose **Back to draft** or press Escape. The original text, selection, preview, Area and Project stay in the form. Pressing Enter in the draft still adds a task.
+Check the ticket number when two tasks have the same title. An older task without a ticket number shows a short task ID. Only open tasks on this Board appear. Use the arrow keys and Enter or select a result to inspect it. Close the ticket to return to the draft. From search, choose **Back to draft** or press Escape. The original text, selection, preview, Area and Project stay in the form. Pressing Enter in the draft still adds a task.
 
-If search is unavailable, retry or return to the draft. Looking up a task does not submit the form or confirm an interrupted save. When access to the Board is lost, the app discards private results and the draft.
+If search is unavailable, retry or return to the draft. Looking up a task does not submit the form or confirm an interrupted save. A failed access check hides the draft until you verify the Board again. If Board access is revoked or the account changes, the app discards the results and the draft. Close an already docked inspector before starting a new lookup.
 
 ## Check an interrupted save
 

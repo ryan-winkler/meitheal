@@ -395,3 +395,18 @@ test("a retained page cannot search or inspect under a different Home Assistant 
   detail.request.headers.set("X-Meitheal-Board-Session", boardSessionProof("member"))
   expect((await ingress(() => taskDetail(detail))).status).toBe(403)
 })
+
+test("unnumbered Household tasks with the same title still have distinct references", async () => {
+  const legacy = new DatabaseSync(join(directory, "test.db"))
+  const ids = ["older-task-a", "older-task-b", "unique-record"]
+  try {
+    const insert = legacy.prepare("INSERT INTO tasks(id,title,idempotency_key,request_id,created_at,updated_at,status) VALUES (?,?,?,?,100,101,'pending')")
+    for (const id of ids) insert.run(id, title, id, id)
+  } finally {
+    legacy.close()
+  }
+  const response = await invoke(await context(title, "household", "owner", null, "&scope=board_tasks"))
+  expect(response.status).toBe(200)
+  const { items } = (await response.json()).sections[0]
+  expect(items.map((item: { subtitle: string }) => item.subtitle).sort()).toEqual(["older-task-a", "older-task-b", "unique-r"])
+})

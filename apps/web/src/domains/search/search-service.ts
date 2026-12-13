@@ -92,6 +92,12 @@ export async function searchMeithealCatalog(
       boardOnly || options.scope === "all" || options.scope === "tasks"
         ? await taskRepo.searchTaskTitles({ query: options.query, limit: options.limit, openOnly: boardOnly })
         : []
+    // Older Household records can lack ticket numbers. Use the same short
+    // reference as global search unless two results share that prefix.
+    const legacyReference = (row: (typeof rows)[number]) => {
+      const short = row.id.slice(0, 8)
+      return rows.some(other => other !== row && other.id.startsWith(short)) ? row.id : short
+    }
     return {
       query: options.query,
       sections: rows.length
@@ -105,7 +111,7 @@ export async function searchMeithealCatalog(
                 taskId: row.id,
                 title: row.title,
                 href: `/tasks?board_id=${encodeURIComponent(scope.boardId)}&task=${encodeURIComponent(row.id)}`,
-                ...(row.ticket_key ? { subtitle: row.ticket_key } : {})
+                ...(row.ticket_key || boardOnly ? { subtitle: row.ticket_key ?? legacyReference(row) } : {})
               }))
             }
           ]

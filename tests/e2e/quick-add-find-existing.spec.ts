@@ -7,7 +7,8 @@ import { deferred } from "./_helpers"
 async function startDraft(page: Page, destination = "/?view=dashboard") {
   await page.goto(destination)
   await page.evaluate(() => localStorage.setItem("meitheal-workspace-v1:" + document.documentElement.dataset.workspaceScope, JSON.stringify({ capture: "quick" })))
-  await page.locator(destination === "/upcoming" ? "#upcoming-bar-new-task" : "#dashboard-bar-new-task").click()
+  const bar = destination === "/upcoming" || destination === "/today" ? destination.slice(1) : "dashboard"
+  await page.locator("#" + bar + "-bar-new-task").click()
   const draft = page.locator("#workspace-quick-title")
   await expect(draft).toBeFocused()
   return { draft, find: page.locator("[data-quick-find]"), search: page.locator("#search-hub-input") }
@@ -230,4 +231,26 @@ test("a missing ticket after an account switch never restores the old draft", as
   await page.locator("#search-hub-results").getByRole("option").click()
   await expect(page.getByRole("button", { name: "Refresh Board" })).toBeVisible()
   await expect(draft).toHaveCount(0)
+})
+
+test("Plan time on Today waits for the draft to close before refreshing", async ({ household, request, page }) => {
+  const title = "Buy sandpaper"
+  const headers = await currentBoardWriteHeaders(request, "household", { origin: household.origin })
+  expect((await request.post("/api/tasks", { headers, data: { title } })).status()).toBe(201)
+  const { draft, find } = await startDraft(page, "/today")
+  await draft.fill(title)
+  await find.click()
+  await page.locator("#search-hub-results").getByRole("option").click()
+  await page.locator("#td-work-block").click()
+  await page.locator("#work-block-start").fill("2027-01-03T17:00")
+  await page.locator("#work-block-check").click()
+  await page.locator("#work-block-save").click()
+  await expect(page.locator("#td-work-block-status")).toContainText("17:00–17:30")
+  await page.locator("#td-close").click()
+  await expect(draft).toBeFocused()
+  await expect(draft).toHaveValue(title)
+  const reload = page.waitForEvent("framenavigated", frame => frame === page.mainFrame())
+  await draft.press("Escape")
+  await reload
+  await expect(page.locator("#today-work")).toBeAttached()
 })

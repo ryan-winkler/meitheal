@@ -57,7 +57,6 @@ export async function openQuickAdd(trigger: HTMLElement | undefined, signal: Abo
   let needsRefresh = false
   let selectionRange: [number, number, "forward" | "backward" | "none"] | undefined
   document.addEventListener("meitheal:before-task-refresh", event => {
-    if (!lookup) return
     event.preventDefault()
     needsRefresh = true
   }, { signal: active })
@@ -77,7 +76,7 @@ export async function openQuickAdd(trigger: HTMLElement | undefined, signal: Abo
     // A server-rendered view can refresh after Cancel. During a handoff,
     // the full form takes responsibility for the pending refresh.
     if (needsRefresh) queueMicrotask(() => {
-      if (!signal.aborted) document.dispatchEvent(new CustomEvent("meitheal:tasks-changed"))
+      if (!signal.aborted) document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", { detail: { action: "inspection" } }))
     })
   }, { signal: active })
   document.addEventListener("meitheal:board-hidden", () => {
@@ -134,9 +133,9 @@ export async function openQuickAdd(trigger: HTMLElement | undefined, signal: Abo
       if (withheld) return fail()
       setBusy(false)
       needsRefresh = false
+      closeTablerModal(modal)
       document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", { detail: { action: "quick-add" } }))
       showToast("common.task_created")
-      closeTablerModal(modal)
       if (readWorkspacePreferences().afterTaskCreate === "open") openTaskDetailHandoff(created.id)
     } catch (cause) {
       if (!active.aborted) fail(cause instanceof TaskApiError && [400, 401, 403, 404, 413, 415, 422, 429].includes(cause.status))

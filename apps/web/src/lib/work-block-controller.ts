@@ -408,7 +408,9 @@ pageLifecycle.onPageLoad(signal => {
     if (!refreshAfterDetail) return
     refreshAfterDetail = false
     function refreshToday() {
-      if (location.pathname.endsWith("/today")) location.reload()
+      if (location.pathname.endsWith("/today")) {
+        document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", { detail: { action: "work-block" } }))
+      }
     }
     if (location.pathname.endsWith("/today")) refreshToday()
     else window.addEventListener("popstate", refreshToday, { once: true, signal })
