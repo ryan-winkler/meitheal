@@ -36,13 +36,11 @@ export async function canDisableBoardOwner(tx, accountId) {
 
 // Only after the verified operator redeems the setup code, in the same writer.
 export async function adoptOperatorReactions(tx, owner) {
-  try {
-    const { rows } = await tx.execute("SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name='task_reactions'")
-    if (rows.length) await tx.execute({
-      sql: "UPDATE task_reactions SET owner_key=? WHERE owner_key='local:standalone'",
-      args: [owner],
-    })
-  } catch (cause) {
-    throw new Error("Cannot transfer operator reactions. Check the original database before retrying setup.", { cause })
-  }
+  const { rows } = await tx.execute("SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name='task_reactions'")
+  if (!rows.length) return false
+  const result = await tx.execute({
+    sql: "UPDATE task_reactions SET owner_key=? WHERE owner_key='local:standalone'",
+    args: [owner],
+  })
+  return result.rowsAffected > 0
 }

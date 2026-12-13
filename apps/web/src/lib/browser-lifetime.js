@@ -68,7 +68,7 @@
     let timer
     const check = () => {
       const delay = deadline - performance.now()
-      if (delay > 0) timer = setTimeout(check, Math.min(delay, 2000000000))
+      if (delay > 0) timer = setTimeout(check, Math.min(delay, 24 * 60 * 60 * 1000))
       else {
         hide()
         void verify()

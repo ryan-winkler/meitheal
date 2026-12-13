@@ -53,7 +53,12 @@ export function bindSessionForms(signal: AbortSignal) {
           try { localStorage.setItem("meitheal:browser-change", crypto.randomUUID()) } catch { /* A session check also runs on focus. */ }
           if (action === "duration") location.reload()
           else if (result.signedOut) location.replace("/sign-in")
-          else location.replace(signInPath(result.destination))
+          else {
+            const [, area, key] = signInPath(result.destination).split("/")
+            if (!key) location.replace("/boards")
+            else if (area === "tickets") location.replace("/tickets/" + encodeURIComponent(key))
+            else location.replace("/boards/" + encodeURIComponent(key))
+          }
           return
         }
         if (action === "assignee") {

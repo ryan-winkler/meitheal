@@ -1,4 +1,5 @@
 import { createServer } from "node:http"
+import { setTimeout as wait } from "node:timers/promises"
 import { launchAuthority } from "./installation.mjs"
 
 // Liveness only. No imports from the application or the data layer.
@@ -8,27 +9,26 @@ const server = createServer((req, res) => {
   res.end(health && req.method === "GET" ? '{"status":"degraded","service":"meitheal-web"}' : undefined)
 }).listen(Number(process.env.PORT ?? 3000), process.env.MEITHEAL_HOST || process.env.HOST || "0.0.0.0")
 
-let timer
+const lifetime = new AbortController()
 function close(status) {
-  clearTimeout(timer)
+  lifetime.abort()
   server.close()
   server.closeAllConnections()
   process.exitCode = status
 }
 
-async function retry(delay) {
-  try {
-    if ((await launchAuthority())?.mode === "ha") {
-      close(75)
-      return
-    }
-  } catch { /* Remain locked while Supervisor is unavailable. */ }
-  const next = Math.min(delay * 2, 60_000)
-  if (server.listening) timer = setTimeout(retry, next, next)
-}
-
 // Never promote this liveness server. Let s6 repeat all startup checks.
 process.once("SIGTERM", () => close(0))
 if (process.argv[2] === "75" && process.env.MEITHEAL_MODE === "ha") {
-  timer = setTimeout(retry, 2000, 2000)
+  let delay = 2000
+  for (;;) {
+    await wait(delay, undefined, { signal: lifetime.signal }).catch(() => undefined)
+    if (!server.listening) break
+    const launch = await launchAuthority().catch(() => null)
+    if (server.listening && launch?.mode === "ha") {
+      close(75)
+      break
+    }
+    delay = Math.min(delay * 2, 60_000)
+  }
 }
