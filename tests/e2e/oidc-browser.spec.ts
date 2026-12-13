@@ -19,6 +19,9 @@ async function listen(server: Server, host: string) {
 
 const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url")
 
+// This spec launches a separate origin. Keep the browser's real Origin header.
+test.use({ extraHTTPHeaders: {} })
+
 test("a proven OIDC identity can use a separate browser session until the owner unlinks it", async ({ browser }) => {
   const root = await mkdtemp(join(tmpdir(), "meitheal-provider-"))
   const cert = join(root, "ca.pem")

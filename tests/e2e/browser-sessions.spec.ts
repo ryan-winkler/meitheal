@@ -10,6 +10,9 @@ import { standaloneHousehold, web as cwd } from "../helpers/standalone-household
 
 const day = 86400_000
 
+// This spec launches a separate origin. Keep the browser's real Origin header.
+test.use({ extraHTTPHeaders: {} })
+
 test("fixed expiry, renewable unlimited cookies and revocation use the same server record", async () => {
   const { env, folder, password, code } = await standaloneHousehold()
   const db = await openDatabaseForStartup(env.MEITHEAL_DB_URL, { markerPath: env.MEITHEAL_BOARD_GRANT_PATH })

@@ -4,6 +4,9 @@ import { expect, test, type Page } from "@playwright/test"
 import { spawn } from "../helpers/isolated-process"
 import { standaloneHousehold, web } from "../helpers/standalone-household"
 
+// This spec launches a separate origin. Keep the browser's real Origin header.
+test.use({ extraHTTPHeaders: {} })
+
 test("two browsers share a Board only after an owner grants access", async ({ browser }) => {
   const { origin, env, folder, code, password } = await standaloneHousehold()
   const app = spawn(process.execPath, ["scripts/serve.mjs"], { cwd: web, env, stdio: ["ignore", "ignore", "inherit"] })
