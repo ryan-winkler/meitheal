@@ -415,6 +415,18 @@ const planningProjection = (table: "areas" | "projects", column: string) => `CAS
   SELECT 1 FROM scoped_${table} AS linked WHERE linked.id = ${column} AND linked.retired_at IS NULL
 ) THEN ${column} ELSE NULL END`
 
+function checklistAfterConversion(expected: string, index: number, child: TaskCreationData): string | null {
+  let steps: unknown
+  try { steps = JSON.parse(expected) } catch { return null }
+  if (!Array.isArray(steps) || !Number.isSafeInteger(index) || index < 0 || index >= steps.length) return null
+  const step = steps[index]
+  const text = typeof step === "string" ? step : step?.text ?? step?.title
+  const done = [step?.done, step?.checked, step?.completed].find(value => typeof value === "boolean") ?? false
+  if (typeof text !== "string" || text.trim() !== child.title || done !== isDoneStatus(child.status)) return null
+  steps.splice(index, 1)
+  return JSON.stringify(steps)
+}
+
 export type DeleteWorkResult = { ok: true, id: string, eventId: string } | { ok: false, errorCode: "unavailable" | "conflict" }
 
 export type WorkCreateMetadata = {
@@ -427,6 +439,7 @@ export type WorkCreateMetadata = {
   templateSnapshot?: { templateId: string, expectedTemplateJson: string }
   captureAttemptDigest?: string
   clientIdempotencyKey?: string
+  checklistStep?: { expected: string, index: number }
   requestId?: string
   activityActor?: RecentTaskActor
   newLabels?: string[]
@@ -1838,11 +1851,29 @@ export class TaskRepository {
     let client = this.forOperation("create")
     if (isDoneStatus(data.status) || metadata.routineOccurrence?.complete) client = boardOperationClient(client, this.scope, { resource: "task", action: "complete" })
     if (metadata.newLabels?.length) client = boardOperationClient(client, this.scope, { resource: "label", action: "create" })
+    if (metadata.checklistStep) {
+      if (!data.parent_id || !metadata.clientIdempotencyKey) return { ok: false, errorCode: "invalid" }
+      client = boardOperationClient(client, this.scope, { resource: "task", action: "edit" }, [data.parent_id])
+    }
     metadata.signal?.throwIfAborted()
     const tx = await acquirePrivateBoardWriter(client, this.scope, metadata.signal)
     try {
       const result = await this.createWorkInWriter(tx, data, metadata, createdAt)
       if (!result.ok) return result
+      if (metadata.checklistStep && data.parent_id && !result.replayed) {
+        // Keep the new child private until the same writer removes the exact saved step.
+        const { expected, index } = metadata.checklistStep
+        const { rows: [parent] } = await tx.execute(scopedTaskRead(this.scope,
+          sql`SELECT checklists, task_kind FROM scoped_tasks WHERE id = ${data.parent_id}`))
+        if (!parent || parent.task_kind === "shopping_item") return { ok: false, errorCode: "unavailable" }
+        if (parent.checklists !== expected) return { ok: false, errorCode: "conflict" }
+        const remaining = checklistAfterConversion(expected, index, data)
+        if (!remaining) return { ok: false, errorCode: "invalid" }
+        const edit = await this.updateTaskCommand(data.parent_id, { checklists: remaining }, {
+          expectedChecklists: expected, signal: metadata.signal, activity: metadata.activityActor,
+        }, tx)
+        if (!edit.ok) return { ok: false, errorCode: edit.errorCode === "unavailable" ? "unavailable" : "conflict" }
+      }
       metadata.signal?.throwIfAborted()
       await tx.commit()
       const current = await validateBoardScope(this.scope, this.client, { resource: "task", action: "create" })
@@ -2004,7 +2035,8 @@ export class TaskRepository {
         if (existing.rows.length) return { ok: false, errorCode: "capture_conflict" }
       }
       const operationOwner = createHash("sha256").update(JSON.stringify([1, this.scope.principal.kind, this.scope.principal.id, "task.create"])).digest("hex")
-      const digest = createHash("sha256").update(JSON.stringify(Object.fromEntries(Object.entries(data).filter(([key]) => !["id", "source", "created_by"].includes(key))))).digest("hex")
+      const submitted = Object.fromEntries(Object.entries(data).filter(([key]) => !["id", "source", "created_by"].includes(key)))
+      const digest = createHash("sha256").update(JSON.stringify(metadata.checklistStep ? [submitted, metadata.checklistStep] : submitted)).digest("hex")
       if (metadata.clientIdempotencyKey) {
         const { rows: [previous] } = await tx.execute(sql`SELECT id, operation_digest FROM tasks WHERE ${taskOwnedBy(this.scope)} AND operation_owner = ${operationOwner} AND client_idempotency_key = ${metadata.clientIdempotencyKey}`)
         if (previous) {

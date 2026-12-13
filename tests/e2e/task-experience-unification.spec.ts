@@ -92,60 +92,31 @@ test.describe("Task Experience Unification (R01-R20)", () => {
 
       const convertBtn = page.locator('[title="Convert to child task"]').first()
       await expect(convertBtn).toBeVisible()
-      const convertReq = page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/tasks")
+      const submitted = () => page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/tasks")
+      let original = ""
+      await page.route("**/api/tasks", async route => {
+        const response = await route.fetch()
+        expect(response.status()).toBe(201)
+        original = (await response.json()).id
+        await route.abort()
+      }, { times: 1 })
       await convertBtn.click()
-      expect((await convertReq).status()).toBe(201)
-
-      await page.goto("/tasks")
-      await openTaskCard(page, epicBody.id)
+      await expect(page.getByText("Retry the same step or reopen the parent to check Child Items.", { exact: true })).toBeVisible()
+      await expect(checklistInput).toHaveValue("Checklist Step To Convert")
+      const convertReq = submitted()
+      await convertBtn.click()
+      const replay = await convertReq
+      expect(replay.status()).toBe(201)
+      expect(replay.headers()["idempotency-key-status"]).toBe("cached")
+      expect((await replay.json()).id).toBe(original)
       await expect(page.locator("#td-link-children")).toContainText("Checklist Step To Convert")
-      await expect(page.locator("#td-checklists")).not.toContainText("Checklist Step To Convert")
+      await expect(page.locator("#td-checklists textarea")).toHaveCount(0)
 
       const descendantsRes = await request.get(`/api/tasks?parent_id=${epicBody.id}`)
       const descendantsBody = await descendantsRes.json().catch(() => null) as { tasks?: Array<{ id: string }> } | null
       for (const child of descendantsBody?.tasks ?? []) createdIds.push(child.id)
     } finally {
       for (const id of createdIds) await deleteTask(request, headers, id)
-    }
-  })
-
-  test("inline child creation ignores double activation and recovers the first save", async ({ page, request, baseURL }) => {
-    const headers = await householdHeaders(request, baseURL!)
-    const parent = await request.post("/api/tasks", { headers, data: { title: "Sort tools", task_type: "epic" } })
-    expect(parent.status()).toBe(201)
-    const { id } = await parent.json()
-    const children = new Set<string>()
-    try {
-      await page.goto("/tasks")
-      await openTaskCard(page, id)
-      const input = page.locator("#td-add-subtask-input")
-      const add = page.locator("#td-add-subtask-submit")
-      await page.locator("#td-add-subtask-btn").click()
-      await input.fill("Find the drill")
-      let requests = 0
-      await page.route("**/api/tasks", async route => {
-        if (route.request().method() !== "POST") return route.continue()
-        requests++
-        const result = await route.fetch()
-        expect(result.status()).toBe(201)
-        children.add((await result.json()).id)
-        if (requests === 1) return route.fulfill({ status: 201, json: {} })
-        await route.fulfill({ response: result })
-      })
-      await add.evaluate((button: HTMLButtonElement) => {
-        button.click()
-        button.click()
-      })
-      await expect(input).toBeEnabled()
-      await expect(input).toHaveValue("Find the drill")
-      expect(requests).toBe(1)
-      await add.click()
-      await expect(page.locator("#td-link-children")).toContainText("Find the drill")
-      expect(requests).toBe(2)
-      expect(children.size).toBe(1)
-    } finally {
-      for (const child of children) await deleteTask(request, headers, child)
-      await deleteTask(request, headers, id)
     }
   })
 

@@ -1,5 +1,7 @@
 import Sortable from "sortablejs"
+import { browserUuid } from "@lib/browser-uuid"
 import { createChecklistItem } from "@lib/checklist-items"
+import { byId, domEl } from "@lib/dom-helpers"
 import { notifyInactivityTaskChanged } from "@lib/inactivity-client"
 import {
   SHOPPING_UNITS,
@@ -14,11 +16,21 @@ import { currentTaskApiContext, taskApiHeaders } from "@lib/task-api"
 import { defaultChildTaskType } from "@lib/task-editor-fields"
 import { formatTicketKey, parseTicketKey } from "@lib/ticket-key"
 import { showToast } from "@lib/toast"
-import { createSpriteIconElement } from "../../generated/icon-registry"
+import { createSpriteIconElement, type IconName } from "../../generated/icon-registry"
 
 type Item = { id?: string; text: string; done: boolean }
 export type ModalShoppingItem = { name: string; qty: number | string; unit: string; category: string; checked: boolean }
 type ShoppingMeta = { name?: string; qty: number; unit: string; category: string }
+
+function checklistButton(className: string, icon: IconName, label: string, size: number, title?: string) {
+  const button = domEl("button")
+  button.type = "button"
+  button.className = className
+  button.setAttribute("aria-label", label)
+  if (title) button.title = title
+  button.append(createSpriteIconElement(icon, { size }))
+  return button
+}
 
 function normalizeCategoryValue(raw: unknown): string {
   if (typeof raw !== "string") return ""
@@ -132,22 +144,25 @@ export function showTaskChecklist(
   write: (send: (version: number | null) => Promise<Response>) => Promise<Response>,
   ticketKey?: string,
   options?: {
+    canCreate: boolean
+    canEdit: boolean
+    canComplete: boolean
     taskKind?: string | null | undefined
     shoppingItems?: ShoppingInputItem[] | null | undefined
     onShoppingItemsChange?: (items: ModalShoppingItem[]) => void
     buildShoppingCustomFields?: (items: ModalShoppingItem[]) => string
   },
 ) {
-  const container = document.getElementById("td-checklists")
-  const add = document.querySelector<HTMLButtonElement>("#td-add-checklist-item")
-  const uncheckAll = document.querySelector<HTMLButtonElement>("#td-checklist-uncheck-all")
-  const progress = document.getElementById("td-checklist-progress")
-  const done = document.getElementById("td-checklist-done")
-  const total = document.getElementById("td-checklist-total")
-  const bar = document.getElementById("td-checklist-progress-bar")
-  const message = document.getElementById("td-checklist-message")
-  const recover = document.querySelector<HTMLButtonElement>("#td-checklist-recover")
-  const recoveredDraft = document.querySelector<HTMLDetailsElement>("#td-checklist-draft")
+  const container = byId("td-checklists")
+  const add = byId<HTMLButtonElement>("td-add-checklist-item")
+  const uncheckAll = byId<HTMLButtonElement>("td-checklist-uncheck-all")
+  const progress = byId("td-checklist-progress")
+  const done = byId("td-checklist-done")
+  const total = byId("td-checklist-total")
+  const bar = byId("td-checklist-progress-bar")
+  const message = byId("td-checklist-message")
+  const recover = byId<HTMLButtonElement>("td-checklist-recover")
+  const recoveredDraft = byId<HTMLDetailsElement>("td-checklist-draft")
   const draftRows = recoveredDraft?.querySelector("ol")
   if (!container || !add || !progress || !done || !total || !bar || !message ||
       !recover || !recoveredDraft || !draftRows) return
@@ -250,10 +265,15 @@ export function showTaskChecklist(
     options.onShoppingItemsChange(buildShoppingItems())
   }
   let problem: "retry" | "conflict" | null = null
+  let conversion: { body: string, key: string } | undefined
   let textEditPending = false
   let rendering = false
 
+  const editable = options?.canEdit !== false
+  container.inert = false
+  add.hidden = !editable
   add.disabled = loaded === null
+  if (uncheckAll) uncheckAll.disabled = !editable
   recover.disabled = false
   recover.hidden = true
   recoveredDraft.hidden = true
@@ -294,6 +314,7 @@ export function showTaskChecklist(
   }
 
   const sortable = Sortable.create(container, {
+    disabled: !editable,
     handle: ".td-cl-drag",
     animation: 160,
     easing: "cubic-bezier(0.23, 1, 0.32, 1)",
@@ -324,7 +345,7 @@ export function showTaskChecklist(
     done!.textContent = String(count)
     total!.textContent = String(items.length)
     bar!.style.width = items.length ? (count * 100 / items.length) + "%" : "0%"
-    if (uncheckAll) uncheckAll.hidden = count === 0
+    if (uncheckAll) uncheckAll.hidden = !editable || count === 0
   }
 
   const updateItemAt = (index: number, patch: Partial<Item>) => {
@@ -340,7 +361,7 @@ export function showTaskChecklist(
   function render(focus?: { index: number; selector: string; scrollIntoView?: boolean; highlight?: boolean }) {
     if (signal.aborted) return
     rendering = true
-    const subtitleEl = document.getElementById("td-checklist-subtitle")
+    const subtitleEl = byId("td-checklist-subtitle")
     if (subtitleEl) {
       subtitleEl.textContent = isShopping
         ? "Items on this shopping list — drag the grip handle to sort by aisle."
@@ -348,28 +369,24 @@ export function showTaskChecklist(
     }
     const rows = items.map((item, index) => {
       const displayName = isShopping ? shoppingName(item) : item.text
-      const row = document.createElement("div")
+      const itemName = displayName || `item ${index + 1}`
+      const row = domEl("div")
       row.className = isShopping
         ? `td-cl-row td-shop-row group${item.done ? " is-checked" : ""}`
         : `td-cl-row td-keep-row group${item.done ? " is-checked" : ""}`
       row.dataset.checklistRow = String(index)
 
-      const dragHandle = document.createElement("button")
-      dragHandle.type = "button"
-      dragHandle.className = "td-cl-drag"
-      dragHandle.setAttribute("aria-label", `Drag to reorder ${displayName || `item ${index + 1}`}`)
-      dragHandle.title = "Drag to reorder"
-      dragHandle.replaceChildren(createSpriteIconElement("grip-vertical", { size: 15 }))
+      const dragHandle = checklistButton("td-cl-drag", "grip-vertical", `Drag to reorder ${itemName}`, 15, "Drag to reorder")
 
-      const checkbox = document.createElement("input")
+      const checkbox = domEl("input")
       checkbox.type = "checkbox"
       checkbox.className = "form-check-input td-keep-check"
       checkbox.setAttribute("aria-label", displayName || `Checklist item ${index + 1}`)
       checkbox.checked = Boolean(item.done)
 
-      const editor = document.createElement("div")
+      const editor = domEl("div")
       editor.className = "checklist-editor"
-      const text = document.createElement("textarea")
+      const text = domEl("textarea")
       text.className = "td-keep-text"
       text.rows = 1
       text.setAttribute("aria-label", isShopping ? `Shopping item ${index + 1}` : `Checklist item ${index + 1}`)
@@ -378,19 +395,11 @@ export function showTaskChecklist(
       editor.dataset.content = displayName
       editor.appendChild(text)
 
-      const promoteBtn = document.createElement("button")
-      promoteBtn.type = "button"
-      promoteBtn.className = "td-cl-action opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
-      promoteBtn.setAttribute("aria-label", `Convert checklist item ${index + 1} to child task`)
-      promoteBtn.title = "Convert to child task"
-      promoteBtn.replaceChildren(createSpriteIconElement("corner-down-right", { size: 14 }))
-
-      const delBtn = document.createElement("button")
-      delBtn.type = "button"
-      delBtn.className = "td-cl-del"
-      delBtn.setAttribute("aria-label", `Delete checklist item ${index + 1}`)
-      delBtn.title = "Delete item"
-      delBtn.replaceChildren(createSpriteIconElement("x", { size: 14 }))
+      const promoteBtn = checklistButton(
+        "td-cl-action opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity",
+        "corner-down-right", `Convert checklist item ${index + 1} to child task`, 14, "Convert to child task",
+      )
+      const delBtn = checklistButton("td-cl-del", "x", `Delete checklist item ${index + 1}`, 14, "Delete item")
 
       const rowControls: HTMLElement[] = [dragHandle, checkbox, editor]
       if (isShopping) {
@@ -399,21 +408,17 @@ export function showTaskChecklist(
           meta = { qty: 1, unit: "pcs", category: "" }
           setItemMeta(item, meta)
         }
-        const shopControls = document.createElement("div")
+        const shopControls = domEl("div")
         shopControls.className = "td-shop-controls"
 
-        const stepper = document.createElement("div")
+        const stepper = domEl("div")
         stepper.className = "nt-qty-stepper nt-qty-stepper--sm"
         stepper.setAttribute("role", "group")
-        stepper.setAttribute("aria-label", `Quantity for ${displayName || `item ${index + 1}`}`)
+        stepper.setAttribute("aria-label", `Quantity for ${itemName}`)
 
-        const decBtn = document.createElement("button")
-        decBtn.type = "button"
-        decBtn.className = "nt-qty-btn"
-        decBtn.setAttribute("aria-label", `Decrease quantity for ${displayName || `item ${index + 1}`}`)
-        decBtn.replaceChildren(createSpriteIconElement("minus", { size: 12 }))
+        const decBtn = checklistButton("nt-qty-btn", "minus", `Decrease quantity for ${itemName}`, 12)
 
-        const qtyInput = document.createElement("input")
+        const qtyInput = domEl("input")
         qtyInput.type = "number"
         qtyInput.min = "1"
         qtyInput.max = "999"
@@ -421,13 +426,9 @@ export function showTaskChecklist(
         qtyInput.inputMode = "numeric"
         qtyInput.value = String(meta.qty)
         qtyInput.className = "nt-qty-input"
-        qtyInput.setAttribute("aria-label", `Quantity for ${displayName || `item ${index + 1}`}`)
+        qtyInput.setAttribute("aria-label", `Quantity for ${itemName}`)
 
-        const incBtn = document.createElement("button")
-        incBtn.type = "button"
-        incBtn.className = "nt-qty-btn"
-        incBtn.setAttribute("aria-label", `Increase quantity for ${displayName || `item ${index + 1}`}`)
-        incBtn.replaceChildren(createSpriteIconElement("plus", { size: 12 }))
+        const incBtn = checklistButton("nt-qty-btn", "plus", `Increase quantity for ${itemName}`, 12)
 
         const setQty = (val: number) => {
           const next = clampShoppingQty(val)
@@ -440,9 +441,9 @@ export function showTaskChecklist(
         qtyInput.addEventListener("change", () => setQty(Number(qtyInput.value || 1)), { signal })
         stepper.append(decBtn, qtyInput, incBtn)
 
-        const unitSelect = document.createElement("select")
+        const unitSelect = domEl("select")
         unitSelect.className = "form-select text-xs td-shop-unit"
-        unitSelect.setAttribute("aria-label", `Unit for ${displayName || `item ${index + 1}`}`)
+        unitSelect.setAttribute("aria-label", `Unit for ${itemName}`)
         for (const u of SHOPPING_UNITS) {
           unitSelect.append(new Option(u.label, u.value))
         }
@@ -452,9 +453,9 @@ export function showTaskChecklist(
           emitShoppingChange()
         }, { signal })
 
-        const catSelect = document.createElement("select")
+        const catSelect = domEl("select")
         catSelect.className = "form-select text-xs td-shop-cat"
-        catSelect.setAttribute("aria-label", `Category for ${displayName || `item ${index + 1}`}`)
+        catSelect.setAttribute("aria-label", `Category for ${itemName}`)
         catSelect.append(new Option("Uncategorized", ""))
         for (const cat of shoppingCategories) {
           catSelect.append(new Option(cat.label, cat.slug))
@@ -474,9 +475,18 @@ export function showTaskChecklist(
         row.append(...rowControls, promoteBtn, delBtn)
       }
 
+      if (!editable) {
+        text.readOnly = true
+        checkbox.disabled = true
+        row.querySelectorAll("button,select,input:not([type=checkbox])").forEach(control => control.setAttribute("disabled", ""))
+        dragHandle.hidden = delBtn.hidden = promoteBtn.hidden = true
+        return row
+      }
+      promoteBtn.hidden = !options?.canCreate || (item.done && !options.canComplete)
       text.addEventListener("input", () => { editor.dataset.content = text.value }, { signal })
       checkbox.addEventListener("change", () => {
         if (!updateItemAt(index, { done: checkbox.checked })) return
+        promoteBtn.hidden = !options?.canCreate || (checkbox.checked && !options.canComplete)
         row.classList.toggle("is-checked", checkbox.checked)
         updateProgress()
         if (isShopping) emitShoppingChange()
@@ -506,45 +516,63 @@ export function showTaskChecklist(
         void save()
       }, { signal })
       promoteBtn.addEventListener("click", async () => {
+        const ctx = currentTaskApiContext()
         const current = items[index]
-        if (!current || promoteBtn.disabled || signal.aborted) return
-        const childTitle = current.text.trim()
-        if (!childTitle) return
-        promoteBtn.disabled = true
+        if (!ctx || !current?.text.trim() || container.inert || problem || signal.aborted) return
+        container.inert = add.disabled = true
+        if (uncheckAll) uncheckAll.disabled = true
         try {
-          const ctx = currentTaskApiContext()
-          const parentArea = (document.getElementById("td-area") as HTMLSelectElement | null)?.value || null
-          const parentProject = (document.getElementById("td-project") as HTMLSelectElement | null)?.value || null
-          const parentType = (document.getElementById("td-task-type") as HTMLSelectElement | null)?.value
+          const pending = pendingChecklistSave(taskId)
+          if (pending && !await pending) return
+          if (signal.aborted || problem || !savedRaw || !equal(saved, persistedItems())) return
+          const position = persistedItems().indexOf(current)
+          if (position < 0) return
+          const body = JSON.stringify({
+            title: current.text.trim(),
+            parent_id: taskId,
+            task_type: defaultChildTaskType(byId<HTMLSelectElement>("td-task-type")?.value),
+            status: current.done ? "complete" : "pending",
+            area_id: byId<HTMLSelectElement>("td-area")?.value || null,
+            project_id: byId<HTMLSelectElement>("td-project")?.value || null,
+            checklist_step: { expected: savedRaw, index: position },
+          })
+          if (conversion?.body !== body) conversion = { body, key: browserUuid() }
           const res = await fetch("/api/tasks", { // nosemgrep
             method: "POST",
-            headers: ctx ? taskApiHeaders(ctx, { "content-type": "application/json" }) : { "content-type": "application/json" },
-            body: JSON.stringify({
-              title: childTitle,
-              parent_id: taskId,
-              task_type: defaultChildTaskType(parentType),
-              status: current.done ? "complete" : "pending",
-              ...(parentArea ? { area_id: parentArea } : {}),
-              ...(parentProject ? { project_id: parentProject } : {}),
-            }),
-            signal,
+            headers: taskApiHeaders(ctx, { "content-type": "application/json", "Idempotency-Key": conversion.key }),
+            body,
+            signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
           })
-          if (!res.ok) {
-            const err = await res.json().catch(() => null) as { error?: string; detail?: string } | null
-            showToast(err?.error ?? err?.detail ?? "Could not convert step to child task", "error")
+          if (res.status === 409) return report("conflict")
+          const child = await res.json()
+          if (signal.aborted) return
+          if (!res.ok && res.status >= 400 && res.status < 500) {
+            showToast(child?.errorCode === "hierarchy_invalid" ? child.error : "Check the saved step and your permissions.", "error")
             return
           }
-          items.splice(index, 1)
+          if (!res.ok || !child?.id || child.parent_id !== taskId) throw new Error("Unconfirmed conversion")
+          conversion = undefined
+          const savedIndex = items.indexOf(current)
+          if (savedIndex < 0) return report("conflict")
+          items.splice(savedIndex, 1)
+          saved = persistedItems()
+          const snapshot = JSON.parse(savedRaw)
+          snapshot.splice(position, 1)
+          savedRaw = JSON.stringify(snapshot)
           render()
-          await save()
-          if (signal.aborted) return
+          notifyInactivityTaskChanged(taskId)
           document.dispatchEvent(new CustomEvent("meitheal:refresh-task-detail", { detail: { taskId } }))
           document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", { detail: { action: "checklist-promoted" } }))
           showToast("Converted step to child task", "success")
         } catch {
-          if (!signal.aborted) showToast("Network error converting step", "error")
+          if (!signal.aborted) showToast("Retry the same step or reopen the parent to check Child Items.", "error")
         } finally {
-          if (!signal.aborted) promoteBtn.disabled = false
+          if (!signal.aborted) {
+            container.inert = add.disabled = false
+            if (uncheckAll) uncheckAll.disabled = false
+            if (problem) recover.focus()
+            else if (promoteBtn.isConnected) promoteBtn.focus()
+          }
         }
       }, { signal })
       delBtn.addEventListener("click", () => {
@@ -727,7 +755,7 @@ export function showTaskChecklist(
       const editing = document.activeElement
       if (editing instanceof HTMLTextAreaElement && container.contains(editing)) editing.blur()
       draftRows.replaceChildren(...(items.length ? items : [{ text: "No items", done: false }]).map(item => {
-        const entry = document.createElement("li")
+        const entry = domEl("li")
         entry.textContent = item.done ? item.text + " (checked)" : item.text
         return entry
       }))

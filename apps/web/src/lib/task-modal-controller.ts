@@ -1728,6 +1728,9 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
           checklistAbortController = controller
           parentSignal.addEventListener("abort", () => controller.abort(), { once: true })
           const storedShopping = cfApi.getStructuredField("items")
+          const canCreate = !document.querySelector('meta[name="meitheal-task-create"][content="false"]')
+          const childForm = byId("td-add-subtask")
+          if (childForm) childForm.hidden = !canCreate
           hasChecklistTextDraft = showTaskChecklist(
             taskId,
             rawChecklist,
@@ -1735,6 +1738,9 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
             send => saveTaskChecklist(taskId, send),
             ticketKey,
             {
+              canCreate,
+              canEdit: currentTaskActions.has("edit"),
+              canComplete: currentTaskActions.has("complete"),
               taskKind: currentTaskKind,
               shoppingItems: Array.isArray(storedShopping) ? storedShopping : undefined,
               onShoppingItemsChange: items => {

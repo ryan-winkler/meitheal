@@ -727,3 +727,9 @@ Review integrations in Board settings. A denied or retired destination pauses it
 Startup no longer deletes tasks by matching recursive ticket prefixes in their titles. Provider import normalization remains in the scoped command path. Review existing duplicates and repair them through ordinary authorized task commands.
 
 Native Home Assistant integration setup binds a credential to an explicit Board. Only unambiguous current server credential metadata can migrate an older entry. Private work stays out of global HA entities and logbook. Human calls use the official current-user Supervisor ingress path and retain the configured credential as a separate ceiling; an absent or invalid user proof cannot fall back to a broader credential. Verify this in the native Supervisor tier before acceptance.
+
+## Check checklist conversion
+
+On a disposable Board, give a parent two steps with the same text and different step IDs. Reverse their order in another session. Converting against the old order must leave both steps in place with no child. Load the latest checklist, select one step and confirm that exactly its ID disappears. Drop the reply and retry the unchanged request. Verify a single child under the same parent.
+
+The browser sends the parent ID, a request key and the original checklist with a zero-based position to the task creation route. Both writes use the same Board transaction. A conflict calls for a fresh read of the parent. Keep checklist contents and request keys out of logs. Run the checklist conversion, task experience and Board viewer browser cases after building the web app.
