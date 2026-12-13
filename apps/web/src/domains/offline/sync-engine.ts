@@ -17,6 +17,7 @@ import {
   incrementRetryCount,
   putTask,
   cleanupExpiredSyncOps,
+  type OfflinePartition,
   type PendingSyncOperation,
   type OfflineTask,
 } from "./offline-store"
@@ -38,6 +39,7 @@ export interface SyncResult {
 export interface SyncEventDetail {
   type: "sync-start" | "sync-complete" | "sync-error" | "conflict-resolved"
   result?: SyncResult | undefined
+  deferred?: OfflinePartition
   conflict?: { entityId: string; localUpdatedAt: string; serverUpdatedAt: string } | undefined
   error?: string | undefined
 }
@@ -93,7 +95,7 @@ export async function processSyncQueue(): Promise<SyncResult> {
       }
       if (signal.aborted || document.hidden || !navigator.onLine || !await verifyOfflineBoard(partition.boardId) || signal.aborted) {
         result.failed++
-        emitSyncEvent({ type: "sync-error", error: "Verify access to the original Board before syncing. Offline changes remain saved." })
+        emitSyncEvent({ type: "sync-error", deferred: partition, error: "Verify access to the original Board before syncing. Offline changes remain saved." })
         break
       }
       result.processed++

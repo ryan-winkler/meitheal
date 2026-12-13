@@ -22,6 +22,8 @@ If the form cannot confirm an online save, it keeps the entry on this page and l
 
 Keep the original page open. If Meitheal cannot verify access, it hides the Board and holds the task form, Quick add or shortcut entry in that page. Home Assistant manages sign-in.
 
+An open image preview closes so you can use the verification controls. After access returns, open the image again if needed. Your unfinished comment stays in the editor.
+
 1. Choose **Open Home Assistant**. If the browser blocks the link, open Home Assistant in another tab in the same browser.
 2. Open Meitheal with the original account. Return to the first page and choose **Retry verification** if the form is still hidden.
 3. Check the destination and the last save result. Verification only restores access. For an uncertain result, choose **Check save** if available or look for the task on its Board. For a rejected save, correct the entry and submit it when ready.
@@ -33,6 +35,8 @@ Unsaved input depends on the original page staying open. Reloading, closing the 
 ## Pending changes
 
 A pending operation keeps its original Board, actor, placement and retry identity. Reconnect using the same account and Board. Do not create another task just because the response was lost.
+
+If access pauses between two offline saves, the first can already be on the Board. Once verification succeeds, Meitheal can resume the unsent change. Check the original Board before entering either task again.
 
 If you close the app while a change is pending, reopen it while connected and
 return to the original account and Board. Replay runs in the open app after it

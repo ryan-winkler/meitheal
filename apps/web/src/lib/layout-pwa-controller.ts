@@ -260,11 +260,9 @@ async function flushOfflineOutbox(partition = currentOfflinePartition()) {
 function resumeOfflineOutbox() {
   if (deferredPartition && navigator.onLine) void flushOfflineOutbox(deferredPartition).catch(() => {})
 }
-// Verification can also pause a run after it has started. Never schedule
-// another submission from a rejected write or a lost reply.
+// Only an unsent operation can defer replay, even after earlier writes succeeded.
 window.addEventListener("meitheal-sync", ((event: CustomEvent<SyncEventDetail>) => {
-  const { result } = event.detail
-  if (result?.failed && !result.processed && replayPaused()) deferredPartition = currentOfflinePartition()
+  if (event.detail.deferred && replayPaused()) deferredPartition = event.detail.deferred
 }) as EventListener, options)
 document.addEventListener("meitheal:board-verified", resumeOfflineOutbox, options)
 document.addEventListener("visibilitychange", resumeOfflineOutbox, options)

@@ -17,6 +17,25 @@ test("Today uses the configured new task shortcut instead of a second hardcoded 
   await expect(page.locator("#new-task-title-input")).toBeFocused()
 })
 
+test("Today shows a replayed task without replacing the next draft", async ({ household, request, page }) => {
+  const headers = await currentBoardWriteHeaders(request, "household", { origin: household.origin })
+  await page.goto("/today")
+  await expect(page.locator("#new-task-overlay")).toHaveAttribute("data-new-task-controller", "ready")
+  const input = page.locator("#quick-add-input")
+  await input.fill("Measure the shelves")
+  const due = await page.locator("#page-shell").getAttribute("data-today-day")
+  const result = await request.post("/api/tasks", { headers, data: { title: "Collect the boards", due_date: due } })
+  expect(result.status()).toBe(201)
+  const { id } = await result.json()
+  const row = page.locator(`#today-due-list .tli[data-id="${id}"]`)
+  await expect(row).toHaveCount(0)
+  await page.evaluate(() => document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", { detail: { dataOnly: true } })))
+  await expect(row).toBeVisible()
+  await expect(row).toHaveAttribute("draggable", "true")
+  await expect(input).toHaveValue("Measure the shelves")
+  await expect(input).toBeFocused()
+})
+
 test("Today keeps the selected Board and placement and protects the next task during a slow save", async ({ household, request, page }) => {
   const headers = await currentBoardWriteHeaders(request, "household", { origin: household.origin })
   const board = await request.post("/api/boards", { headers, data: { name: "Workshop" } })

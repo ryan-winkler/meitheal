@@ -31,7 +31,8 @@ export async function openQuickAdd(trigger: HTMLElement | undefined, signal: Abo
     controller.abort()
     clone.remove()
   }
-  const setBusy = (busy: boolean, uncertain = false) => {
+  let uncertain = false
+  const setBusy = (busy: boolean) => {
     submit.disabled = busy
     full.disabled = busy || uncertain
     submit.classList.toggle("btn-loading", busy)
@@ -40,8 +41,10 @@ export async function openQuickAdd(trigger: HTMLElement | undefined, signal: Abo
     status.hidden = !busy
   }
   const fail = (rejected = false) => {
-    setBusy(false, !rejected)
-    error.textContent = (rejected ? error.dataset.rejected : error.dataset.uncertain) ?? ""
+    // A rejected retry tells us nothing about the first save.
+    uncertain ||= !rejected
+    setBusy(false)
+    error.textContent = (uncertain ? error.dataset.uncertain : error.dataset.rejected) ?? ""
     error.hidden = false
   }
   signal.addEventListener("abort", remove, { once: true, signal: controller.signal })

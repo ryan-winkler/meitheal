@@ -3,8 +3,10 @@ import { expect } from "@playwright/test"
 import { test } from "../scripts/settings-persistence-fixture"
 import { deferred } from "./_helpers"
 
-for (const paused of [true, false]) {
-  test(`an offline shortcut syncs only its saved entry after ${paused ? "a paused reconnect" : "a failed Board check"}`, async ({ household, page, request }) => {
+for (const scenario of ["a paused reconnect", "a failed Board check", "a failed check after one successful write"]) {
+  test(`an offline shortcut syncs only its saved entries after ${scenario}`, async ({ household, page, request }) => {
+    const paused = scenario === "a paused reconnect"
+    const partial = scenario === "a failed check after one successful write"
     const writes: string[] = []
     page.on("request", outgoing => {
       if (outgoing.method() === "POST" && outgoing.url().endsWith("/api/tasks")) {
@@ -20,6 +22,11 @@ for (const paused of [true, false]) {
     await page.locator("#new-pwa-submit").click()
     await expect(page.locator("#new-pwa-feedback")).toContainText("Saved offline")
     await expect(page.locator("#meitheal-offline-banner-text")).toContainText("1 pending")
+    if (partial) {
+      await title.fill("Return the library book")
+      await page.locator("#new-pwa-submit").click()
+      await expect(page.locator("#meitheal-offline-banner-text")).toContainText("2 pending")
+    }
     await title.fill("Keep editing this entry")
     if (paused) {
       await page.evaluate(() => window.dispatchEvent(new Event("meitheal:ingress-session-expired")))
@@ -31,6 +38,7 @@ for (const paused of [true, false]) {
     let checks = 0
     await page.route(url => url.pathname === path, async route => {
       if (route.request().method() !== "HEAD") return route.continue()
+      if (partial && !writes.length) return route.continue()
       checks++
       if (checks === 1) return route.fulfill({ status: 401, contentType: "text/plain" })
       if (checks === 2) await release.promise
@@ -48,7 +56,7 @@ for (const paused of [true, false]) {
         data: { type: "SYNC_TRIGGERED" },
       })))
       await expect(title).toBeHidden()
-      expect(writes).toEqual([])
+      expect(writes).toEqual(partial ? ["Collect the parcel"] : [])
     } finally {
       release.resolve()
     }
@@ -56,7 +64,7 @@ for (const paused of [true, false]) {
     await expect(title).toBeVisible()
     await expect(title).toHaveValue("Keep editing this entry")
     await expect(page.locator("#meitheal-offline-banner")).toBeHidden()
-    expect(writes).toEqual(["Collect the parcel"])
-    expect((await (await request.get("/api/tasks")).json()).total).toBe(1)
+    expect(writes).toEqual(partial ? ["Collect the parcel", "Return the library book"] : ["Collect the parcel"])
+    expect((await (await request.get("/api/tasks")).json()).total).toBe(writes.length)
   })
 }

@@ -18,6 +18,8 @@ Choose **Open full task form** to check dates, priority, tags, assignment and in
 
 On a verified Board, Quick Add, Today and the Dashboard check the original save automatically after a lost reply. This check does not send another task. If Quick Add cannot confirm the save, check the same Board. Keep the dialog open. You can copy the title or select **Add task** again to retry the same request. The title and full form stay locked until you confirm the result or close the dialog. Closing the dialog ends that attempt. If the reply has no task ID or names a different Board, only a successful check of the original save can confirm it.
 
+If the first save is rejected, correct the entry and try again. If a retry is rejected after a lost reply, the first save may have succeeded. Quick Add keeps the original title locked. Check the Board before closing the dialog.
+
 On Today and the Dashboard, an unchanged retry in the same inline form reuses the original request, including the resolved dates and checklist items. Check the Board before editing the title, switching placement or reloading the page. These changes can start a separate request.
 
 ## Verify the form

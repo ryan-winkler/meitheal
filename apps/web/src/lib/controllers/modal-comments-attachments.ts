@@ -343,6 +343,7 @@ export async function loadAttachments(taskId: string, anchor?: HTMLElement): Pro
 
       // Safe in-page lightbox dialog (no raw HTML blob or window.open)
       const openLightbox = () => {
+        if (!isCurrent() || document.body.dataset.workPaused) return
         const dialog = document.createElement("dialog")
         dialog.className = "m-attachment-lightbox"
         dialog.setAttribute("aria-label", "Image preview")

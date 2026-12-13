@@ -78,6 +78,8 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
         } | undefined
         document.addEventListener("meitheal:board-hidden", () => {
           boardWithheld = true
+          // A hidden native modal still blocks the verification controls.
+          document.querySelector<HTMLDialogElement>("dialog.m-attachment-lightbox")?.close()
           discardTicketReopen()
           tdOverlay.hidden = true
           tdOverlay.inert = true

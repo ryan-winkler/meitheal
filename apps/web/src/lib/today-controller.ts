@@ -115,21 +115,24 @@ export function initTodayPage(options?: Partial<TodayControllerOptions>) {
   restoreFilterState()
   const enableDragReorder = setupDragReorder(container) // G31
   setupWipLimit(container)        // G32
-  setupAutoRefresh(container)     // G33
+  const refreshCounts = setupAutoRefresh(container)     // G33
   setupEveningReview(container, lm)   // G34
   void hydrateTaskAssignees(container, lm.signal)
-  const refreshUnscheduled = setupUnscheduledSection(container, lm, scope => {
+  const mountList = (scope: HTMLElement) => {
     addBatchCheckboxes(scope)
     void hydrateTaskAssignees(scope, lm.signal)
-  })
+  }
+  const refreshUnscheduled = setupUnscheduledSection(container, lm, mountList)
   setupFilters(container, refreshUnscheduled)
   const restoreFocusCard = setupFocusStack(container, lm) // PRA-02
-  const refreshReopened = setupReopenedTodayTasks(container, restoreFocusCard, row => {
-    enableDragReorder(row)
-    const list = row.parentElement
-    if (!list) return
-    addBatchCheckboxes(list)
-    void hydrateTaskAssignees(list, lm.signal)
+  const refreshReopened = setupReopenedTodayTasks(container, restoreFocusCard, enableDragReorder, mountList)
+  lm.on(document, "meitheal:tasks-changed", event => {
+    const change = (event as CustomEvent).detail
+    // Offline replay reports a batch without individual task IDs.
+    if (!change?.dataOnly || change.action || document.body.dataset.workPaused) return
+    refreshReopened()
+    refreshUnscheduled(true)
+    void refreshCounts?.()
   })
   setupQuickAdd(container, refreshReopened)
   setupEventDelegation(container, refreshReopened)
@@ -1021,6 +1024,7 @@ function setupReopenedTodayTasks(
   container: HTMLElement,
   restoreFocusCard: (id: string, row?: HTMLElement) => void,
   mountRow: (row: HTMLElement) => void,
+  mountList: (list: HTMLElement) => void,
 ) {
   const lists = container.querySelectorAll<HTMLElement>("[data-today-task-list]")
   const shell = container.querySelector<HTMLElement>("#page-shell")
@@ -1029,12 +1033,14 @@ function setupReopenedTodayTasks(
   const movedDeadlines = new Set<string>()
   let request: AbortController | undefined
   let refreshNumber = 0
+  let refreshAll = false
 
-  return (id: string, status: string, movedDeadline = false) => {
+  return (id = "", status = "", movedDeadline = false) => {
     if (!shell) return
     // Completion must replace an in-flight deadline read, even when the row now disappears.
     if (movedDeadline) movedDeadlines.add(id)
-    if (isClosedStatus(status) && !movedDeadlines.has(id)) {
+    if (!id) refreshAll = true
+    else if (isClosedStatus(status) && !movedDeadlines.has(id)) {
       if (!pendingRows.delete(id)) return
     } else {
       const row = container.querySelector<HTMLElement>(`.tli[data-id="${CSS.escape(id)}"]`)
@@ -1042,7 +1048,7 @@ function setupReopenedTodayTasks(
       pendingRows.add(id)
     }
     request?.abort()
-    if (!pendingRows.size) return
+    if (!refreshAll && !pendingRows.size) return
     request = new AbortController()
     const current = request
     const url = taskBackgroundUrl()
@@ -1056,7 +1062,7 @@ function setupReopenedTodayTasks(
       const html = new DOMParser().parseFromString(await response.text(), "text/html")
       const incoming = html.querySelector<HTMLElement>("#page-shell")
       if (signal.aborted || current.signal.aborted) return
-      if (!incoming) throw new Error("Today response unavailable")
+      if (!incoming || incoming.dataset.todayBoard !== shell.dataset.todayBoard) throw new Error("Today response unavailable")
       if (incoming.dataset.todayDay !== shell.dataset.todayDay || incoming.dataset.todayTimezone !== shell.dataset.todayTimezone) {
         showTodayRollover(container)
       } else {
@@ -1064,11 +1070,13 @@ function setupReopenedTodayTasks(
         for (const list of lists) {
           const refreshedRows = incoming.querySelectorAll<HTMLElement>(`#${CSS.escape(list.id)} .tli[data-id]`)
           const currentRows = Array.from(list.querySelectorAll<HTMLElement>(".tli[data-id]"))
+          if (refreshAll) for (const row of [...currentRows, ...refreshedRows]) pendingRows.add(row.dataset.id!)
           const affected = (row: HTMLElement) => pendingRows.has(row.dataset.id ?? "")
           const section = list.closest<HTMLElement>(".today-section")
           if (!section || (!Array.from(refreshedRows).some(affected) && !currentRows.some(affected))) continue
           const suggested = list.id === "today-suggested-list"
           const rows = new Map([...refreshedRows].filter(row => suggested || affected(row)).map(row => [row.dataset.id, row]))
+          let refocus: (() => void) | undefined
           for (const [id, row] of rows) if (id && row.dataset.focusDueLabel) focusRows.set(id, row)
           for (const row of currentRows) {
             const replacement = rows.get(row.dataset.id)
@@ -1079,7 +1087,7 @@ function setupReopenedTodayTasks(
               const index = focused ? [...row.querySelectorAll(selector)].indexOf(focused) : -1
               row.replaceWith(replacement)
               mountRow(replacement)
-              replacement.querySelectorAll<HTMLElement>(selector)[index]?.focus({ preventScroll: true })
+              if (focused) refocus = () => replacement.querySelectorAll<HTMLElement>(selector)[index]?.focus({ preventScroll: true })
             } else if (!replacement && (affected(row) || (suggested && !row.classList.contains("tli--done")))) {
               if (focused) section.querySelector<HTMLElement>(".today-section__toggle")?.focus()
               row.remove()
@@ -1089,6 +1097,8 @@ function setupReopenedTodayTasks(
             list.append(row)
             mountRow(row)
           }
+          mountList(list)
+          refocus?.()
           updateTodaySection(container, list)
         }
         for (const id of pendingRows) restoreFocusCard(id, focusRows.get(id))
@@ -1106,6 +1116,7 @@ function setupReopenedTodayTasks(
         }
       }
       pendingRows.clear()
+      refreshAll = false
       movedDeadlines.clear()
     }).catch(() => {
       if (!signal.aborted && !current.signal.aborted) {
@@ -1171,6 +1182,7 @@ function setupAutoRefresh(container: HTMLElement) {
   lm.on(container, "meitheal:today-status-committed", refreshCounts)
   lm.on(container, "meitheal:today-deadline-changed", refreshCounts)
   lm.onInterval(refreshCounts, 30_000)
+  return refreshCounts
 }
 
 

@@ -41,35 +41,36 @@ export function bindBoardPage(signal: AbortSignal, host?: HTMLElement) {
   const shortcut = Boolean(root.querySelector("#new-pwa-capture-form"))
   root.dataset.bound = "true"
 
-  const stale = document.createElement("div")
+  const banner = () => {
+    const element = document.createElement("div")
+    element.className = "alert alert-warning board-verification-banner"
+    element.setAttribute("role", "status")
+    element.hidden = true
+    return element
+  }
+  const stale = banner()
   stale.dataset.boardStale = ""
-  stale.className = "alert alert-warning board-verification-banner"
-  stale.setAttribute("role", "status")
-  stale.hidden = true
   root.prepend(stale)
 
-  const recovery = document.createElement("div")
+  const recovery = banner()
   recovery.dataset.boardVerification = ""
-  recovery.className = "alert alert-warning board-verification-banner"
-  recovery.setAttribute("role", "status")
-  recovery.hidden = true
 
-  const recoveryIcon = document.createElement("span")
-  recoveryIcon.className = "board-verification-banner__icon"
+  const bannerPart = (tag: "span" | "div" | "p", name: string) => {
+    const element = document.createElement(tag)
+    element.className = "board-verification-banner__" + name
+    return element
+  }
+  const recoveryIcon = bannerPart("span", "icon")
   recoveryIcon.setAttribute("aria-hidden", "true")
   recoveryIcon.appendChild(createSpriteIconElement("alert-triangle", { size: 18 }))
 
-  const recoveryBody = document.createElement("div")
-  recoveryBody.className = "board-verification-banner__body"
-  const recoveryTitle = document.createElement("p")
-  recoveryTitle.className = "board-verification-banner__title"
-  const recoveryDetail = document.createElement("p")
-  recoveryDetail.className = "board-verification-banner__detail"
+  const recoveryBody = bannerPart("div", "body")
+  const recoveryTitle = bannerPart("p", "title")
+  const recoveryDetail = bannerPart("p", "detail")
   recoveryDetail.dataset.boardVerificationDetail = ""
   recoveryBody.append(recoveryTitle, recoveryDetail)
 
-  const recoveryActions = document.createElement("div")
-  recoveryActions.className = "board-verification-banner__actions"
+  const recoveryActions = bannerPart("div", "actions")
   const retry = document.createElement("button")
   retry.type = "button"
   retry.className = "btn btn-primary btn-sm"
@@ -123,13 +124,13 @@ export function bindBoardPage(signal: AbortSignal, host?: HTMLElement) {
     if (target instanceof Node && recovery.contains(target)) return
     retainedFocus.moved = true
   }
-  document.addEventListener("focusin", markFocusMoved, { signal })
-  document.addEventListener("pointerdown", markFocusMoved, { signal })
-  document.addEventListener("keydown", markFocusMoved, { signal })
+  for (const event of ["focusin", "pointerdown", "keydown"]) {
+    document.addEventListener(event, markFocusMoved, { signal })
+  }
   const holdsFocus = () => {
     const active = document.activeElement
     return !!active && active !== document.body &&
-      (root.contains(active) || recovery.contains(active) || !!active.closest('[role="dialog"], [role="alertdialog"]'))
+      (root.contains(active) || recovery.contains(active) || !!active.closest("dialog,[role=dialog],[role=alertdialog]"))
   }
   const focusRecovery = (owned: boolean) => {
     const active = document.activeElement
