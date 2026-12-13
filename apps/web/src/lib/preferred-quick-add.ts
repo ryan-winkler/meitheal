@@ -25,8 +25,8 @@ export async function openQuickAdd(trigger: HTMLElement | undefined, signal: Abo
   const preview = q("[data-quick-add-preview]")
   const submit = q<HTMLButtonElement>('button[type="submit"]')
   const full = q<HTMLButtonElement>("[data-quick-add-full]")
-  const find = q<HTMLButtonElement>("[data-quick-find]")
-  find.hidden = !window.findBoardTask || !window.openTaskDetail || Boolean(document.querySelector("#task-detail-overlay.active"))
+  const find = clone.querySelector<HTMLButtonElement>("[data-quick-find]")
+  if (find) find.hidden = !window.findBoardTask || !window.openTaskDetail || Boolean(document.querySelector("#task-detail-overlay.active"))
   const controller = new AbortController()
   const active = AbortSignal.any([signal, controller.signal])
   const remove = () => {
@@ -36,7 +36,7 @@ export async function openQuickAdd(trigger: HTMLElement | undefined, signal: Abo
   let uncertain = false
   const setBusy = (busy: boolean) => {
     submit.disabled = busy
-    find.disabled = busy
+    if (find) find.disabled = busy
     full.disabled = busy || uncertain
     submit.classList.toggle("btn-loading", busy)
     submit.setAttribute("aria-busy", String(busy))
@@ -147,7 +147,7 @@ export async function openQuickAdd(trigger: HTMLElement | undefined, signal: Abo
       if (!active.aborted) fail(cause instanceof TaskApiError && [400, 401, 403, 404, 413, 415, 422, 429].includes(cause.status))
     }
   }, { signal: active })
-  find.addEventListener("click", async () => {
+  find?.addEventListener("click", async () => {
     if (withheld || lookup || inspecting || submit.disabled || !window.findBoardTask ||
         !sameTaskApiContext(context, currentTaskApiContext())) return
     if (uncertain) error.textContent = error.dataset.uncertain ?? ""
