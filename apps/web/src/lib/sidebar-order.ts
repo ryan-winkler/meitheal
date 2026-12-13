@@ -24,7 +24,7 @@ import {
   savePersonalSidebarConfig,
   serializeSidebarConfig,
   setItemVisible,
-  SIDEBAR_PERSONAL_STORAGE_KEY,
+  personalSidebarStorageKey,
   TASK_VIEW_ITEM_KEYS,
   toggleItemVisibility,
   toggleSectionVisibility,
@@ -44,6 +44,7 @@ import { showToast } from "@lib/toast"
 export const SIDEBAR_ORDER_STORAGE_KEY = "meitheal-sidebar-order"
 export const sidebarOrderChanged = "meitheal:sidebar-order-changed"
 export const SIDEBAR_EDIT_MODE_EVENT = "meitheal:sidebar-edit-mode"
+export const SIDEBAR_BOARD_DIRECTORY_EVENT = "meitheal:sidebar-board-directory"
 export const SIDEBAR_CONFIG_UPDATED_EVENT = "meitheal:sidebar-config-updated"
 export const SIDEBAR_SERVER_UPDATED_EVENT = "meitheal:sidebar-server-updated"
 export const SIDEBAR_PERSONAL_CLEARED_EVENT = "meitheal:sidebar-personal-cleared"
@@ -543,7 +544,26 @@ export function bindSidebarReorder(sidebar: HTMLElement, signal: AbortSignal): v
     }
   }
 
+  // A saved Board pin is a preference. Show it only while the current
+  // standalone directory confirms access, including during storage updates.
+  const standalone = document.documentElement.hasAttribute("data-browser-session")
+  let boardPins = new Set<string>()
+  if (standalone) window.addEventListener(SIDEBAR_BOARD_DIRECTORY_EVENT, event => {
+    boardPins = (event as CustomEvent<Set<string>>).detail
+    if (config.customItems.some(item => item.id.startsWith("board-"))) syncDomFromConfig()
+  }, { signal })
+
   function syncDomFromConfig() {
+    let visible = config
+    if (standalone) {
+      for (const item of config.customItems) {
+        if (item.id.startsWith("board-") && !boardPins.has(item.id)) visible = unpinCustomItem(visible, item.id)
+      }
+    }
+    renderMenu(visible)
+  }
+
+  function renderMenu(config: SidebarMenuConfig) {
     const sectionsContainer = root!.querySelector<HTMLElement>("[data-sidebar-sections]")
     if (!sectionsContainer) return
     const overflowMenu = root!.querySelector<HTMLElement>("[data-nav-overflow-menu]")
@@ -850,7 +870,7 @@ export function bindSidebarReorder(sidebar: HTMLElement, signal: AbortSignal): v
   }, { signal })
 
   window.addEventListener("storage", event => {
-    if (event.key === SIDEBAR_PERSONAL_STORAGE_KEY || event.key === null) {
+    if (event.key === personalSidebarStorageKey() || event.key === null) {
       config = readPersonalSidebarConfig(initialKeys) ?? readServerConfig()
       syncDomFromConfig()
     }

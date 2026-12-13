@@ -12,6 +12,7 @@ test.skip(process.env.MEITHEAL_TEST_BROWSER !== "1", "Requires a built App and d
 
 const web = fileURLToPath(new URL("../../apps/web", import.meta.url))
 const fixture = fileURLToPath(new URL("../scripts/feedback-ingress-fixture.mjs", import.meta.url))
+const member = { cookie: "feedback-fixture=member" }
 const admin = { cookie: "feedback-fixture=admin" }
 const envelope = (method: string, params?: unknown) => ({ jsonrpc: "2.0", id: "a2a-test", method, params })
 
@@ -73,7 +74,8 @@ async function toggle(enabled: boolean) {
 }
 
 test("discovery aliases advertise a scoped endpoint that returns real task data", async () => {
-  const cardResponse = await request.get(ingress + "/.well-known/agent-card.json")
+  expect((await request.get(ingress + "/.well-known/agent-card.json")).status()).toBe(403)
+  const cardResponse = await request.get(ingress + "/.well-known/agent-card.json", { headers: member })
   expect(cardResponse.ok()).toBe(true)
   const card = await cardResponse.json()
   expect(card).toMatchObject({
@@ -85,10 +87,10 @@ test("discovery aliases advertise a scoped endpoint that returns real task data"
     securityRequirements: [{ schemes: { meithealToken: { values: [] } } }],
     capabilities: { streaming: false, pushNotifications: false },
   })
-  expect(await (await request.get(ingress + "/.well-known/agent.json")).json()).toEqual(card)
-  expect(await (await request.get(ingress + "/api/a2a/agent-card")).json()).toEqual(card)
+  expect(await (await request.get(ingress + "/.well-known/agent.json", { headers: member })).json()).toEqual(card)
+  expect(await (await request.get(ingress + "/api/a2a/agent-card", { headers: member })).json()).toEqual(card)
   const proxied = await request.get(ingress + "/.well-known/agent-card.json", {
-    headers: { "X-Forwarded-Proto": "https", "X-Forwarded-Host": "unrelated.example" },
+    headers: { ...member, "X-Forwarded-Proto": "https", "X-Forwarded-Host": "unrelated.example" },
   })
   expect((await proxied.json()).supportedInterfaces[0].url).toBe(ingress.replace("http:", "https:") + "/api/a2a/message")
 
@@ -150,14 +152,14 @@ test("enforces scopes, reports unsupported operations, and disables execution wi
     role: "ROLE_USER", messageId: "invalid-input", parts: [{ data: { query: "heating", skill: "task-management" } }],
   } })
 
-  expect((await request.post(endpoint, { headers: { ...version, "A2A-Token": "forged" }, data: taskQuery })).status()).toBe(401)
+  expect((await request.post(endpoint, { headers: { ...member, ...version, "A2A-Token": "forged" }, data: taskQuery })).status()).toBe(401)
   expect((await request.post(endpoint, { headers: { ...protocolOnly, ...version }, data: taskQuery })).status()).toBe(403)
   expect((await request.post(endpoint, { headers: { ...searchOnly, ...version }, data: taskQuery })).status()).toBe(403)
   expect((await request.post(endpoint, { headers: searchRead, data: envelope("GetTask", { id: "does-not-exist" }) })).status()).toBe(403)
   expect((await request.post(endpoint, { headers: searchRead, data: envelope("ListTasks") })).status()).toBe(403)
   expect((await request.get(ingress + "/api/a2a/tasks/missing", { headers: searchRead })).status()).toBe(403)
   expect((await request.get(ingress + "/api/a2a/tasks/missing", { headers: reader })).status()).toBe(400)
-  expect((await request.get(ingress + "/api/a2a/tasks/missing")).status()).toBe(401)
+  expect((await request.get(ingress + "/api/a2a/tasks/missing", { headers: member })).status()).toBe(401)
 
   for (const [method, params, code] of [
     ["GetTask", { id: "does-not-exist" }, -32001],
@@ -180,7 +182,7 @@ test("enforces scopes, reports unsupported operations, and disables execution wi
   await toggle(false)
   try {
     for (const route of ["/.well-known/agent-card.json", "/.well-known/agent.json", "/api/a2a/agent-card"]) {
-      expect((await request.get(ingress + route)).status()).toBe(404)
+      expect((await request.get(ingress + route, { headers: member })).status()).toBe(404)
     }
     expect((await request.post(endpoint, { headers: read, data: envelope("ListTasks") })).status()).toBe(404)
   } finally {

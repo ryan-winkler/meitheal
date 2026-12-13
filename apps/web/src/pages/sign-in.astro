@@ -1,0 +1,74 @@
+---
+import { localProvider, providerOnly } from "@domains/auth"
+import BrowserDuration from "../components/auth/BrowserDuration.astro"
+import "../styles/global.css"
+if (Astro.locals.localAccount) return new Response(null, { status: 303, headers: { location: "/boards" } })
+const provider = localProvider()
+const external = providerOnly()
+const redeem = Astro.url.searchParams.get("use") === "code"
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <title>{redeem ? "Use a code" : "Sign in"} · Meitheal</title>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <link rel="icon" href="/favicon.svg" />
+  </head>
+  <body>
+    <main>
+      <img src="/logo.svg" alt="Meitheal" width="44" height="44" />
+      <h1>{redeem ? "Use a one-time code" : "Sign in to Meitheal"}</h1>
+      {Astro.url.searchParams.has("provider") && <p role="alert">Could not verify a linked account. Check your sign-in method and try again.</p>}
+      {redeem && <p>Use the handle and code from your administrator. Codes expire in 15 minutes.</p>}
+      {external && !provider ? <p role="alert">Sign-in is unavailable. Ask your host to check the provider settings.</p> :
+      <form method="post" data-session-form={redeem ? "redeem" : external ? "oidc" : "login"}>
+        <label>
+          <span class="form-label">Handle{external && !redeem ? " (for automatic sign-in)" : ""}</span>
+          <input class="form-input" name="handle" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="@alex" required={!external || redeem} maxlength="33" />
+        </label>
+        {redeem && <>
+          <label><span class="form-label">One-time code</span>
+            <input name="code" class="form-input" autocomplete="one-time-code" required spellcheck="false" autocapitalize="off" />
+          </label>
+          <label><span class="form-label">Display name</span>
+            <input name="displayName" class="form-input" autocomplete="name" required maxlength="64" />
+          </label>
+        </>}
+        {!external && <label>
+          <span class="form-label">{redeem ? "New password · at least 15 characters" : "Password"}</span>
+          <input class="form-input" type="password" name="password" autocomplete={redeem ? "new-password" : "current-password"} required minlength={redeem ? 15 : undefined} />
+        </label>}
+        <BrowserDuration />
+        <p role="status" aria-live="polite"></p>
+        {external ? <button type="submit" class="btn-primary">Continue with {provider?.label}</button> :
+          <button type="submit" class="btn-primary">{redeem ? "Set password and sign in" : "Sign in"}</button>}
+        {!redeem && provider && <>
+          {!external && <button type="submit" class="btn-secondary" value="oidc" formnovalidate>Continue with {provider.label}</button>}
+          <label class="auto-choice"><input type="checkbox" name="automatic" /> Use an active provider session for my handle</label>
+        </>}
+      </form>}
+      <a href={redeem ? "/sign-in" : "/sign-in?use=code"}>{redeem ? (external ? "Back to sign in" : "Use my password") : "Use a setup, invitation or reset code"}</a>
+    </main>
+    <script>
+      import { bindSessionForms } from "@lib/session-forms"
+      const lifecycle = new AbortController()
+      bindSessionForms(lifecycle.signal)
+      window.addEventListener("pagehide", event => { if (!event.persisted) lifecycle.abort() }, { signal: lifecycle.signal })
+    </script>
+  </body>
+</html>
+<style>
+  body { min-height: 100dvh; padding: 2rem 1.25rem }
+  main { width: min(100%, 23rem); margin: auto; min-width: 0 }
+  img { width: 44px; height: 44px }
+  h1 { font-size: 1.6rem; font-weight: 650; margin: 1.5rem 0 1rem }
+  form { display: grid; gap: 1rem; margin-block: 1.25rem }
+  label { min-width: 0 }
+  p, a { font-size: .9rem }
+  p:empty { display: none }
+  a { display: block; color: var(--accent); text-align: center; padding: .75rem 0 }
+  .auto-choice { font-size: .9rem }
+  button { min-height: 44px }
+</style>

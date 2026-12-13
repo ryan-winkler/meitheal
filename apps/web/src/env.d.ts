@@ -2,6 +2,7 @@
 
 declare namespace App {
   interface Locals {
+    localAccount?: import("./domains/auth/browser-sessions").BrowserAccount
     ingressPath: string | undefined;
     behindIngress: boolean;
     hassUserId: string | undefined;

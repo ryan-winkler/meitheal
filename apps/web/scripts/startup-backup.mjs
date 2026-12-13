@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { chmod, link, mkdir, mkdtemp, readdir, rm, stat, statfs, unlink } from "node:fs/promises"
 import path from "node:path"
+import { lockRestoredAccounts } from "./lock-restored-accounts.mjs"
 
 const MAX_BACKUPS = 5
 
@@ -40,6 +41,12 @@ export async function autoBackupDb(client) {
     // Keep each retained snapshot readable as one file, even on a read-only volume.
     const snapshot = new DatabaseSync(snapshotPath)
     try {
+      if (snapshot.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='auth_installation'").get() &&
+          snapshot.prepare("SELECT 1 FROM auth_installation WHERE mode='standalone'").get()) {
+        snapshot.exec("PRAGMA secure_delete=ON; BEGIN")
+        for (const statement of lockRestoredAccounts) snapshot.exec(statement)
+        snapshot.exec("COMMIT")
+      }
       if (snapshot.prepare("PRAGMA journal_mode=DELETE").get()?.journal_mode !== "delete") {
         throw new Error("Could not finalize the startup backup")
       }

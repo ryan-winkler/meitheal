@@ -58,7 +58,13 @@ Open **Board settings** to change the Board name and sharing, manage people, and
 
 Completion and deletion are separate. A child can be allowed to move and update tasks while marking done and deleting remain blocked. Agent deletion restrictions remain effective even when the credential has a deletion scope. Giving someone a task does not grant access to the Board that holds it. When delegating by name, a unique current directory identity is required. An ambiguous or unavailable name asks you to use an exact identity ID; it does not save the name as an assignee.
 
-An owner can create a send-only destination with allowed senders, a triage column and an optional recipient. The sender uses **Send a task** without receiving access to other tasks, Board counts or private planning content. Keep the original submission when retrying after a timeout. A receipt confirms that submission; it does not grant task read.
+On a standalone installation with sign-in enabled, the first administrator can adopt the original local operator’s Boards during host setup. Each invited person starts without access to existing Boards. In **Board settings → People with access**, select the account by its display name and @handle, then choose a role. Keep an active owner on every Board, including those in **Deleted Boards**. Give a second person the Owner role before disabling or removing the only owner.
+
+To connect a login to existing assignments, open **Settings → Local accounts** as an administrator. Expand the person’s @handle, select a human **Task assignee**, confirm your password and choose **Save assignee**. If the person is missing, add them as a custom user first and refresh. Each task assignee can be linked to one login. Select **No linked assignee** to disconnect one. This leaves existing assignments and Board permissions unchanged.
+
+Each person keeps their own saved drafts, pins, reactions, mentions and activity. To stop sharing, remove that account from **People with access**. If an open tab reports changed access, reopen **Boards** with the correct account. A fresh sign-in cannot restore access to a Board after the owner removes you.
+
+In Home Assistant, an owner can create a send-only destination with allowed senders, a triage column and an optional recipient. The sender uses **Send a task** without receiving access to other tasks, Board counts or private planning content. Keep the original submission when retrying after a timeout. A receipt confirms that submission; it does not grant task read.
 
 After a Goal share or intake change, the API confirms the committed change against the new access revision. The confirmation contains only the outcome, or the new intake's ID for a creation. If publication is still pending, refresh the Board before retrying.
 

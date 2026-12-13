@@ -13,9 +13,16 @@ const { locale } = Astro.props as { locale: Locale }
     title={t("dashboard.quick_add", locale)}
     descriptionId="workspace-quick-add-subtitle"
   >
-    <p id="workspace-quick-add-subtitle" data-label={t("sidebar.board", locale)} class="qa-dialog-subtitle">
-      {t("dashboard.quick_add_subtitle", locale)}
-    </p>
+    <div class="qa-destination">
+      <p id="workspace-quick-add-subtitle" data-label={t("sidebar.board", locale)} class="qa-dialog-subtitle">
+        {t("dashboard.quick_add_subtitle", locale)}
+      </p>
+      <button type="button" class="btn btn-ghost qa-full-btn" data-quick-find
+        data-failed={t("setup.quick_find_failed", locale)} aria-haspopup="dialog">
+        <Icon name="search" size={16} sprite />
+        {t("setup.quick_find", locale)}
+      </button>
+    </div>
     <form id="workspace-quick-add-form" class="qa-dialog-form">
       <div class="qa-inline-row">
         <input
@@ -76,8 +83,20 @@ const { locale } = Astro.props as { locale: Locale }
     padding-top: 10px;
     padding-bottom: 10px;
   }
+  .qa-destination {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .qa-destination button {
+    flex-shrink: 0;
+    padding-inline: 8px;
+    min-height: 44px;
+  }
   .qa-dialog-subtitle {
-    margin: 0 0 14px;
+    margin: 0;
     overflow-wrap: anywhere;
     font-size: 0.875rem;
     color: var(--text-muted);

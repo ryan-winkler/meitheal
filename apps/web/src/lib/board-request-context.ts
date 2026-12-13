@@ -1,5 +1,6 @@
 import { getIngressTransport } from "../../scripts/ingress-transport.mjs"
 import { localReaderCacheToken } from "../../scripts/database-client.mjs"
+import { isLocalSessionActive } from "@domains/auth"
 import { readCurrentHARole } from "@domains/ha/current-admin"
 import { BoardAccessService } from "@domains/tasks/board-access-service"
 import { currentBoardGrantRevision } from "@domains/tasks/persistence/board-grant-fence"
@@ -109,6 +110,18 @@ async function loadPrincipal(
   { request, locals }: RequestContext,
   write: boolean
 ): Promise<VerifiedPrincipal | null> {
+  if (locals.localAccount) {
+    const { id, sessionId, isAdmin } = locals.localAccount
+    if (locals.agentToken || locals.behindIngress || process.env.MEITHEAL_MODE !== "standalone" ||
+      !id || !sessionId || (write && !validBrowserProof(request, id))) return null
+    const checkSession = (db: Parameters<typeof isLocalSessionActive>[0]) =>
+      isLocalSessionActive(db, { id, sessionId })
+    if (!await checkSession(getPersistenceClient())) return null
+    return registerVerifiedPrincipal(
+      { kind: "local_operator", id },
+      { expiresAt: Date.now() + 5_000, administrator: isAdmin, checkSession }
+    )
+  }
   if (locals.agentToken) {
     const agent = locals.agentToken
     const transport = getIngressTransport()
@@ -129,6 +142,7 @@ async function loadPrincipal(
       }
     )
   }
+  if (process.env.MEITHEAL_MODE === "standalone") return null
   const user = trustedIngressUser(locals)
   if (user) return verifiedBoardIngressPrincipal({ request, locals }, write)
   if (!process.env.SUPERVISOR_TOKEN && canManageSystemSettings(request, locals)) {

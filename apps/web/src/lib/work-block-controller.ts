@@ -398,7 +398,8 @@ pageLifecycle.onPageLoad(signal => {
   }, { signal })
   for (const type of ["meitheal:board-hidden", "meitheal:board-revoked"]) {
     document.addEventListener(type, () => {
-      refreshAfterDetail = false
+      // A verified return can resume the same inspector after a pause.
+      if (type === "meitheal:board-revoked") refreshAfterDetail = false
       if (session) session.refresh = undefined
       if (dialog.open) dialog.close()
     }, { signal })
@@ -408,7 +409,9 @@ pageLifecycle.onPageLoad(signal => {
     if (!refreshAfterDetail) return
     refreshAfterDetail = false
     function refreshToday() {
-      if (location.pathname.endsWith("/today")) location.reload()
+      if (location.pathname.endsWith("/today")) {
+        document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", { detail: { action: "work-block" } }))
+      }
     }
     if (location.pathname.endsWith("/today")) refreshToday()
     else window.addEventListener("popstate", refreshToday, { once: true, signal })

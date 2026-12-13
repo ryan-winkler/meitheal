@@ -21,7 +21,7 @@ const hasHost = extraArgs.some((arg) => arg === "--host" || arg.startsWith("--ho
 const hasPort = extraArgs.some((arg) => arg === "--port" || arg.startsWith("--port="))
 
 const devArgs = ["dev"]
-if (!hasHost) devArgs.push("--host", "0.0.0.0")
+if (!hasHost) devArgs.push("--host", "127.0.0.1")
 if (!hasPort) devArgs.push("--port", process.env.PORT || "3000")
 devArgs.push(...extraArgs)
 

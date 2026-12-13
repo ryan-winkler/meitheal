@@ -1,6 +1,6 @@
 import { dashboardTaskFocus } from "./dashboard-task-focus"
 import type { DashboardSectionId } from "@lib/dashboard-registry"
-import { DASHBOARD_LAYOUT_PREFIX, workspaceStorageKey } from "@lib/workspace-preferences"
+import { boardPreference, DASHBOARD_LAYOUT_PREFIX, workspaceStorageKey } from "@lib/workspace-preferences"
 import { initPageShellSectionTracking } from "@lib/page-shell-controller"
 import { pageLifecycle } from "@lib/page-lifecycle"
 import { inlineTaskCreate } from "@lib/inline-task-create"
@@ -260,6 +260,7 @@ function initOpenTaskFilter(): (() => void) | undefined {
   taskApi
     .listUserDirectory()
     .then((dir) => {
+      if (signal.aborted || !select.isConnected) return
       ;(dir?.users ?? []).forEach((user) => {
         const option = document.createElement("option")
         option.value = user.id
@@ -272,15 +273,15 @@ function initOpenTaskFilter(): (() => void) | undefined {
       unassignedOption.textContent = "Unassigned"
       select.appendChild(unassignedOption)
 
-      const saved = localStorage.getItem("meitheal-dashboard-user-filter")
-      if (saved) select.value = saved
+      const saved = boardPreference("meitheal-dashboard-user-filter")
+      if (saved && [...select.options].some(option => option.value === saved)) select.value = saved
 
       applyOpenFilter()
     })
     .catch(() => {})
 
   pageLifecycle.on(select, "change", () => {
-    localStorage.setItem("meitheal-dashboard-user-filter", select.value)
+    boardPreference("meitheal-dashboard-user-filter", select.value)
     applyOpenFilter()
   })
   return () => {

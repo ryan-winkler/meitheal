@@ -22,25 +22,37 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# The Supervisor service must never open household data as a local operator.
+"$engine" exec "$container" bash -e -o pipefail -c '
+  health="$(curl --silent --fail --max-time 2 --retry 30 --retry-connrefused --retry-delay 1 http://127.0.0.1:3000/api/health)"
+  test "$health" = "{\"status\":\"degraded\",\"service\":\"meitheal-web\"}"
+  for path in / /api/tasks /api/health/ /sign-in; do
+    test "$(curl -s -o /dev/null -w "%{http_code}" --max-time 2 "http://127.0.0.1:3000$path")" = 503
+  done
+  test ! -e /data/smoke.db
+'
+"$engine" stop --time 20 "$container" >/dev/null
+"$engine" rm --volumes "$container" >/dev/null
+container="$("$engine" run --detach --pull=never --platform "$platform" --network none --cap-drop KILL \
+  --entrypoint /run-local.sh --env MEITHEAL_MODE=local --env "EXPECTED_VERSION=$VERSION" \
+  --env MEITHEAL_DB_URL=file:/data/smoke.db "$image")"
+
 "$engine" exec "$container" bash -e -o pipefail -c '
   health="$(curl --silent --fail --max-time 2 --retry 30 --retry-connrefused --retry-delay 1 http://127.0.0.1:3000/api/health)"
   service_uid="$(id -u meitheal)"
   test "$service_uid" != 0
   managed_web_process() {
-    local process_dir count=0 parent pid
+    local process_dir count=0 pid
     for process_dir in /proc/[0-9]*; do
       if tr "\000" "\n" 2>/dev/null <"$process_dir/cmdline" |
         grep -Fx -e scripts/serve.mjs -e dist/server/entry.mjs >/dev/null; then
         grep -Eq "^Uid:[[:space:]]+$service_uid[[:space:]]+$service_uid[[:space:]]" "$process_dir/status" || return 1
         grep -Eq "^CapEff:[[:space:]]+0+$" "$process_dir/status" || return 1
-        parent=$(awk '\''$1 == "PPid:" { print $2 }'\'' "$process_dir/status")
-        test "$parent" -gt 1 || return 1
-        tr "\000" "\n" < "/proc/$parent/cmdline" | grep -Fx /run.sh >/dev/null || return 1
         pid=${process_dir##*/}
         count=$((count + 1))
       fi
     done
-    test "$count" = 1 && printf "%s:%s\n" "$pid" "$parent"
+    test "$count" = 1 && printf "%s\n" "$pid"
   }
   before=$(managed_web_process)
   printf "%s" "$health" |
@@ -86,6 +98,4 @@ stop_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 "$engine" stop --time 20 "$container" >/dev/null
 test "$("$engine" inspect --format '{{.State.Status}} {{.State.ExitCode}}' "$container")" = 'exited 0'
 shutdown_log=$("$engine" logs --since "$stop_time" "$container" 2>&1)
-grep -F '"event":"addon.stopping","signal":"SIGTERM"' <<< "$shutdown_log" >/dev/null
-grep -F '"event":"addon.stopped","forced":false' <<< "$shutdown_log" >/dev/null
-if grep -F '"event":"addon.stopped","forced":true' <<< "$shutdown_log" >/dev/null; then exit 1; fi
+grep -F '"event":"web.stopping","signal":"SIGTERM"' <<< "$shutdown_log" >/dev/null

@@ -5,6 +5,7 @@ import { resolveTaskEpics } from "@domains/tasks"
 import { getPersistenceClient } from "@domains/tasks/persistence/store"
 import { taskRecordVersion } from "../../lib/task-api-client"
 import { effectiveTaskScheduledDate } from "@meitheal/domain-tasks"
+import { resolveCanonicalIconName, type IconName } from "../../generated/icon-registry"
 import SignalBar from "../layout/SignalBar.astro";
 import EmptyState from "../ui/EmptyState.astro";
 import Icon from "../ui/Icon.astro"
@@ -65,6 +66,16 @@ const cookieLocale = Astro.cookies.get("meitheal-locale")?.value;
 const locale: Locale = cookieLocale === "ga" ? "ga" : "en";
 
 const { timezone, dateFormat } = Astro.locals;
+
+// Register once, even when the first page is empty. Table refreshes replace
+// the rows but keep the original document's sprite definitions.
+function rowIconHref(name: IconName) {
+  const icon = resolveCanonicalIconName(name)
+  ;(Astro.locals.usedIcons ??= new Set()).add(icon)
+  return "#mt-icon-" + icon
+}
+const dragIcon = canEdit ? rowIconHref("grip-vertical") : undefined
+const deleteIcon = canDelete ? rowIconHref("trash") : undefined
 
 const params = new URLSearchParams(Astro.url.search)
 const filters = readTableFilterParams(params)
@@ -371,7 +382,9 @@ const priorityClasses: Record<number, string> = {
                             data-id={task.id}
                             aria-label={`Reorder row: ${task.title}`}
                             title="Drag to reorder or move between groups (Alt+Up/Down)"
-                          ><Icon name="grip-vertical" size={14} sprite /></button>
+                          >
+                            <svg width="14" height="14" aria-hidden="true"><use href={dragIcon} /></svg>
+                          </button>
                         )}
                         <input
                           type="checkbox"
@@ -621,7 +634,7 @@ const priorityClasses: Record<number, string> = {
                           title={t("tasks.delete", locale)}
                           aria-label={`Delete ${task.title}`}
                         >
-                          <Icon name="trash" size={16} sprite />
+                          <svg width="16" height="16" aria-hidden="true"><use href={deleteIcon} /></svg>
                         </button>
                       )}
                     </td>
@@ -929,6 +942,14 @@ const priorityClasses: Record<number, string> = {
   }
   .subtask-row {
     border-left: 2px solid var(--accent);
+  }
+  #task-table :is(.table-row-drag-handle, .delete-row) > svg {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
   }
   .table-row-drag-handle {
     cursor: grab;

@@ -51,6 +51,8 @@ for (const outcome of ["uncertain", "partial", "reminder"] as const) {
       await expect(push).toBeHidden()
       expect(sends).toBe(1)
     } finally {
+      // Let concurrent detail reads finish before the page disposes their responses.
+      await page.unrouteAll({ behavior: "wait" })
       await request.delete(`/api/tasks/${id}`, { headers, data: {} })
     }
   })

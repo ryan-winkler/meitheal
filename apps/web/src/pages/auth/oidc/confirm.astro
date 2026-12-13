@@ -1,0 +1,53 @@
+---
+import { browserSessionAttributes, openIdConfirmation, signInRedirect } from "@domains/auth"
+import browserLifetime from "../../../lib/browser-lifetime.js?raw"
+import "../../../styles/global.css"
+const account = Astro.locals.localAccount
+const pending = openIdConfirmation(Astro.request, account)
+if (!pending) return signInRedirect(account ? "/settings#sign-in" : "/sign-in")
+const { intent } = pending
+const enrollment = intent.action === "enroll" ? intent.grant : null
+const profile = enrollment ?? account
+if (!profile) return signInRedirect("/sign-in")
+const manage = intent.action === "manage"
+const link = intent.action === "link"
+const title = enrollment ? "Use this account?" : manage ? intent.title : link ? "Link this account?" : "Remove this sign-in method?"
+const action = enrollment ? "confirm-enroll" : manage ? "confirm-manage" : link ? "confirm-link" : "confirm-unlink"
+---
+<!doctype html>
+<html lang="en" {...browserSessionAttributes(account)}>
+  <head>
+    <title>Confirm sign-in method · Meitheal</title>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    {account && <script is:inline set:html={browserLifetime} />}
+  </head>
+  <body>
+    <main>
+      <h1>{title}</h1>
+      <p><strong>{profile.displayName}</strong> · @{profile.handle}</p>
+      <p><strong>{pending.label}</strong> · {new URL(pending.config.serverMetadata().issuer).host}</p>
+      {enrollment ? <p>Use this provider to sign in to Meitheal. Check both names before continuing.</p> :
+        !manage && <p>{link ? "Both sign-in methods will open the same profile." : "Use your Meitheal password next time."} This signs you out on all devices.</p>}
+      <form method="post" data-session-form={action}>
+        <input type="hidden" name="confirmation" value={pending.confirmation} />
+        <button class="btn-primary">{enrollment ? "Confirm account" : manage ? "Confirm change" : link ? "Confirm link" : "Confirm unlink"}</button>
+        <button type="submit" class="btn-secondary" value={enrollment ? "cancel-enroll" : "cancel-link"}>Cancel</button>
+        <p role="status"></p>
+      </form>
+      {manage && <a href="/settings#people">Back to people</a>}
+      {enrollment && <a href="/sign-in?use=code">Start again</a>}
+    </main>
+    <script>
+      import { bindSessionForms } from "@lib/session-forms"
+      const lifecycle = new AbortController()
+      bindSessionForms(lifecycle.signal)
+      window.addEventListener("pagehide", event => { if (!event.persisted) lifecycle.abort() }, { signal: lifecycle.signal })
+    </script>
+  </body>
+</html>
+<style>
+  main { width: min(100%, 28rem); padding: 1.5rem; margin: auto; overflow-wrap: anywhere }
+  h1 { font-size: 1.5rem; font-weight: 600 }
+  p { margin-block: 1rem }
+</style>

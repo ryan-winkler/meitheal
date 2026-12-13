@@ -55,7 +55,9 @@ const connectionsSection = SETTINGS_SECTIONS.find((section) => section.id === "c
   <header id="settings-bar" class="settings-bar" data-search-scope="settings" slot="custom-header">
     <h1 tabindex="-1">{t("settings.title", locale)}</h1>
     <div class="settings-bar__actions">
-      <a id="run-setup-again" class="btn btn-secondary" href="/setup">{t("setup.rerun", locale)}</a>
+      {(!Astro.locals.localAccount || Astro.locals.localAccount.isAdmin) && (
+        <a id="run-setup-again" class="btn btn-secondary" href="/setup">{t("setup.rerun", locale)}</a>
+      )}
       <button type="button" id="settings-sections-toggle" aria-expanded="true" aria-controls="settings-directory">
         {t("settings.sections", locale)} <span aria-hidden="true">▾</span>
       </button>

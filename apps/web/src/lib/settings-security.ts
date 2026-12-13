@@ -19,8 +19,10 @@ export function isSystemSetting(key: string): boolean {
 }
 
 /** Integration administration belongs to verified HA admins or local standalone operators. */
-export function canManageSystemSettings(request: Request, locals: Pick<App.Locals, "hassIsAdmin" | "agentToken">): boolean {
+export function canManageSystemSettings(request: Request, locals: Pick<App.Locals, "hassIsAdmin" | "agentToken" | "localAccount">): boolean {
   if (locals.agentToken) return false
+  if (process.env.MEITHEAL_MODE === "standalone") return locals.localAccount?.isAdmin === true
+  if (locals.localAccount) return false
   if (locals.hassIsAdmin) return true
   if (process.env.SUPERVISOR_TOKEN) return false
   const hostname = new URL(request.url).hostname
@@ -35,7 +37,7 @@ export function canManageSystemSettings(request: Request, locals: Pick<App.Local
   return isDev
 }
 
-export function requireSystemSettingsAdmin(request: Request, locals: Pick<App.Locals, "hassIsAdmin" | "agentToken">): Response | null {
+export function requireSystemSettingsAdmin(request: Request, locals: Pick<App.Locals, "hassIsAdmin" | "agentToken" | "localAccount">): Response | null {
   if (canManageSystemSettings(request, locals)) return null
   return apiProblem({
     status: 403,

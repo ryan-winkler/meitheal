@@ -10,7 +10,7 @@ import { readWithinLimit } from "@lib/bounded-body"
 import { normalizeStatus } from "@lib/status-config"
 import { matchesTaskPinContext, taskPinContext, taskPinContextHeader } from "@lib/task-pin-context"
 import { formatTicketKey, parseTicketKey } from "@lib/ticket-key"
-import { verifiedIngressUser } from "@lib/verified-ingress-user"
+import { verifiedWorkspaceUser } from "@lib/verified-ingress-user"
 
 const noStore = { "cache-control": "private, no-store" }
 const maxBodyBytes = 1024
@@ -74,8 +74,8 @@ export const ALL: APIRoute = () => new Response(null, {
 })
 
 export const HEAD: APIRoute = async ({ locals, request }) => {
-  const owner = verifiedIngressUser(locals)
-  if (!owner || !await isCurrentActiveHAUser(owner.id)) {
+  const owner = verifiedWorkspaceUser(locals)
+  if (!owner || (!locals.localAccount && !await isCurrentActiveHAUser(owner.id))) {
     return new Response(null, { status: 403, headers: noStore })
   }
   return new Response(null, {
@@ -85,8 +85,8 @@ export const HEAD: APIRoute = async ({ locals, request }) => {
 }
 
 export const POST: APIRoute = withBoardScope({ resource: "task", action: "read" }, async ({ locals, request }, scope) => {
-  const owner = verifiedIngressUser(locals)
-  if (!owner || !locals.ingressPath || !validBrowserRequest(request, locals.ingressPath)) {
+  const owner = verifiedWorkspaceUser(locals)
+  if (!owner || (!locals.localAccount && !locals.ingressPath) || !validBrowserRequest(request, locals.ingressPath ?? "")) {
     return problem(403, "Open personal pins from your verified Home Assistant session.")
   }
 
@@ -100,7 +100,7 @@ export const POST: APIRoute = withBoardScope({ resource: "task", action: "read" 
       (body.action !== "detail" || !validTaskIdentifier(body.task) || Object.keys(body).length !== 2))) {
     return problem(400, "Choose a page or provide a valid task identifier.")
   }
-  if (!await isCurrentActiveHAUser(owner.id)) return problem(403, "Home Assistant could not verify this account.")
+  if ((!locals.localAccount && !await isCurrentActiveHAUser(owner.id))) return problem(403, "Home Assistant could not verify this account.")
 
   try {
     await ensureSchema()
@@ -124,8 +124,8 @@ export const POST: APIRoute = withBoardScope({ resource: "task", action: "read" 
 }, { write: true })
 
 export const PUT: APIRoute = withBoardScope({ resource: "task", action: "read" }, async ({ locals, request }, scope) => {
-  const owner = verifiedIngressUser(locals)
-  if (!owner || !locals.ingressPath || !validBrowserRequest(request, locals.ingressPath)) {
+  const owner = verifiedWorkspaceUser(locals)
+  if (!owner || (!locals.localAccount && !locals.ingressPath) || !validBrowserRequest(request, locals.ingressPath ?? "")) {
     return problem(403, "Open personal pins from your verified Home Assistant session.")
   }
   const body = await readBody(request)
@@ -133,7 +133,7 @@ export const PUT: APIRoute = withBoardScope({ resource: "task", action: "read" }
   if (!validTaskIdentifier(body.task) || typeof body.pinned !== "boolean" || Object.keys(body).length !== 2) {
     return problem(400, "Provide a valid task identifier and pin state.")
   }
-  if (!await isCurrentActiveHAUser(owner.id)) return problem(403, "Home Assistant could not verify this account.")
+  if ((!locals.localAccount && !await isCurrentActiveHAUser(owner.id))) return problem(403, "Home Assistant could not verify this account.")
   if (!matchesTaskPinContext(owner.id, request.headers.get(taskPinContextHeader))) return contextChanged()
 
   try {

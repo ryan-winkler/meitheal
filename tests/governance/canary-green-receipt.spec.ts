@@ -107,8 +107,7 @@ if (command === "image" && args.includes("--format")) {
   console.log("exited 0")
 } else if (command === "logs") {
   if (target !== "fixture-container" || !args.includes("--since")) process.exit(98)
-  console.log('{"event":"addon.stopping","signal":"SIGTERM"}')
-  console.log('{"event":"addon.stopped","forced":false}')
+  console.log('{"event":"web.stopping","signal":"SIGTERM"}')
 } else if (command === "login") {
   if (readFileSync(0, "utf8").trim() !== "fixture-token") process.exit(98)
   writeFileSync(option("--authfile"), '{"auths":{"fixture":{}}}')

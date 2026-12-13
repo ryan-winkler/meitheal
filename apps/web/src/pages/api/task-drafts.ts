@@ -17,7 +17,7 @@ import { apiProblem } from "@lib/api-response"
 import { readWithinLimit } from "@lib/bounded-body"
 import { matchesTaskDraftContext, taskDraftContext, taskDraftContextHeader } from "@lib/task-draft-context"
 import { readTaskDraftRequest, taskDraftBodyLimit, writeTaskDraftRequest } from "@lib/task-draft-state"
-import { verifiedIngressUser } from "@lib/verified-ingress-user"
+import { verifiedWorkspaceUser } from "@lib/verified-ingress-user"
 
 const noStore = { "cache-control": "private, no-store" }
 
@@ -45,9 +45,9 @@ function validBrowserRequest(request: Request, ingressPath: string): boolean {
 }
 
 async function authorize(locals: App.Locals, request: Request) {
-  const owner = verifiedIngressUser(locals)
-  if (!owner || !locals.ingressPath || !validBrowserRequest(request, locals.ingressPath)) return null
-  return await isCurrentActiveHAUser(owner.id, { fresh: request.method !== "HEAD" }) ? owner.id : null
+  const owner = verifiedWorkspaceUser(locals)
+  if (!owner || (!locals.localAccount && !locals.ingressPath) || !validBrowserRequest(request, locals.ingressPath ?? "")) return null
+  return locals.localAccount || await isCurrentActiveHAUser(owner.id, { fresh: request.method !== "HEAD" }) ? owner.id : null
 }
 
 async function readBody(request: Request): Promise<{ data: unknown } | Response> {

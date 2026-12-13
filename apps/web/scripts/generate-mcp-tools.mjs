@@ -21,6 +21,7 @@ const OUTPUT_PATH = resolve(SCRIPT_DIR, "../src/generated/mcp-tools.json")
 
 /** Must match EXCLUDED_OPS in apps/web/src/pages/api/mcp.ts */
 export const EXCLUDED_OPS = new Set([
+  "checkBrowserSession", "manageBrowserSession",
   "getAgentContext", "getWorkDestinations", "saveWorkDestination",
   "reviewTaskProposal", "acceptTaskProposal",
   "createRule", "replaceRules", "updateRule", "deleteRule", "restoreRuleDefaults",

@@ -68,11 +68,14 @@ test("Dashboard ticket links keep keyboard focus in the originating Board widget
     await context.setExtraHTTPHeaders({})
     const page = await context.newPage()
     const dashboard = app + "/?board_id=" + board + "#dashboard-open"
+    await page.addInitScript(() => localStorage.setItem("meitheal-dashboard-user-filter", "__unassigned__"))
     await page.goto(dashboard)
     await page.waitForFunction(() => typeof window.openTaskDetail === "function")
     const favorite = page.locator("#dashboard-favorites").getByRole("link", { name: new RegExp(title) })
     const queue = page.locator("#my-open-list").getByRole("link", { name: new RegExp(title) })
     const filter = page.locator("#my-open-user-filter")
+    await expect(filter.locator('option[value="__unassigned__"]')).toHaveCount(1)
+    await expect(filter).toHaveValue("all")
     const details = page.locator("#td-title")
     const href = configuredPath + "/tickets/" + task.ticket_key + "?board_id=" + board
     for (const link of [favorite, queue]) await expect(link).toHaveAttribute("href", href)
@@ -141,6 +144,10 @@ test("Dashboard ticket links keep keyboard focus in the originating Board widget
       select.dispatchEvent(new Event("change"))
     })
     await expect(queue).toBeHidden()
+    expect(await page.evaluate(() => {
+      const key = "meitheal-dashboard-user-filter"
+      return [localStorage.getItem(key), localStorage.getItem(key + ":" + document.body.dataset.workAuthority)]
+    })).toEqual(["__unassigned__", "other"])
     await expect(filter).toBeFocused()
     await filter.selectOption("all")
 

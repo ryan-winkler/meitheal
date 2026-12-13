@@ -67,6 +67,7 @@ interface MeithealWindowExtensions {
 
   // === Search Hub & Helpers ===
   /** Opens the search hub modal, optionally pre-filling and/or pre-scoping */
+  findBoardTask?: (query: string, context: import("../lib/task-api").TaskApiContext, signal: AbortSignal) => Promise<string | undefined>
   openSearchHub?: (options?: string | { prefill?: string; scope?: string }) => void;
   /** Closes the search hub modal */
   /** Guard to prevent duplicate keyboard listeners for search hub */

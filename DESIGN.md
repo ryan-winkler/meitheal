@@ -56,6 +56,7 @@ This file is the canonical design-engineering specification and `learn-taste` le
 | Task images | A transparent Delete control covered part of a thumbnail on touch screens. | Put the preview and trash button beside each other. Keep the confirmation step. | Each tap has one target. |
 | Sidebar actions | The Area and Project buttons moved as they appeared. A press could land between the two actions. | Fade in the controls at their final position and show them immediately on keyboard focus. | Keep the same action under the pointer until release. |
 | Task creation | The empty description editor showed a full toolbar. The Board was hard to check. Changing the submit label removed its shortcut. | Show the Board with the title. Keep the primary action, shortcut and menu in place. Reveal formatting on request. After a confirmed repeat, focus the empty title in the chosen Project. | People can check where their work goes, reach the next field on a phone and add another task with the keyboard. |
+| Find existing work | Checking a ticket meant leaving an unfinished draft. | Keep one primary Add action. Place Find existing beside the Board name. Offer Back to draft and restore the selection after closing a ticket. | A person can compare same-title tickets without losing context or saving a duplicate. |
 | Quick Add and Project entry | Leaving a Project field submitted unfinished text. Quick Add help could close its editor. | Wait for Add or Enter. Keep the text on failure. Let Escape close help first and return focus to its trigger. | Moving focus should never save or discard unfinished work. |
 | Navigation footer menus | Profile card had a 3-dot popover duplicating Edit Menu & Look & Feel next to a separate Keyboard menu on its left. | Profile card opens Edit Profile directly (zero 3-dots); Keyboard utility button sits on the **right** and owns Edit Menu, Add Link, Shortcuts, Settings, Look & Feel, and Tour. | Eliminates redundant menus (Nielsen #4/#8) and establishes one clear trigger per intent. |
 | Settings visibility safety | Locking Settings permanently in the nav bar or hiding it without a fallback. | Allow hiding/showing *Settings* in Edit Mode & Settings while keeping *Settings* always present in the Keyboard utility popover. | User freedom without lockout risk (Nielsen #3/#5). |
@@ -129,3 +130,17 @@ This file is the canonical design-engineering specification and `learn-taste` le
 | --- | --- | --- |
 | The frequency and end controls could extend beyond the right edge at 320 pixels. | The label sits above the frequency. End choices can wrap. The middle of the dialog scrolls between the title and actions. | People can inspect the complete rule and confirm it with one hand in either orientation. |
 | A repeating task always looked tied to a fixed date. | The date choice appears when a local repeat rule is active. Managed schedules identify the calendar or Routine that controls them. | A household can choose a fixed schedule or a gap after completion without adding another field to one-off tasks. |
+
+### Browser sign-in on shared devices
+
+**Before** · The initial duration label clipped at 320 px. Updating a session at the same Settings anchor left the old tab proof in memory.
+
+**After** · Use the same short duration choices at sign-in and in Settings. Explain unlimited access next to the selector and identify the current deadline separately. Reload Settings with the new session after password confirmation.
+
+**Why** · People can see the duration on a phone, tell when the current session expires and use the new session immediately.
+
+### Confirm a browser timer in its sign-in context
+
+- **Before** A local password prompt can leave a person who came through Home Assistant or a passkey provider without a way to continue.
+- **After** Use the provider's own verification for provider sessions. For ingress and local operator access, show the selected pause interval and who can continue in a Tabler warning. Focus Cancel first.
+- **Why** A browser pause protects a draft while device locks and the sign-in authority control access.

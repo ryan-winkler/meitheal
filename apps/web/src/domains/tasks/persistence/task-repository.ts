@@ -89,6 +89,7 @@ type RecurrenceSuccessor = {
 type RecurrenceOutcome = RecurrenceSuccessor | "invalid" | undefined
 
 type TaskCatalogOptions = {
+  openOnly?: boolean
   query?: string
   status?: string
   priority?: number
@@ -1748,8 +1749,8 @@ export class TaskRepository {
     return this.searchCatalogWithOperation(opts, "read")
   }
 
-  async searchTaskTitles(opts: { query: string, limit?: number }): Promise<Array<{ id: string, title: string, ticket_key: string | null }>> {
-    const rows = await this.searchCatalogWithOperation({ query: opts.query, fields: ["id", "title"], ...(opts.limit === undefined ? {} : { limit: opts.limit }) }, "search")
+  async searchTaskTitles(opts: { query: string, limit?: number, openOnly?: boolean }): Promise<Array<{ id: string, title: string, ticket_key: string | null }>> {
+    const rows = await this.searchCatalogWithOperation({ ...opts, fields: ["id", "title"] }, "search")
     return rows.map(row => ({ id: row.id, title: row.title, ticket_key: typeof row.ticket_ref === "string" ? row.ticket_ref : null }))
   }
 
@@ -1764,7 +1765,10 @@ export class TaskRepository {
     const excludedStatuses: string[] = []
     if (opts.includeCompleted !== true) excludedStatuses.push(STATUS.COMPLETE)
     if (opts.includeArchived !== true) excludedStatuses.push("archived")
-    if (excludedStatuses.length > 0) {
+    if (opts.openOnly) {
+      conditions.push(openStatusPredicate)
+      args.push(...CLOSED_TASK_STATUSES)
+    } else if (excludedStatuses.length > 0) {
       conditions.push(`tasks.status NOT IN (${excludedStatuses.map(() => "?").join(", ")})`)
       args.push(...excludedStatuses)
     }

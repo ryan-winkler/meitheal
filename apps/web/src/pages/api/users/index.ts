@@ -6,15 +6,15 @@ import { listHAUserDirectory, type MeithealUser } from "@domains/ha"
 
 /**
  * GET /api/users — Merged list of HA users + custom users.
- * No auth required — uses existing SUPERVISOR_TOKEN for HA discovery.
+ * Only mark the authenticated person’s own explicitly linked assignee.
  */
-export const GET: APIRoute = withBoardScope({ resource: "task", action: "read" }, async (_context, scope) => {
+export const GET: APIRoute = withBoardScope({ resource: "task", action: "read" }, async ({ locals }, scope) => {
   await ensureSchema()
   const repo = new IdentityRepository(getPersistenceClient())
 
   const [{ users: haUsers, verified }, customRows, defaultAssignee] = await Promise.all([
     listHAUserDirectory(),
-    repo.listCustomUsersMinimal(),
+    repo.listCustomUsersMinimal(locals.localAccount?.id),
     new UserRepository(getPersistenceClient(), scope).getDefaultAssigneeSetting(),
   ])
   const haUserList: MeithealUser[] = haUsers.map((u) => ({
@@ -30,6 +30,9 @@ export const GET: APIRoute = withBoardScope({ resource: "task", action: "read" }
     return {
       id: String(r.id),
       name: String(r.name),
+      ...(r.mine === 1 && locals.localAccount
+        ? { display_name: `${r.name} (@${locals.localAccount.handle})`, username: locals.localAccount.handle }
+        : {}),
       source: "custom" as const,
       kind: customUserKind(r.kind),
       color: typeof r.color === "string" ? r.color : "#6366f1",
