@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto"
+import { signInPath } from "../../lib/sign-in-path"
 import { standaloneOrigin } from "../../../scripts/installation-mode.mjs"
 
 const targets = new Map<string, { path: string, expires: number }>()
@@ -17,7 +18,7 @@ export function requestSignIn(request: Request, path: string) {
   const now = Date.now()
   for (const [id, entry] of targets) if (entry.expires <= now) targets.delete(id)
   // Reopen only a canonical path. The destination resolves its current Board grants.
-  if (targets.size < 512 && /^\/(?:boards|tickets)\/[a-zA-Z0-9][a-zA-Z0-9_-]{0,149}$/.test(path)) {
+  if (targets.size < 512 && signInPath(path) !== "/boards") {
     const id = randomBytes(32).toString("base64url")
     targets.set(id, { path, expires: now + 300_000 })
     const secure = standaloneOrigin().startsWith("https:") ? "; Secure" : ""

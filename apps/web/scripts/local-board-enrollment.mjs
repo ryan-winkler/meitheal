@@ -12,7 +12,7 @@ export async function enrollOperatorBoards(tx) {
         AND principal_id <> app_settings.value)
   `)
   if (typeof operator?.id !== "string" ||
-      !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(operator.id)) {
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(operator.id)) {
     throw new Error("Cannot verify the original Board owner. Check the installation and its Board grants before setup.")
   }
   return operator.id
@@ -36,9 +36,13 @@ export async function canDisableBoardOwner(tx, accountId) {
 
 // Only after the verified operator redeems the setup code, in the same writer.
 export async function adoptOperatorReactions(tx, owner) {
-  const { rows } = await tx.execute("SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name='task_reactions'")
-  if (rows.length) await tx.execute({
-    sql: "UPDATE task_reactions SET owner_key=? WHERE owner_key='local:standalone'",
-    args: [owner],
-  })
+  try {
+    const { rows } = await tx.execute("SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name='task_reactions'")
+    if (rows.length) await tx.execute({
+      sql: "UPDATE task_reactions SET owner_key=? WHERE owner_key='local:standalone'",
+      args: [owner],
+    })
+  } catch (cause) {
+    throw new Error("Cannot transfer operator reactions. Check the original database before retrying setup.", { cause })
+  }
 }

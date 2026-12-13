@@ -1,3 +1,5 @@
+import { signInPath } from "./sign-in-path"
+
 export function bindSessionForms(signal: AbortSignal) {
   const hint = document.getElementById("duration-hint")
   const select = document.querySelector<HTMLSelectElement>("select[name=duration]")
@@ -50,7 +52,8 @@ export function bindSessionForms(signal: AbortSignal) {
         if (result.signedOut || action === "login" || action === "redeem" || action === "duration") {
           try { localStorage.setItem("meitheal:browser-change", crypto.randomUUID()) } catch { /* A session check also runs on focus. */ }
           if (action === "duration") location.reload()
-          else location.replace(result.signedOut ? "/sign-in" : result.destination)
+          else if (result.signedOut) location.replace("/sign-in")
+          else location.replace(signInPath(result.destination))
           return
         }
         if (action === "assignee") {
