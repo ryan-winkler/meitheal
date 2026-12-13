@@ -209,7 +209,6 @@ pageLifecycle.onPageLoad(() => {
   if (!globalSignal.aborted) {
     showUpdateToast()
     void flushOfflineOutbox().catch(() => {})
-    bindSessionReconnectBanner()
   }
 })
 
@@ -237,7 +236,7 @@ async function flushOfflineOutbox(notify = true) {
   window.dispatchEvent(new CustomEvent(OFFLINE_QUEUE_EVENT, { detail: { count: result.remaining } }))
   if (result.synced > 0) {
     if (notify) showToast(buildOfflineSyncSummary(0, result.synced), "success")
-    document.dispatchEvent(new CustomEvent("meitheal:tasks-changed"))
+    document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", { detail: { dataOnly: true } }))
   }
 }
 
@@ -272,94 +271,11 @@ window.addEventListener("offline", () => {
 window.addEventListener("online", () => {
   syncOfflineBanner()
   announceStatus("Back online")
-  void runIngressSessionKeepalive(true)
   void flushOfflineOutbox().catch(() => {})
 }, { signal: globalSignal })
 
-// ── HA Ingress Session Keepalive & Reconnect Recovery ──
-// Supervisor's ingress_session cookie expires after ~1 hour in standalone PWAs
-// because HA's frontend shell is not mounted. Periodically validate the same-origin
-// session while active/resuming so users do not hit "You don't have access".
-const KEEPALIVE_INTERVAL_MS = 15 * 60 * 1000
-const KEEPALIVE_MIN_GAP_MS = 60 * 1000
-let lastKeepaliveAt = 0
-
-async function runIngressSessionKeepalive(force = false): Promise<boolean> {
-  const ingressPath = window.__ingress_path
-  if (!ingressPath || typeof navigator !== "undefined" && navigator.onLine === false) return true
-  const now = Date.now()
-  if (!force && now - lastKeepaliveAt < KEEPALIVE_MIN_GAP_MS) return true
-  lastKeepaliveAt = now
-
-  // Best-effort same-origin Supervisor session refresh (sliding 1-hour window)
-  try {
-    await fetch(`${window.location.origin}/api/hassio/ingress/validate_session`, {
-      method: "POST",
-      credentials: "include",
-      cache: "no-store",
-    })
-  } catch {
-    // Ignore when running outside Supervisor or offline
-  }
-
-  // Verify Meitheal ingress reachability through the ingress proxy
-  try {
-    const res = await fetch("/api/health", {
-      method: "GET",
-      credentials: "include",
-      cache: "no-store",
-    })
-    if (res.ok) {
-      hideSessionReconnectBanner()
-      return true
-    }
-    const isAppJson = /\bjson\b/i.test(res.headers.get("content-type") || "")
-    if ((res.status === 401 || res.status === 403) && !isAppJson) {
-      showSessionReconnectBanner()
-      return false
-    }
-  } catch {
-    // Network blip; handled by offline banner
-  }
-  return true
-}
-
-function showSessionReconnectBanner() {
-  const banner = document.getElementById("meitheal-session-reconnect-banner")
-  if (banner) banner.hidden = false
-}
-
-function hideSessionReconnectBanner() {
-  const banner = document.getElementById("meitheal-session-reconnect-banner")
-  if (banner) banner.hidden = true
-}
-
-function bindSessionReconnectBanner() {
-  const retryBtn = document.getElementById("meitheal-session-retry-btn")
-  if (retryBtn && retryBtn.dataset.bound !== "1") {
-    retryBtn.dataset.bound = "1"
-    retryBtn.addEventListener("click", async () => {
-      retryBtn.setAttribute("aria-busy", "true")
-      const ok = await runIngressSessionKeepalive(true)
-      retryBtn.removeAttribute("aria-busy")
-      if (ok) {
-        hideSessionReconnectBanner()
-        showToast("Session restored", "success")
-      }
-    }, { signal: globalSignal })
-  }
-  const reconnectLink = document.getElementById("meitheal-session-reconnect-link") as HTMLAnchorElement | null
-  if (reconnectLink && window.__ingress_path) {
-    // Target same-origin Home Assistant root (not the ingress-prefixed URL) to renew ingress_session cookie
-    reconnectLink.href = `${window.location.origin}/`
-  }
-}
-
-window.addEventListener("meitheal:ingress-session-expired", () => {
-  showSessionReconnectBanner()
-}, { signal: globalSignal })
-
 window.addEventListener("meitheal:work-access-stale", () => {
+  if (document.body.dataset.workPaused || document.querySelector("#new-pwa-capture-form, #new-task-overlay.active, #workspace-quick-add.show")) return
   pushToast({
     id: "work-access-stale",
     type: "warning",
@@ -375,20 +291,4 @@ window.addEventListener("meitheal:work-access-stale", () => {
   })
 }, { signal: globalSignal })
 
-if (window.__ingress_path) {
-  const keepaliveTimer = window.setInterval(() => {
-    if (!document.hidden) void runIngressSessionKeepalive(false)
-  }, KEEPALIVE_INTERVAL_MS)
-  globalSignal.addEventListener("abort", () => window.clearInterval(keepaliveTimer), { once: true })
-
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") void runIngressSessionKeepalive(false)
-  }, { signal: globalSignal })
-  window.addEventListener("focus", () => {
-    if (!document.hidden) void runIngressSessionKeepalive(false)
-  }, { signal: globalSignal })
-}
-
 syncOfflineBanner()
-bindSessionReconnectBanner()
-

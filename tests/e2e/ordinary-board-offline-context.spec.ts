@@ -28,7 +28,9 @@ test.beforeEach(async ({ page }) => {
     const store = await import(storeUrl)
     const syncUrl = "/domains/offline/sync-engine"
     const sync = await import(syncUrl)
-    Object.assign(window, { ordinaryOffline: { ...store, ...sync } })
+    const taskApiUrl = "/lib/task-api"
+    const { registerBoardVerification } = await import(taskApiUrl)
+    Object.assign(window, { ordinaryOffline: { ...store, ...sync, registerBoardVerification } })
   })
 })
 
@@ -91,6 +93,30 @@ test("cache clearing preserves pending inputs and quarantined legacy data", asyn
   expect(result.tasks).toHaveLength(1)
 })
 
+test("sync holds an edit without a verifier or when the page changes during verification", async ({ page }) => {
+  const writes: string[] = []
+  page.on("request", request => {
+    if (request.url().includes("/api/tasks/")) writes.push(request.method())
+  })
+  const result = await page.evaluate(async () => {
+    const api = (window as any).ordinaryOffline
+    await api.enqueueSyncOp({ operation: "update", table: "tasks", entityId: "owned", payload: '{"title":"Keep input","updated_at":1}' })
+    const missing = await api.processSyncQueue()
+    const originalPage = new AbortController()
+    api.registerBoardVerification("home", async () => {
+      originalPage.abort()
+      return true
+    }, originalPage.signal)
+    const obsolete = await api.processSyncQueue()
+    return { missing, obsolete, queue: await api.getSyncQueue() }
+  })
+  expect(writes).toEqual([])
+  expect(result.missing).toMatchObject({ processed: 0, failed: 1 })
+  expect(result.obsolete).toMatchObject({ processed: 0, failed: 1 })
+  expect(result.queue).toHaveLength(1)
+  expect(result.queue[0].payload).toContain("Keep input")
+})
+
 for (const status of [403, 409]) {
   test(`sync retains an original scoped edit after HTTP ${status}`, async ({ page }) => {
     let sentHeaders: Record<string, string> = {}
@@ -100,6 +126,7 @@ for (const status of [403, 409]) {
     })
     const result = await page.evaluate(async () => {
       const api = (window as any).ordinaryOffline
+      api.registerBoardVerification("home", async () => true, new AbortController().signal)
       await api.enqueueSyncOp({ operation: "update", table: "tasks", entityId: "owned", payload: '{"title":"Keep input","updated_at":1}' })
       const result = await api.processSyncQueue()
       return { result, queue: await api.getSyncQueue() }

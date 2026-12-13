@@ -20,6 +20,24 @@ export function currentTaskApiContext(): TaskApiContext | null {
   return boardId && session ? { boardId, session, ...(actorKey ? { actorKey } : {}), ...(boardName ? { boardName } : {}) } : null
 }
 
+// Offline writers share the page's read-only verification, including its
+// account and personal-label checks. Navigation invalidates the callback.
+let verifier: { boardId: string; check: () => Promise<boolean> } | undefined
+
+export function registerBoardVerification(boardId: string, check: () => Promise<boolean>, signal: AbortSignal) {
+  verifier = { boardId, check }
+  signal.addEventListener("abort", () => {
+    if (verifier?.check === check) verifier = undefined
+  }, { once: true })
+}
+
+export async function verifyOfflineBoard(boardId: string) {
+  const active = verifier
+  if (document.body.dataset.workPaused || document.documentElement.dataset.ingressDenied) return false
+  if (!active) return false
+  return active.boardId === boardId && await active.check() && verifier === active
+}
+
 function replaceWindowFetch(wrapped: typeof window.fetch): boolean {
   try {
     Object.defineProperty(window, "fetch", {

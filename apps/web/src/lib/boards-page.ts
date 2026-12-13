@@ -1,6 +1,6 @@
-import { currentTaskApiContext } from "./task-api"
+import { currentTaskApiContext, registerBoardVerification } from "./task-api"
 import { copyToClipboard } from "./clipboard"
-import { shareWorkLink } from "./work-link"
+import { activePanelLink, shareWorkLink } from "./work-link"
 import { browserUuid } from "./browser-uuid"
 import { confirmDialog, type ConfirmOptions } from "./confirm-dialog"
 import { safeIngressHref, syncIngressDestination } from "./ingress-navigation"
@@ -25,9 +25,20 @@ class BoardRequestError extends Error {
 export function bindBoardPage(signal: AbortSignal, host?: HTMLElement) {
   const root = host ?? document.querySelector<HTMLElement>("[data-board-directory]")
   const status = host ? document.querySelector<HTMLElement>("[data-layout-board-expired]") : document.querySelector<HTMLElement>("[data-board-expired]")
-  if (!root || !status || root.dataset.bound) return
-  const { boardKey, boardVerify, boardSession, boardAuthority } = root.dataset
-  if (!boardKey || !boardVerify || !boardSession) return
+  if (!root || !status || root.dataset.bound || document.querySelector("[data-board-verification]")) return
+  const original = currentTaskApiContext()
+  const { labelProof, labelSettings, workAuthority } = document.body.dataset
+  // Other pages can still open the global capture dialog. Verify on demand
+  // there without installing a new background poll.
+  const fallback = Boolean(host && !root.dataset.boardVerify)
+  const boardAuthority = fallback ? workAuthority : root.dataset.boardAuthority
+  const boardKey = fallback ? boardAuthority : root.dataset.boardKey
+  const boardId = fallback ? original?.boardId : root.dataset.boardId
+  const boardVerify = fallback && boardId && boardAuthority
+    ? `/api/boards/${encodeURIComponent(boardId)}?view=authority` : root.dataset.boardVerify
+  if (fallback && !original && !labelProof) return
+  if (!fallback && (!boardKey || !boardVerify || !root.dataset.boardSession)) return
+  const shortcut = Boolean(root.querySelector("#new-pwa-capture-form"))
   root.dataset.bound = "true"
 
   const stale = document.createElement("div")
@@ -63,24 +74,45 @@ export function bindBoardPage(signal: AbortSignal, host?: HTMLElement) {
   retry.type = "button"
   retry.className = "btn btn-primary btn-sm"
   retry.textContent = "Retry verification"
+  recoveryActions.append(retry)
+  const signIn = document.createElement("a")
+  signIn.className = "btn btn-secondary btn-sm"
+  signIn.textContent = "Open Home Assistant"
+  signIn.target = "_blank"
+  signIn.rel = "noopener noreferrer"
+  if (window.__ingress_path) {
+    signIn.href = activePanelLink() ?? location.origin + "/"
+    recoveryActions.append(signIn)
+  }
+
   const refreshPage = document.createElement("button")
   refreshPage.type = "button"
-  refreshPage.className = "btn btn-ghost btn-sm"
+  refreshPage.className = "btn btn-secondary btn-sm"
   refreshPage.textContent = "Refresh page"
-  recoveryActions.append(retry, refreshPage)
-
+  refreshPage.addEventListener("click", () => window.location.reload(), { signal })
+  recoveryActions.append(refreshPage)
   const updateRecoveryReason = (reason: VerificationPauseReason, statusCode?: number) => {
     const copy = describeVerificationPause(reason, statusCode)
     recoveryTitle.textContent = copy.title
-    recoveryDetail.textContent = copy.detail
+    recoveryDetail.textContent = reason === "session" && window.__ingress_path
+      ? "We couldn’t verify access. Keep this page open. Open Meitheal in Home Assistant, then return here and retry. If the link is blocked, open Home Assistant in another tab."
+      : copy.detail
+    signIn.hidden = reason !== "session"
+    refreshPage.hidden = reason !== "labels"
     recovery.dataset.boardVerificationReason = reason
   }
   updateRecoveryReason("session")
   recovery.append(recoveryIcon, recoveryBody, recoveryActions)
-  status.before(recovery)
+  document.body.append(recovery)
+  let retainedTitle: string | undefined
   let expired = false
   let navigating = false
-  let checking: AbortController | undefined
+  let checking: { controller: AbortController; result: Promise<boolean> } | undefined
+  const cancelCheck = () => {
+    checking?.controller.abort()
+    checking = undefined
+    retry.removeAttribute("aria-busy")
+  }
   let lastVerifiedAt = Date.now()
   const placeholder = document.createComment("")
   let retainedFocus: { element: HTMLElement; boardId: string; actorKey: string | undefined; moved: boolean } | undefined
@@ -101,7 +133,7 @@ export function bindBoardPage(signal: AbortSignal, host?: HTMLElement) {
   }
   const focusRecovery = (owned: boolean) => {
     const active = document.activeElement
-    if (!owned || (active && active !== document.body && active.isConnected && !(expired && recovery.contains(active)))) return
+    if (!owned || (active && recovery.contains(active) && !expired)) return
     const target = expired ? status.querySelector<HTMLElement>("[data-board-refresh]") : retry
     movingToRecovery = true
     target?.focus({ preventScroll: true })
@@ -114,78 +146,159 @@ export function bindBoardPage(signal: AbortSignal, host?: HTMLElement) {
       retainedFocus = { element: active, boardId: context.boardId, actorKey: context.actorKey, moved: false }
     }
     if (!expired) updateRecoveryReason(reason, statusCode)
-    root.dispatchEvent(new Event("meitheal:board-hidden", { bubbles: true }))
-    if (root.isConnected) root.replaceWith(placeholder)
+    if (root.isConnected) {
+      root.dispatchEvent(new Event("meitheal:board-hidden", { bubbles: true }))
+      root.replaceWith(placeholder)
+    }
+    if (!expired) retainedTitle ??= document.title
+    document.title = "Meitheal"
+    document.body.dataset.workPaused = "true"
     recovery.hidden = expired
     if (!expired) focusRecovery(owned)
   }
-  const restore = () => {
+  const restore = (session: string | null) => {
     lastVerifiedAt = Date.now()
     if (placeholder.isConnected) placeholder.replaceWith(root)
+    delete document.body.dataset.workPaused
+    if (retainedTitle !== undefined) document.title = retainedTitle
+    retainedTitle = undefined
     recovery.hidden = true
-    root.dispatchEvent(new Event("meitheal:board-verified", { bubbles: true }))
+    if (session) {
+      root.dataset.boardSession = session
+      const meta = document.querySelector<HTMLMetaElement>('meta[name="meitheal-work-session"]')
+      if (meta && original?.boardId === boardId) meta.content = session
+      root.dispatchEvent(new CustomEvent("meitheal:board-session-updated", { bubbles: true, detail: { session, boardId } }))
+    }
     const saved = retainedFocus
     retainedFocus = undefined
-    const context = currentTaskApiContext(), active = document.activeElement
+    const active = document.activeElement
+    root.dispatchEvent(new Event("meitheal:board-verified", { bubbles: true }))
+    const context = currentTaskApiContext()
     if (saved && !saved.moved && context?.boardId === saved.boardId && context.actorKey === saved.actorKey &&
       saved.element.isConnected && !saved.element.matches(":disabled") && !saved.element.closest("[hidden], [inert]") &&
       saved.element.getClientRects().length && (active === document.body || active === retry || (active && recovery.contains(active)))) saved.element.focus({ preventScroll: true })
   }
-  const expire = () => {
+  const expire = (publish = true) => {
+    if (expired) return
+    cancelCheck()
     const owned = holdsFocus()
     expired = true
     retainedFocus = undefined
     root.dataset.boardExpired = "true"
     // Verification may already have detached root, so publication must not rely on bubbling.
-    document.dispatchEvent(new CustomEvent("meitheal:board-revoked", { detail: { boardId: root.dataset.boardId } }))
+    if (publish) document.dispatchEvent(new CustomEvent("meitheal:board-revoked", { detail: { boardId } }))
     detach(owned)
     root.replaceChildren()
     recovery.hidden = true
+    // The title, sidebar and browser-level capture surfaces also contain
+    // personal labels outside the detached Board. Leave only the public action.
+    retainedTitle = undefined
+    for (const meta of document.querySelectorAll('meta[name^="meitheal-work-"], meta[name="meitheal-board-key"]')) meta.remove()
+    document.body.replaceChildren(...document.body.querySelectorAll(":scope > style"), status)
     status.hidden = false
     focusRecovery(owned)
   }
-  async function recheck(beforeRevealing = false) {
-    if (expired || signal.aborted) return
-    checking?.abort()
-    if (beforeRevealing) detach(holdsFocus(), "session")
-    if (document.hidden) return
-    const active = new AbortController()
-    checking = active
+  document.addEventListener("meitheal:board-revoked", event => {
+    const revoked = (event as CustomEvent<{ boardId?: string }>).detail?.boardId
+    if (!revoked || revoked === boardId) expire(false)
+  }, { signal })
+  const sameAccount = () => {
+    const current = currentTaskApiContext()
+    return current?.boardId === original?.boardId && current?.actorKey === original?.actorKey
+  }
+
+  async function verify(active: AbortSignal): Promise<boolean> {
+    const timeout = AbortSignal.timeout(4_000)
+    const options = {
+      method: "HEAD", cache: "no-store", redirect: "error", mode: "same-origin",
+      headers: { "X-Meitheal-Session-Recovery": "manual" },
+      signal: AbortSignal.any([signal, active, timeout]),
+    } as const
+    const obsolete = () => active.aborted || signal.aborted || document.hidden || expired
+    const pause = (reason: VerificationPauseReason, code?: number) => {
+      detach(holdsFocus(), reason, code)
+      return false
+    }
+    const reject = (response: Response, board = false) => {
+      // Even an App denial can be a temporary failure to establish the HA user.
+      if (response.status === 401 || response.status === 403) return pause("session")
+      const marked = response.headers.has("x-ingress-path") || /\bjson\b/i.test(response.headers.get("content-type") ?? "")
+      if (board && marked && response.status === 404) {
+        expire()
+        return false
+      }
+      return pause("server", response.status)
+    }
     try {
-      const verifyUrl = new URL(boardVerify!, location.origin)
-      if (verifyUrl.origin !== location.origin || !stripIngressPrefix(verifyUrl.pathname).startsWith("/api/boards")) {
-        detach(holdsFocus(), "session")
-        return
-      }
-      const timeoutSignal = AbortSignal.timeout(4_000)
-      const response = await fetch(verifyUrl.pathname + verifyUrl.search, { // nosemgrep
-        method: "HEAD", cache: "no-store",
-        signal: AbortSignal.any([signal, active.signal, timeoutSignal]),
-      })
-      if (active.signal.aborted || signal.aborted || document.hidden) return
-      if (response.ok && boardAuthority && response.headers.get("x-meitheal-board-authority") === boardAuthority) {
-        const refreshedSession = response.headers.get("x-meitheal-board-session")
-        if (refreshedSession) {
-          root!.dataset.boardSession = refreshedSession
-          const meta = document.querySelector<HTMLMetaElement>('meta[name="meitheal-work-session"]')
-          if (meta) meta.content = refreshedSession
-          root!.dispatchEvent(new CustomEvent("meitheal:board-session-updated", { bubbles: true, detail: { session: refreshedSession, boardId: root!.dataset.boardId } }))
+      if (!navigator.onLine) return pause("offline")
+      let response: Response | undefined
+      if (boardVerify) {
+        const url = new URL(boardVerify, location.origin)
+        if (url.origin !== location.origin || !stripIngressPrefix(url.pathname).startsWith("/api/boards")) return pause("session")
+        response = await fetch(url.pathname + url.search, options) // nosemgrep
+        if (obsolete()) return false
+        if (!response.ok) return reject(response, true)
+        const proof = response.headers.get(boardAuthority ? "x-meitheal-board-authority" : "x-meitheal-board-view")
+        if (!proof || !/^[a-f0-9]{64}$/.test(proof)) return pause("session")
+        if (proof !== (boardAuthority ?? boardKey) || !sameAccount()) {
+          expire()
+          return false
         }
-        restore()
-        stale.hidden = response.headers.get("x-meitheal-board-view") === boardKey
-        stale.textContent = stale.hidden ? "" : "This Board changed. Your input is kept on this page. Refresh when ready to load the latest versions."
-      } else if (response.ok && !boardAuthority && response.headers.get("x-meitheal-board-view") === boardKey) restore()
-      else if (response.ok || response.status === 403 || response.status === 404) expire()
-      else detach(holdsFocus(), "server", response.status)
-    } catch (error) {
-      if (!active.signal.aborted && !signal.aborted) {
-        const isTimeout = error instanceof DOMException && error.name === "TimeoutError"
-        const reason: VerificationPauseReason = !navigator.onLine ? "offline" : isTimeout ? "timeout" : "server"
-        detach(holdsFocus(), reason)
+      } else if (!labelProof || original) return pause("session")
+      if (labelProof) {
+        const labels = await fetch(labelSettings !== undefined ? "/api/organization-labels?settings" : "/api/organization-labels", options)
+        if (obsolete()) return false
+        if (!labels.ok) return reject(labels)
+        const current = labels.headers.get("x-meitheal-rendered-labels")
+        if (!current) return pause("session")
+        if (current !== labelProof) return pause("labels")
       }
+      if (!sameAccount()) {
+        expire()
+        return false
+      }
+      restore(response?.headers.get("x-meitheal-board-session") ?? null)
+      stale.hidden = !response || response.headers.get("x-meitheal-board-view") === boardKey
+      stale.textContent = stale.hidden ? "" : "This Board changed. Your input is kept on this page. Refresh when ready to load the latest versions."
+      return true
+    } catch {
+      if (obsolete()) return false
+      return pause(!navigator.onLine ? "offline" : timeout.aborted ? "timeout" : "server")
     }
   }
-  const timer = setInterval(() => {
+
+  function recheck(): Promise<boolean> {
+    if (expired || signal.aborted || document.hidden || navigating) return Promise.resolve(false)
+    if (checking) return checking.result
+    if (shortcut && !navigator.onLine && root!.isConnected) return Promise.resolve(false)
+    const controller = new AbortController()
+    retry.setAttribute("aria-busy", "true")
+    const result = verify(controller.signal).finally(() => {
+      if (checking?.controller === controller) cancelCheck()
+    })
+    checking = { controller, result }
+    return result
+  }
+
+  const pauseSession = () => {
+    delete document.documentElement.dataset.ingressDenied
+    if (expired) return
+    cancelCheck()
+    detach(holdsFocus(), "session")
+  }
+  window.addEventListener("meitheal:ingress-session-expired", pauseSession, { signal })
+  window.addEventListener("meitheal:verify-capture", () => {
+    pauseSession()
+    void recheck()
+  }, { signal })
+  window.addEventListener("meitheal:work-access-stale", () => {
+    if (shortcut || document.querySelector("#new-task-overlay.active, #workspace-quick-add.show")) pauseSession()
+  }, { signal })
+  if (document.documentElement.dataset.ingressDenied) pauseSession()
+  if (boardId && boardId === original?.boardId && boardAuthority) {
+    registerBoardVerification(boardId, recheck, signal)
+  }
+  const timer = fallback || shortcut ? undefined : setInterval(() => {
     if (!shouldRunBackgroundRecheck({
       now: Date.now(),
       lastVerifiedAt,
@@ -194,33 +307,43 @@ export function bindBoardPage(signal: AbortSignal, host?: HTMLElement) {
     })) return
     void recheck()
   }, DEFAULT_BACKGROUND_POLL_INTERVAL_MS)
-  retry.addEventListener("click", () => { void recheck(true) }, { signal })
-  refreshPage.addEventListener("click", () => window.location.reload(), { signal })
+  retry.addEventListener("click", () => { void recheck() }, { signal })
   signal.addEventListener("abort", () => {
+    cancelCheck()
     clearInterval(timer)
     recovery.remove()
     delete root.dataset.bound
   }, { once: true })
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
-      checking?.abort()
+      cancelCheck()
       return
     }
-    if (placeholder.isConnected || Date.now() - lastVerifiedAt >= DEFAULT_VISIBILITY_RETURN_GAP_MS) {
-      void recheck(placeholder.isConnected)
+    if (placeholder.isConnected || (!fallback && Date.now() - lastVerifiedAt >= DEFAULT_VISIBILITY_RETURN_GAP_MS)) {
+      void recheck()
     }
   }, { signal })
   window.addEventListener("focus", () => {
-    void recheck(placeholder.isConnected)
+    if (!fallback || labelProof || placeholder.isConnected || document.querySelector("#new-task-overlay.active, #workspace-quick-add.show")) void recheck()
   }, { signal })
-  window.addEventListener("offline", () => { checking?.abort(); detach(holdsFocus(), "offline") }, { signal })
-  window.addEventListener("online", () => { void recheck(placeholder.isConnected) }, { signal })
+  window.addEventListener("offline", () => {
+    cancelCheck()
+    if ((!fallback && !shortcut) || placeholder.isConnected) detach(holdsFocus(), "offline")
+  }, { signal })
+  window.addEventListener("online", () => {
+    if (!fallback || placeholder.isConnected) void recheck()
+  }, { signal })
   window.addEventListener("pagehide", event => {
-    checking?.abort()
+    cancelCheck()
     if (event.persisted) detach(holdsFocus(), "session")
   }, { signal })
-  window.addEventListener("pageshow", event => { if (event.persisted) void recheck(true) }, { signal })
+  window.addEventListener("pageshow", event => {
+    if (!event.persisted || expired) return
+    if (root.isConnected) detach(holdsFocus(), "session")
+    void recheck()
+  }, { signal })
   status.querySelector("[data-board-refresh]")?.addEventListener("click", () => window.location.reload(), { signal })
+  if (fallback) return
 
   async function confirmBoard(options: ConfirmOptions) {
     const confirmation = new AbortController()

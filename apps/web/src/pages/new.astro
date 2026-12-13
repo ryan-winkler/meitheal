@@ -898,7 +898,7 @@ const isEvent = activeSpec.kind === "calendar_event"
     let pending: { payload: string, id: string } | undefined
     form.addEventListener("submit", async (e) => {
       e.preventDefault()
-      if (submitBtn?.disabled) return
+      if (submitBtn?.disabled || !form.isConnected || document.body.dataset.workPaused) return
       if (!validEventRange()) {
         end?.focus()
         return
@@ -996,20 +996,17 @@ const isEvent = activeSpec.kind === "calendar_event"
         if (!boardId || taskContext?.boardId !== boardId) throw new Error("Open a Board with permission to create tasks.")
         const headers = taskApiHeaders(taskContext, { "Content-Type": "application/json", "Idempotency-Key": attemptId })
 
-        let res: Response
-        try {
-          res = await fetch("/api/tasks", {
-            method: "POST",
-            headers,
-            body: serializedPayload,
-          })
-        } catch (networkErr) {
-          if (networkErr instanceof TypeError || (typeof navigator !== "undefined" && navigator.onLine === false)) {
-            await queueForOffline()
-            return
-          }
-          throw networkErr
-        }
+        // A lost reply can follow a committed create. Keep this attempt in
+        // the open form for deliberate retry, never enqueue it on reconnect.
+        const res = await fetch("/api/tasks", {
+          method: "POST",
+          headers,
+          body: serializedPayload,
+          redirect: "error",
+          signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+        }).catch(() => {
+          throw new Error("Could not confirm the save. Check the Board before trying again.")
+        })
 
         const data = await res.json().catch(() => ({}))
         if (!res.ok) {

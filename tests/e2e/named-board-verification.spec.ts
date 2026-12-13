@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, test } from "@playwright/test"
 import { launchPinBrowser, startCoreFixture } from "../scripts/task-pins-fixture"
-import { shouldSkipBrowserSpecs } from "./_helpers"
+import { shouldSkipBrowserSpecs, watchIngressValidation } from "./_helpers"
 
 test.skip(shouldSkipBrowserSpecs(), "Requires a disposable built App")
 
@@ -34,6 +34,7 @@ test("private verification failures explain the hidden Board and retry without l
     expect((await owner.request.patch(api, { headers, data: { action: "member", memberId: "fixture-member-two", role: "member" } })).status()).toBe(200)
     const member = await browser.newContext({ ignoreHTTPSErrors: true, extraHTTPHeaders: {} })
     await member.addCookies([{ name: "feedback-fixture", value: "member-two", url: origin }])
+    const validations = watchIngressValidation(member)
     const page = await member.newPage()
     page.setDefaultTimeout(8_000)
     const inspector = page.locator("#task-detail-overlay")
@@ -50,11 +51,11 @@ test("private verification failures explain the hidden Board and retry without l
     await inspector.getByRole("tab", { name: "Markdown", exact: true }).click()
     await description.fill("Keep this description across verification failures")
     await title.fill("Unsubmitted recovery draft")
-    let mode: "ok" | "503" | "timeout" = "ok"
+    let mode: "ok" | 401 | 403 | 503 | "timeout" = "ok"
     const isVerification = (url: URL) => url.origin === origin && url.pathname === fixture.configuredPath + "/api/boards/" + id
     await page.route(isVerification, async route => {
       if (route.request().method() !== "HEAD" || mode === "ok") return route.continue()
-      if (mode === "503") return route.fulfill({ status: 503, body: "Temporarily unavailable" })
+      if (typeof mode === "number") return route.fulfill({ status: mode, contentType: "text/plain" })
       await new Promise(resolve => setTimeout(resolve, 4_500))
       await route.abort().catch(() => {})
     })
@@ -66,18 +67,20 @@ test("private verification failures explain the hidden Board and retry without l
       await expect(title).toHaveValue("Unsubmitted recovery draft")
       await expect(description).toHaveValue("Keep this description across verification failures")
     }
-    mode = "503"
-    const rejected = page.waitForResponse(response => response.request().method() === "HEAD" && isVerification(new URL(response.url())) && response.status() === 503)
-    await page.evaluate(() => window.dispatchEvent(new Event("focus")))
-    await rejected
-    await expect(recovery).toContainText("hidden until access can be verified")
-    await expect(retry).toBeVisible()
-    await expect(page.locator(".kanban-card")).toHaveCount(0)
-    await expect(inspector).toBeHidden()
-    await expect(recovery).not.toContainText("Unsubmitted recovery draft")
-    mode = "ok"
-    await retry.click()
-    await reopenDraft()
+    for (const status of [503, 401, 403] as const) {
+      mode = status
+      const rejected = page.waitForResponse(response => response.request().method() === "HEAD" && isVerification(new URL(response.url())) && response.status() === status)
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+      await rejected
+      await expect(recovery).toContainText("hidden until access can be verified")
+      await expect(retry).toBeVisible()
+      await expect(page.locator(".kanban-card")).toHaveCount(0)
+      await expect(inspector).toBeHidden()
+      await expect(recovery).not.toContainText("Unsubmitted recovery draft")
+      mode = "ok"
+      await retry.click()
+      await reopenDraft()
+    }
     mode = "timeout"
     const timedOut = page.waitForEvent("requestfailed", { predicate: request => request.method() === "HEAD" && isVerification(new URL(request.url())) })
     await page.evaluate(() => window.dispatchEvent(new Event("focus")))
@@ -100,6 +103,7 @@ test("private verification failures explain the hidden Board and retry without l
     await expect(recovery).toBeHidden()
     await expect(page.locator(".kanban-card")).toHaveCount(0)
     await expect(inspector).toHaveCount(0)
+    expect(validations).toEqual([])
     const admin = await browser.newContext({ ignoreHTTPSErrors: true, extraHTTPHeaders: {} })
     await admin.addCookies([{ name: "feedback-fixture", value: "admin", url: origin }])
     const settings = await admin.newPage()

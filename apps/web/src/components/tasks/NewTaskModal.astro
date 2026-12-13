@@ -656,7 +656,8 @@ try {
     let unconfirmedAttempt: string | undefined
     let captureContext: TaskApiContext | null = null
     let pendingContext: TaskApiContext | null = null
-    let boardWithheld = false
+    let boardWithheld = Boolean(document.body.dataset.workPaused)
+    let boardRevoked = false
     let revealCapture = false
     let recoveredTaskId: string | undefined
     let repeatAfterReceipt = false
@@ -1468,7 +1469,7 @@ try {
     }, { signal });
 
     document.addEventListener("keydown", (e) => {
-      if (overlay?.classList.contains("active") && !e.defaultPrevented && !e.isComposing) {
+      if (!boardWithheld && overlay?.classList.contains("active") && !e.defaultPrevented && !e.isComposing) {
         if (e.key === "Tab" && submitting) {
           e.preventDefault()
           captureFeedback?.focus()
@@ -1522,6 +1523,18 @@ try {
       captureOptionsRequest?.abort()
       focusTrap.deactivate(false)
     }, { signal })
+    document.addEventListener("meitheal:board-revoked", () => {
+      boardRevoked = boardWithheld = true
+      captureSession++
+      captureOptionsRequest?.abort()
+      drafts?.close()
+      suspended.length = 0
+      clearCapture()
+      focusTrap.deactivate(false)
+      overlay.remove()
+      overlay.replaceChildren()
+      document.body.style.overflow = ""
+    }, { signal })
     document.addEventListener("meitheal:board-session-updated", () => {
       const current = currentTaskApiContext()
       for (const frozen of [captureContext, pendingContext]) {
@@ -1529,6 +1542,7 @@ try {
       }
     }, { signal })
     document.addEventListener("meitheal:board-verified", () => {
+      if (boardRevoked) return
       boardWithheld = false
       // Verification cancels in-flight reads. A later receipt check needs a live signal.
       if (captureOptionsRequest?.signal.aborted && overlay.classList.contains("active")) {
@@ -2296,7 +2310,7 @@ try {
     }
 
     function canSubmitCapture() {
-      return Boolean(overlay?.matches(".active:not(.closing)")) &&
+      return !boardWithheld && Boolean(overlay?.matches(".active:not(.closing)")) &&
         !draftLoading && canRetryCreate() && (!drafts || drafts.canSubmit())
     }
 
@@ -2333,22 +2347,6 @@ try {
     } satisfies Parameters<typeof connectTaskDrafts>[1]
 
     const precommitRejections = new Set([400, 401, 403, 404, 413, 415, 422, 429])
-    async function refreshBoardSession(boardId: string, reqSignal: AbortSignal): Promise<string | null> {
-      try {
-        const res = await fetch(`/api/boards/${encodeURIComponent(boardId)}?view=authority`, { // nosemgrep
-          cache: "no-store",
-          signal: reqSignal,
-        })
-        const refreshed = res.headers.get("x-meitheal-board-session")
-        if (res.ok && refreshed) {
-          const meta = document.querySelector<HTMLMetaElement>('meta[name="meitheal-work-session"]')
-          if (meta) meta.content = refreshed
-          return refreshed
-        }
-      } catch { /* ignore refresh failure and surface 409 message */ }
-      return null
-    }
-
     async function readErrorPayload(res: Response): Promise<{ errorCode?: string; message?: string }> {
       try {
         const data = await res.json() as { errorCode?: unknown; detail?: unknown; error?: unknown } | null
@@ -2364,42 +2362,33 @@ try {
 
     async function createCapture(payload: Record<string, unknown>, attempt: string | undefined) {
       let response: Response | undefined
-      const reqSignal = AbortSignal.any([signal, ...(captureOptionsRequest ? [captureOptionsRequest.signal] : []), AbortSignal.timeout(30_000)])
-      const sendPost = (ctx: TaskApiContext) => fetch("/api/tasks", {
-        method: "POST",
-        headers: taskApiHeaders(ctx, {
-          "content-type": "application/json",
-          ...(attempt ? { "x-meitheal-capture-attempt": attempt } : {}),
-        }),
-        body: JSON.stringify(payload),
-        redirect: "error",
-        signal: reqSignal,
-      })
+      // Hiding the editor cancels option reads. The submitted write still
+      // needs its reply, including the reason for a rejected save.
+      const reqSignal = AbortSignal.any([signal, AbortSignal.timeout(30_000)])
       try {
         if (!captureContext) return { kind: "rejected" as const, message: "Choose an available Board before capturing." }
-        response = await sendPost(captureContext)
+        response = await fetch("/api/tasks", {
+          method: "POST",
+          headers: taskApiHeaders(captureContext, {
+            "content-type": "application/json",
+            ...(attempt ? { "x-meitheal-capture-attempt": attempt } : {}),
+          }),
+          body: JSON.stringify(payload),
+          redirect: "error",
+          signal: reqSignal,
+        })
         if (response.status === 409) {
-          const firstErr = await readErrorPayload(response)
-          if (firstErr.errorCode !== "capture_conflict") {
-            const refreshed = await refreshBoardSession(captureContext.boardId, reqSignal)
-            if (refreshed && refreshed !== captureContext.session && !reqSignal.aborted) {
-              captureContext = { ...captureContext, session: refreshed }
-              response = await sendPost(captureContext)
-            }
-          }
-          if (response.status === 409) {
-            const conflictErr = response.bodyUsed ? firstErr : await readErrorPayload(response)
-            return {
-              kind: "rejected" as const,
-              message: conflictErr.message || (conflictErr.errorCode === "capture_conflict"
-                ? "Capture already submitted. Check its receipt or start a new task."
-                : "This Board session changed. Refresh the page and try again."),
-            }
+          const conflict = await readErrorPayload(response)
+          if (conflict.errorCode === "capture_conflict") return { kind: "uncertain" as const }
+          return {
+            kind: "rejected" as const,
+            message: conflict.message || "Board access changed. Check the original Board before trying again.",
           }
         }
         if (response.status === 201) {
           const created = await response.json()
-          if (typeof created?.id === "string" && created.id.trim()) {
+          if (!boardWithheld && typeof created?.id === "string" && created.id.trim() &&
+            (created.board_id == null || created.board_id === captureContext.boardId)) {
             return { kind: "created" as const, task: created as { id: string; ticket_key?: string; task_kind?: string } }
           }
         }
@@ -2737,7 +2726,7 @@ try {
             unconfirmedAttempt = undefined
             pendingContext = null
             showFieldError(outcome.message ?? form.dataset.saveFailed)
-            if (!captureContinues) showToast(form.dataset.toastError || "Failed to create task", "error")
+            if (!boardWithheld && !captureContinues) showToast(form.dataset.toastError || "Failed to create task", "error")
             fieldError?.focus()
             return
           }
