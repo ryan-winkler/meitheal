@@ -62,13 +62,15 @@ test.describe("Task Experience Unification (R01-R20)", () => {
       await page.goto("/tasks")
       await openTaskCard(page, epicBody.id)
 
-      // Launch Full form child creator from Epic detail
+      // Carry a partially entered title into the full editor.
+      await page.locator("#td-add-subtask-btn").click()
+      await page.locator("#td-add-subtask-input").fill("Child Story From Full Form")
       await page.locator("#td-add-subtask-full-btn").click()
       await expect(overlay).toHaveClass(/active/)
       await expect(overlay.locator("#nt-parent-banner")).toBeVisible()
       await expect(overlay.locator('#new-task-type option[value="story"]')).toBeAttached()
       await overlay.locator("#new-task-type").selectOption("story")
-      await overlay.locator("#new-task-title-input").fill("Child Story From Full Form")
+      await expect(overlay.locator("#new-task-title-input")).toHaveValue("Child Story From Full Form")
       const childCreate = page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/tasks")
       await overlay.locator("#submit-new-task-btn").click()
       const childBody = await (await childCreate).json()
@@ -104,6 +106,46 @@ test.describe("Task Experience Unification (R01-R20)", () => {
       for (const child of descendantsBody?.tasks ?? []) createdIds.push(child.id)
     } finally {
       for (const id of createdIds) await deleteTask(request, headers, id)
+    }
+  })
+
+  test("inline child creation ignores double activation and recovers the first save", async ({ page, request, baseURL }) => {
+    const headers = await householdHeaders(request, baseURL!)
+    const parent = await request.post("/api/tasks", { headers, data: { title: "Sort tools", task_type: "epic" } })
+    expect(parent.status()).toBe(201)
+    const { id } = await parent.json()
+    const children = new Set<string>()
+    try {
+      await page.goto("/tasks")
+      await openTaskCard(page, id)
+      const input = page.locator("#td-add-subtask-input")
+      const add = page.locator("#td-add-subtask-submit")
+      await page.locator("#td-add-subtask-btn").click()
+      await input.fill("Find the drill")
+      let requests = 0
+      await page.route("**/api/tasks", async route => {
+        if (route.request().method() !== "POST") return route.continue()
+        requests++
+        const result = await route.fetch()
+        expect(result.status()).toBe(201)
+        children.add((await result.json()).id)
+        if (requests === 1) return route.fulfill({ status: 201, json: {} })
+        await route.fulfill({ response: result })
+      })
+      await add.evaluate((button: HTMLButtonElement) => {
+        button.click()
+        button.click()
+      })
+      await expect(input).toBeEnabled()
+      await expect(input).toHaveValue("Find the drill")
+      expect(requests).toBe(1)
+      await add.click()
+      await expect(page.locator("#td-link-children")).toContainText("Find the drill")
+      expect(requests).toBe(2)
+      expect(children.size).toBe(1)
+    } finally {
+      for (const child of children) await deleteTask(request, headers, child)
+      await deleteTask(request, headers, id)
     }
   })
 

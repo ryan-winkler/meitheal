@@ -779,6 +779,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
           currentTaskVersion = null
           currentTaskActions.clear()
           if (!sameTicket) {
+            labelsApi.resetChild()
             sessionTicketId = null
             currentTicketKey = null
             pendingDescriptionSave = undefined
