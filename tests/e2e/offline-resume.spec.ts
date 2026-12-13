@@ -1,0 +1,62 @@
+import { expect } from "@playwright/test"
+
+import { test } from "../scripts/settings-persistence-fixture"
+import { deferred } from "./_helpers"
+
+for (const paused of [true, false]) {
+  test(`an offline shortcut syncs only its saved entry after ${paused ? "a paused reconnect" : "a failed Board check"}`, async ({ household, page, request }) => {
+    const writes: string[] = []
+    page.on("request", outgoing => {
+      if (outgoing.method() === "POST" && outgoing.url().endsWith("/api/tasks")) {
+        writes.push(outgoing.postDataJSON().title)
+      }
+    })
+    await page.goto("/new?board_id=household")
+    const title = page.locator("#new-pwa-title")
+    const retry = page.getByRole("button", { name: "Retry verification" })
+    await household.context.setOffline(true)
+    await expect(page.locator("#meitheal-offline-banner")).toBeVisible()
+    await title.fill("Collect the parcel")
+    await page.locator("#new-pwa-submit").click()
+    await expect(page.locator("#new-pwa-feedback")).toContainText("Saved offline")
+    await expect(page.locator("#meitheal-offline-banner-text")).toContainText("1 pending")
+    await title.fill("Keep editing this entry")
+    if (paused) {
+      await page.evaluate(() => window.dispatchEvent(new Event("meitheal:ingress-session-expired")))
+      await expect(retry).toBeVisible()
+    }
+
+    const release = deferred<void>()
+    const path = household.prefix + "/api/boards/household"
+    let checks = 0
+    await page.route(url => url.pathname === path, async route => {
+      if (route.request().method() !== "HEAD") return route.continue()
+      checks++
+      if (checks === 1) return route.fulfill({ status: 401, contentType: "text/plain" })
+      if (checks === 2) await release.promise
+      return route.continue()
+    })
+    try {
+      await household.context.setOffline(false)
+      await expect(page.locator("[data-board-verification]")).toHaveAttribute("data-board-verification-reason", "session")
+      if (!paused) await expect(page.locator("#meitheal-offline-banner-text")).toContainText("remain saved for review")
+      await expect.poll(() => checks).toBe(1)
+      await expect(retry).not.toHaveAttribute("aria-busy", "true")
+      await retry.click()
+      await expect.poll(() => checks).toBe(2)
+      if (paused) await page.evaluate(() => navigator.serviceWorker.dispatchEvent(new MessageEvent("message", {
+        data: { type: "SYNC_TRIGGERED" },
+      })))
+      await expect(title).toBeHidden()
+      expect(writes).toEqual([])
+    } finally {
+      release.resolve()
+    }
+
+    await expect(title).toBeVisible()
+    await expect(title).toHaveValue("Keep editing this entry")
+    await expect(page.locator("#meitheal-offline-banner")).toBeHidden()
+    expect(writes).toEqual(["Collect the parcel"])
+    expect((await (await request.get("/api/tasks")).json()).total).toBe(1)
+  })
+}

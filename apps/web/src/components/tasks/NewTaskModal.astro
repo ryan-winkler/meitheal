@@ -2345,12 +2345,11 @@ try {
     } satisfies Parameters<typeof connectTaskDrafts>[1]
 
     const precommitRejections = new Set([400, 401, 403, 404, 413, 415, 422, 429])
-    async function readErrorPayload(res: Response): Promise<{ errorCode?: string; message?: string }> {
+    async function readErrorPayload(res: Response): Promise<{ message?: string }> {
       try {
-        const data = await res.json() as { errorCode?: unknown; detail?: unknown; error?: unknown } | null
+        const data = await res.json() as { detail?: unknown; error?: unknown } | null
         const rawMsg = typeof data?.detail === "string" ? data.detail : typeof data?.error === "string" ? data.error : undefined
         return {
-          errorCode: typeof data?.errorCode === "string" ? data.errorCode : undefined,
           message: rawMsg?.trim() || undefined,
         }
       } catch {
@@ -2375,14 +2374,8 @@ try {
           redirect: "error",
           signal: reqSignal,
         })
-        if (response.status === 409) {
-          const conflict = await readErrorPayload(response)
-          if (conflict.errorCode === "capture_conflict") return { kind: "uncertain" as const }
-          return {
-            kind: "rejected" as const,
-            message: conflict.message || "Board access changed. Check the original Board before trying again.",
-          }
-        }
+        // A final Board check may return 409 after the write committed.
+        // Keep the original attempt until its receipt confirms the result.
         if (response.status === 201) {
           const created = await response.json()
           if (!boardWithheld && typeof created?.id === "string" && created.id.trim() &&

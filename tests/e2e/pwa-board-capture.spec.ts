@@ -176,6 +176,34 @@ test("a form without receipt support cannot submit an uncertain save again", asy
   expect(attempts).toBe(1)
 })
 
+test("a stale Board acknowledgement after creation retains the original receipt", async ({ page }) => {
+  let creates = 0
+  let attempt: string | undefined
+  await page.route("**/api/tasks", async route => {
+    if (route.request().method() !== "POST") return route.continue()
+    creates++
+    attempt = route.request().headers()["x-meitheal-capture-attempt"]
+    const saved = await route.fetch()
+    expect(saved.status()).toBe(201)
+    await route.fulfill({ status: 409, json: { detail: "Work access changed. Refresh before continuing." } })
+  })
+  await page.goto("/boards/MTH")
+  await expect(page.locator("#new-task-overlay")).toHaveAttribute("data-new-task-controller", "ready")
+  await page.evaluate(() => window.openNewTaskModal?.())
+  await page.locator("#new-task-title-input").fill("Collect the parcel")
+  await page.locator("#submit-new-task-btn").click()
+  await page.getByRole("button", { name: "Retry verification" }).click()
+  await expect(page.locator("#submit-new-task-btn")).toBeDisabled()
+  const receipt = page.waitForResponse(response => response.url().endsWith("/api/tasks?captureReceipt=1"))
+  await page.locator("#nt-check-save").click()
+  const response = await receipt
+  expect(response.status()).toBe(200)
+  expect(attempt).toBeTruthy()
+  expect(response.request().headers()["x-meitheal-capture-attempt"]).toBe(attempt)
+  await expect(page.locator("#nt-check-save")).toHaveText("Open task")
+  expect(creates).toBe(1)
+})
+
 test("a task shortcut keeps its Board through a kind change and opens the saved ticket inside ingress", async ({ household, request, page }) => {
   const validations = watchIngressValidation(household.context)
   let posts = 0

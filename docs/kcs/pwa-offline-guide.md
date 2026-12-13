@@ -36,7 +36,7 @@ A pending operation keeps its original Board, actor, placement and retry identit
 
 If you close the app while a change is pending, reopen it while connected and
 return to the original account and Board. Replay runs in the open app after it
-verifies that context.
+verifies that context. If the connection returns while the page is hidden or waiting for verification, bring the page back into view and finish verification. Only entries you saved offline can sync. Text still in the open form stays there.
 
 Capture receipts require a connection. The App checks the original attempt at `GET /api/tasks?captureReceipt=1`; this is the only receipt lookup route. Receipt checks bypass HTTP and service-worker caches. An offline or denied check leaves the save unconfirmed. Retry the original check when connected.
 

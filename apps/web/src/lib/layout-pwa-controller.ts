@@ -2,6 +2,8 @@
 // Handles: Service Worker registration, install prompt capture,
 // app installed tracking, and SW update toast.
 
+import { assertOfflinePartition, currentOfflinePartition } from "@domains/offline/offline-store"
+import type { SyncEventDetail } from "@domains/offline/sync-engine"
 import {
   registerServiceWorker,
   activateServiceWorker,
@@ -11,7 +13,6 @@ import { dialogText } from "@lib/dialog-overlay"
 import { pageLifecycle } from "@lib/page-lifecycle"
 import {
   buildOfflineSyncSummary,
-  countOfflineMutations,
   OFFLINE_QUEUE_EVENT,
   replayOfflineMutations,
 } from "@lib/pwa-offline-sync"
@@ -21,6 +22,7 @@ window.__meithealPwaGlobalAc?.abort()
 const globalAc = new AbortController()
 window.__meithealPwaGlobalAc = globalAc
 const { signal: globalSignal } = globalAc
+const options = { signal: globalSignal }
 
 // Register service worker on page load (or immediately if module loaded after DOMContentLoaded)
 if (document.readyState === "loading") {
@@ -34,13 +36,13 @@ window.addEventListener("beforeinstallprompt", (e: any) => {
   e.preventDefault()
   window.__pwa_install_prompt = e
   window.dispatchEvent(new CustomEvent("meitheal-pwa-installable"))
-}, { signal: globalSignal })
+}, options)
 
 // Track installation
 window.addEventListener("appinstalled", () => {
   window.__pwa_install_prompt = null
   window.dispatchEvent(new CustomEvent("meitheal-pwa-installed"))
-}, { signal: globalSignal })
+}, options)
 
 export async function consumePwaInstallPrompt(): Promise<"accepted" | "dismissed" | "error" | "none"> {
   const prompt = window.__pwa_install_prompt
@@ -202,9 +204,9 @@ window.addEventListener("meitheal-sw-update", ((e: CustomEvent<SwUpdateEventDeta
       shownWorker = undefined
       dismissToast("sw-update")
     }
-  }, { signal: globalSignal })
+  }, options)
   if (dismissedWorker !== offeredWorker) showUpdateToast()
-}) as EventListener, { signal: globalSignal })
+}) as EventListener, options)
 pageLifecycle.onPageLoad(() => {
   if (!globalSignal.aborted) {
     showUpdateToast()
@@ -215,6 +217,7 @@ pageLifecycle.onPageLoad(() => {
 // ── Offline Connectivity Indicator & Outbox Replay ──
 let pendingOfflineCount = 0
 let offlineReplayFailed = false
+let deferredPartition: ReturnType<typeof currentOfflinePartition> = null
 
 function syncOfflineBanner() {
   const banner = document.getElementById("meitheal-offline-banner")
@@ -230,49 +233,68 @@ function syncOfflineBanner() {
   }
 }
 
-async function flushOfflineOutbox(notify = true) {
+function replayPaused() {
+  return document.hidden || document.body.dataset.workPaused || document.documentElement.dataset.ingressDenied
+}
+
+async function flushOfflineOutbox(partition = currentOfflinePartition()) {
+  if (!partition) return
+  assertOfflinePartition(partition)
+  // A worker or online event can arrive before the page finishes verifying.
+  // Consume the deferral before replay, which performs its own Board check.
+  if (replayPaused()) {
+    deferredPartition = partition
+    return
+  }
+  deferredPartition = null
   const result = await replayOfflineMutations()
+  assertOfflinePartition(partition)
   offlineReplayFailed = result.failed > 0
   window.dispatchEvent(new CustomEvent(OFFLINE_QUEUE_EVENT, { detail: { count: result.remaining } }))
   if (result.synced > 0) {
-    if (notify) showToast(buildOfflineSyncSummary(0, result.synced), "success")
+    showToast(buildOfflineSyncSummary(0, result.synced), "success")
     document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", { detail: { dataOnly: true } }))
   }
 }
 
-void countOfflineMutations().then((count) => {
-  pendingOfflineCount = count
-  syncOfflineBanner()
-  if (count > 0 && typeof navigator !== "undefined" && navigator.onLine !== false) {
-    void flushOfflineOutbox().catch(() => {})
-  }
-}).catch(() => {})
+function resumeOfflineOutbox() {
+  if (deferredPartition && navigator.onLine) void flushOfflineOutbox(deferredPartition).catch(() => {})
+}
+// Verification can also pause a run after it has started. Never schedule
+// another submission from a rejected write or a lost reply.
+window.addEventListener("meitheal-sync", ((event: CustomEvent<SyncEventDetail>) => {
+  const { result } = event.detail
+  if (result?.failed && !result.processed && replayPaused()) deferredPartition = currentOfflinePartition()
+}) as EventListener, options)
+document.addEventListener("meitheal:board-verified", resumeOfflineOutbox, options)
+document.addEventListener("visibilitychange", resumeOfflineOutbox, options)
+document.addEventListener("astro:before-swap", () => { deferredPartition = null }, options)
 
 window.addEventListener(OFFLINE_QUEUE_EVENT, ((e: CustomEvent<{ count?: number }>) => {
   if (typeof e.detail?.count === "number") {
     pendingOfflineCount = e.detail.count
     syncOfflineBanner()
   }
-}) as EventListener, { signal: globalSignal })
+}) as EventListener, options)
 
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.addEventListener("message", (event: MessageEvent) => {
     if (event.data?.type === "SYNC_TRIGGERED") {
       void flushOfflineOutbox().catch(() => {})
     }
-  }, { signal: globalSignal })
+  }, options)
 }
 
 window.addEventListener("offline", () => {
   syncOfflineBanner()
   announceStatus("Offline mode active")
-}, { signal: globalSignal })
+}, options)
 
 window.addEventListener("online", () => {
   syncOfflineBanner()
   announceStatus("Back online")
   void flushOfflineOutbox().catch(() => {})
-}, { signal: globalSignal })
+}, options)
 
 window.addEventListener("meitheal:work-access-stale", () => {
   if (document.body.dataset.workPaused || document.querySelector("#new-pwa-capture-form, #new-task-overlay.active, #workspace-quick-add.show")) return
@@ -289,6 +311,6 @@ window.addEventListener("meitheal:work-access-stale", () => {
       onClick: () => window.location.reload(),
     },
   })
-}, { signal: globalSignal })
+}, options)
 
 syncOfflineBanner()
