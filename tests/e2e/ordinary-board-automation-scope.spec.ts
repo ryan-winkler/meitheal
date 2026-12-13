@@ -8,13 +8,17 @@ import {
   getPersistenceClient,
   resetPersistenceForTests
 } from "../helpers/persistence-fixture"
+import { startCoreRosterFixture } from "../helpers/core-roster-fixture"
+import { runWithIngressTransport } from "../../apps/web/scripts/ingress-transport.mjs"
+import { boardSessionProof } from "../../apps/web/src/lib/named-board-request"
+import { PUT as putDestination } from "../../apps/web/src/pages/api/integrations/work-destinations"
 import { BoardAccessService } from "../../apps/web/src/domains/tasks/board-access-service"
 import {
   registerVerifiedPrincipal,
   validateBoardScope
 } from "../../apps/web/src/domains/tasks/board-scope"
 import { NamedBoardRepository } from "../../apps/web/src/domains/tasks/persistence/named-board-repository"
-import { changeBoardGrants } from "../../apps/web/src/domains/tasks/persistence/board-grant-fence"
+import { changeBoardGrants, currentBoardGrantRevision } from "../../apps/web/src/domains/tasks/persistence/board-grant-fence"
 import {
   readWorkDestinations,
   type WorkBinding
@@ -211,6 +215,70 @@ test("integration profile changes require affected private Board management and 
     (binding) => binding.id === result.binding.id
   )
   expect(changed?.generation).toBe(2)
+})
+
+test("a Board owner without administrator rights cannot replace a calendar destination with a built-in action", async () => {
+  const { saveWorkBinding } = await import("../../apps/web/src/domains/tasks/work-binding-manager")
+  const db = getPersistenceClient()
+  const actor = (administrator: boolean) => registerVerifiedPrincipal(
+    { kind: "ha_user", id: "board-owner" },
+    { administrator, expiresAt: Date.now() + 60_000 }
+  )
+  const admin = actor(true)
+  const created = await new NamedBoardRepository(db).create(admin, "Work")
+  if (created.status !== "committed") throw new Error("Missing Board")
+  const boardId = created.result.id
+  const destination = await saveWorkBinding(db, admin, (await readWorkDestinations(db))!.revision, {
+    id: randomUUID(), generation: 1, integration: "calendar", sourceId: "calendar.work",
+    purpose: "calendar.sync", enabled: true, destination: { boardId },
+    allowedOperations: [{ resource: "task", action: "read" }]
+  })
+  if (!destination.ok) throw new Error("Missing calendar destination")
+  const manager = actor(false)
+  expect((await new BoardAccessService(db).resolve(manager, boardId, { resource: "board", action: "manage" })).ok).toBe(true)
+  const builtin: WorkBinding = {
+    ...destination.binding, integration: "builtin", sourceId: `builtin:overdue:${boardId}`,
+    purpose: "builtin.overdue.observe",
+    allowedOperations: [{ resource: "task", action: "read" }, { resource: "task", action: "edit" }]
+  }
+  const grants = async () => (await db.execute({
+    sql: "SELECT * FROM board_access_grants WHERE board_id=? AND principal_type='service' ORDER BY principal_id",
+    args: [boardId]
+  })).rows
+  const previous = (await readWorkDestinations(db))!
+  const revision = await currentBoardGrantRevision(db)
+  const before = await grants()
+  expect(before.some(row => row.principal_id === destination.binding.id)).toBe(true)
+  expect(await saveWorkBinding(db, manager, previous.revision, builtin)).toEqual({ ok: false })
+  const stop = await startCoreRosterFixture([manager.id])
+  try {
+    const put = (binding: WorkBinding) => runWithIngressTransport({
+      peer: "172.30.32.2", fromSupervisor: true, identityHeadersSafe: true, configuredPath: "/api/hassio_ingress/test"
+    }, () => {
+      const url = new URL("http://localhost/api/integrations/work-destinations")
+      const request = new Request(url, {
+        method: "PUT",
+        headers: {
+          "content-type": "application/json",
+          "x-meitheal-board-id": boardId,
+          "x-meitheal-board-session": boardSessionProof(manager.id)
+        },
+        body: JSON.stringify({ revision: previous.revision, binding })
+      })
+      return putDestination({
+        url, request, params: {}, locals: { behindIngress: true, hassUserId: manager.id, hassIsAdmin: false }
+      } as Parameters<typeof putDestination>[0])
+    })
+    expect((await put(builtin)).status).toBe(403)
+    expect((await put(destination.binding)).status).toBe(403)
+    expect(await readWorkDestinations(db)).toEqual(previous)
+    expect(await grants()).toEqual(before)
+    expect(await currentBoardGrantRevision(db)).toEqual(revision)
+    // The same Board owner can manage a separate built-in action.
+    expect((await put({ ...builtin, id: randomUUID() })).status).toBe(200)
+  } finally {
+    await stop()
+  }
 })
 
 test("source, purpose, destination and provider endpoints retire identities without adopting old provider receipts", async () => {

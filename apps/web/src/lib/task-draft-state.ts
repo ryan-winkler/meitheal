@@ -62,6 +62,7 @@ export const taskDraftSnapshot = z.strictObject({
   assignedTo: reference,
   goal: reference,
   recurrence: z.string().max(200),
+  recurrenceAnchor: z.enum(["due_date", "completion_date"]).optional(),
   isRoutine: z.boolean(),
   urgency: z.number().int().min(0).max(5).optional(),
   importance: z.number().int().min(0).max(5).optional(),
@@ -104,7 +105,8 @@ export const taskDraftPublication = z.strictObject({
   due_date: publishDate.nullable().optional(),
   assigned_to: reference.nullable(),
   goal_id: reference.nullable(),
-  recurrence_rule: z.string().regex(/^[A-Z=;,0-9]{1,200}$/).optional(),
+  recurrence_anchor: z.enum(["due_date", "completion_date"]).optional(),
+  recurrence_rule: z.string().regex(/^[A-Z=;,0-9-]{1,200}$/).optional(),
   checklists: checklistItems.optional(),
   custom_fields: z.object({
     quantity: itemQuantity.optional(),

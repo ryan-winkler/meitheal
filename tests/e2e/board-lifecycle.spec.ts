@@ -35,12 +35,11 @@ import { readBoardGrantRevision } from "../../apps/web/src/domains/tasks/persist
 import { editTaskHomeAssistantArea, setTaskHomeAssistantArea } from "../../apps/web/src/domains/tasks/persistence/home-assistant-task-area"
 import { TaskInactivityRepository } from "../../apps/web/src/domains/tasks/persistence/task-inactivity-repository"
 
-import { startHAWebSocketFixture } from "../scripts/ha-websocket-fixture"
+import { fixtureCalendar, startHAWebSocketFixture } from "../scripts/ha-websocket-fixture"
 import { closeHAConnection, getHAConnection } from "../../apps/web/src/domains/ha/ha-connection"
 import { stopEntitySubscription } from "../../apps/web/src/domains/ha/ha-entities"
-import { startCalendarSync, stopCalendarSync, syncFromHA, pushTaskToCalendar, removeTaskCalendarEvent } from "../../apps/web/src/domains/calendar/calendar-bridge"
+import { startCalendarSync, stopCalendarSync, syncFromHA, pushTaskToCalendar } from "../../apps/web/src/domains/calendar/calendar-bridge"
 import { startTodoSync, stopTodoSync, pushTaskToTodoList, removeTaskFromTodoList } from "../../apps/web/src/domains/todo/todo-bridge"
-import { updateCalendarEvent } from "../../apps/web/src/domains/ha/ha-services"
 import { TemplateRepository } from "../../apps/web/src/domains/tasks/persistence/template-repository"
 
 import { PATCH as patchComment } from "../../apps/web/src/pages/api/tasks/[id]/comments/[commentId]"
@@ -510,9 +509,9 @@ test("a calendar stale-snapshot reconciliation admitted before retirement keeps 
   }
 })
 
-test("retiring Household during a failed Calendar update prevents fallback external calls", async () => {
+test("legacy receipts and an interrupted create block repeat sends after Household restoration", async () => {
   const previous = Object.fromEntries(["SUPERVISOR_TOKEN", "HA_BASE_URL", "HA_TOKEN"].map(key => [key, process.env[key]]))
-  const ha = await startHAWebSocketFixture({ holdServices: [{ domain: "calendar", service: "update_event" }] })
+  const ha = await startHAWebSocketFixture({ states: [fixtureCalendar("calendar.fixture")], holdServices: [{ domain: "calendar", service: "create_event" }] })
   const db = getPersistenceClient()
   const approved = await providerBinding("calendar", "calendar.fixture")
   try {
@@ -530,30 +529,28 @@ test("retiring Household during a failed Calendar update prevents fallback exter
     await db.execute("UPDATE tasks SET due_date='2031-07-08' WHERE id='outbound-calendar'")
     await db.execute({ sql: "UPDATE calendar_confirmations SET binding_id=? WHERE confirmation_id='outbound-calendar-link'", args: [approved.binding.id] })
     const before = (await db.execute("SELECT * FROM calendar_confirmations")).rows
-    await startCalendarSync({ bindingId: approved.binding.id, generation: approved.binding.generation, entityId: "calendar.fixture", syncEnabled: true, syncMode: "export", writeBack: true, syncIntervalMs: 0 })
-    const pushing = pushTaskToCalendar(approved.context, "outbound-calendar", "Retained outbound task", "2031-07-08")
-    await expect.poll(() => ha.serviceCalls.filter(call => call.service === "update_event").length).toBe(1)
+    await startCalendarSync({ bindingId: approved.binding.id, generation: approved.binding.generation, entityId: "calendar.fixture", syncEnabled: true, syncMode: "export", writeBack: true, syncIntervalMs: 300000 })
+    expect(await pushTaskToCalendar(approved.context, "outbound-calendar", "", "")).toBe(false)
+    expect(ha.serviceCalls).toEqual([])
+    await db.execute(`INSERT INTO tasks(id, title, due_date, idempotency_key, request_id, created_at, updated_at)
+      VALUES ('interrupted-calendar', 'Interrupted task', '2031-07-08', 'new-calendar', 'new-calendar', 1, 1)`)
+    const pushing = pushTaskToCalendar(approved.context, "interrupted-calendar", "", "")
+    await expect.poll(() => ha.serviceCalls.filter(call => call.service === "create_event").length).toBe(1)
     const repository = new NamedBoardRepository(db, marker)
     expect(await repository.changeLifecycle(parent, "household", "retired", 1, true)).toMatchObject({ result: "saved" })
-    ha.releaseService("calendar", "update_event", false)
+    ha.releaseService("calendar", "create_event")
     expect(await pushing).toBe(false)
-    expect(ha.serviceCalls.map(call => call.service)).toEqual(["update_event"])
-    expect((await db.execute("SELECT * FROM calendar_confirmations")).rows).toEqual(before)
-
-    // Existing generic HA callers retain their fallback behavior without a task policy.
-    const generic = updateCalendarEvent("calendar.other", { uid: "independent", summary: "Independent event", start: "2031-07-08", end: "2031-07-09" })
-    await expect.poll(() => ha.serviceCalls.filter(call => call.service === "update_event").length).toBe(2)
-    ha.releaseService("calendar", "update_event", false)
-    expect(await generic).toBe(true)
-    expect(ha.serviceCalls.map(call => call.service)).toEqual(["update_event", "update_event", "delete_event", "create_event"])
+    expect((await db.execute("SELECT * FROM calendar_confirmations WHERE source='ha.write_back'")).rows).toEqual(before)
+    expect((await db.execute("SELECT provider_event_id FROM calendar_confirmations WHERE source='ha.export_pending'")).rows)
+      .toEqual([{ provider_event_id: null }])
 
     expect(await repository.changeLifecycle(parent, "household", "active", 2, true)).toMatchObject({ result: "saved" })
     const refreshed = await resolveIntegrationScope(db, approved.binding.id, approved.binding.generation, { resource: "task", action: "read" }, await currentBoardScope(db, "household", parent), { resource: "task", action: "edit" })
     if (!refreshed.ok) throw new Error(refreshed.errorCode)
-    const restored = pushTaskToCalendar(refreshed.value, "outbound-calendar", "Retained outbound task", "2031-07-08")
-    await expect.poll(() => ha.serviceCalls.filter(call => call.service === "update_event").length).toBe(3)
-    ha.releaseService("calendar", "update_event", true)
-    expect(await restored).toBe(true)
+    for (const id of ["outbound-calendar", "interrupted-calendar"]) {
+      expect(await pushTaskToCalendar(refreshed.value, id, "", "")).toBe(false)
+    }
+    expect(ha.serviceCalls.map(call => call.service)).toEqual(["create_event"])
   } finally {
     stopCalendarSync()
     stopEntitySubscription()
@@ -566,7 +563,7 @@ test("retiring Household during a failed Calendar update prevents fallback exter
   }
 })
 
-test("Calendar and Todo pushes and removals recheck retirement after held confirmation lookups", async () => {
+test("Calendar and Todo pushes and Todo removals recheck retirement after held confirmation lookups", async () => {
   const previous = Object.fromEntries(["SUPERVISOR_TOKEN", "HA_BASE_URL", "HA_TOKEN"].map(key => [key, process.env[key]]))
   const ha = await startHAWebSocketFixture()
   const db = getPersistenceClient()
@@ -610,10 +607,10 @@ test("Calendar and Todo pushes and removals recheck retirement after held confir
     if (!calendarRemoval.ok || !todoRemoval.ok) throw new Error("Expected deletion receiver contexts")
     const calendarBefore = (await execute("SELECT * FROM calendar_confirmations")).rows
     const todoBefore = (await execute("SELECT * FROM todo_sync_confirmations")).rows
-    await startCalendarSync({ bindingId: approved.binding.id, generation: approved.binding.generation, entityId: "calendar.fixture", syncEnabled: true, syncMode: "export", writeBack: true, syncIntervalMs: 0 })
+    await startCalendarSync({ bindingId: approved.binding.id, generation: approved.binding.generation, entityId: "calendar.fixture", syncEnabled: true, syncMode: "export", writeBack: true, syncIntervalMs: 300000 })
     await startTodoSync({ bindingId: todoApproved.binding.id, generation: todoApproved.binding.generation, entityId: "todo.fixture", syncEnabled: true, syncDirection: "outbound", writeBack: true })
     restoreQueries = observeQueries(db, async sql => {
-      if (/FROM\s+(calendar_confirmations|todo_sync_confirmations)\s+WHERE\s+(binding_id|task_id)/.test(sql) && lookups < 4) {
+      if (/FROM\s+(calendar_confirmations|todo_sync_confirmations)\s+WHERE\s+(binding_id|task_id)/.test(sql) && lookups < 3) {
         lookups++
         await new Promise<void>(resolve => { gates.push(resolve) })
       }
@@ -621,15 +618,14 @@ test("Calendar and Todo pushes and removals recheck retirement after held confir
     operations = [
       pushTaskToCalendar(calendarContext, "outbound-held", "Retained task", "2031-07-08"),
       pushTaskToTodoList("outbound-held", "Retained task", "pending", "todo.fixture", undefined, undefined, undefined, todoApproved.context),
-      removeTaskCalendarEvent(calendarRemoval.value, receipt),
       removeTaskFromTodoList("deleted-held", todoRemoval.value, receipt),
     ]
-    await expect.poll(() => lookups).toBe(4)
+    await expect.poll(() => lookups).toBe(3)
     expect(await new NamedBoardRepository(db, marker).changeLifecycle(parent, "household", "retired", 1, true)).toMatchObject({ result: "saved" })
     for (const release of gates.splice(0)) release()
     const outcomes = await Promise.allSettled(operations)
     for (const [index, result] of outcomes.entries()) {
-      if (result.status === "fulfilled") expect(result.value).toBe(index === 3 ? 0 : false)
+      if (result.status === "fulfilled") expect(result.value).toBe(index === 2 ? 0 : false)
       else if (result.reason?.name === "BoardOperationError") expect(result.reason).toMatchObject({ errorCode: "stale" })
       else if (result.reason?.name === "ContinuityLockedError") expect(result.reason).toMatchObject({ status: 503 })
       else expect(String(result.reason)).toContain("Current permissions changed")

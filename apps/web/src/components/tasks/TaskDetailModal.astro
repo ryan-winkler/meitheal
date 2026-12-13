@@ -66,7 +66,7 @@ try {
         <!-- Sticky Header Bar -->
         <div class="td-toolbar flex-none bg-bg-card z-20">
           <div class="td-toolbar__top">
-          <div id="td-task-heading" class="invisible flex min-w-0 items-center gap-3">
+          <div id="td-task-heading" class="invisible flex flex-1 min-w-0 items-center gap-3">
             <span id="td-priority-dot" class="td-priority-dot text-lg" title="Priority">●</span>
             <div class="flex flex-col flex-1 min-w-0">
               <a href="#" id="td-parent" class="text-xs text-text-secondary hidden hover:text-accent hover:underline mb-0.5 truncate"></a>
@@ -74,9 +74,12 @@ try {
                 <span id="td-type-icon" class="flex items-center justify-center shrink-0" style="width:16px;height:16px"></span>
                 <span id="td-id" class="text-xs font-mono bg-bg-input text-[color:var(--accent-text)] border border-border px-2 py-0.5 rounded cursor-help"></span>
                 <span id="td-task-kind-badge" class="hidden text-xs font-medium px-2 py-0.5 rounded bg-bg-input text-text-secondary border border-border"></span>
-                <span id="td-created" class="text-[10px] hidden @md/task-inspector:inline"></span>
-                <span class="text-border hidden @md/task-inspector:inline">•</span>
-                <span id="td-updated" class="text-[10px] hidden @md/task-inspector:inline"></span>
+                <span class="td-heading-context flex min-w-0 flex-1 items-center gap-2">
+                  <span id="td-toolbar-title" class="truncate text-sm font-medium text-text-primary" aria-hidden="true" dir="auto"></span>
+                  <span id="td-created" class="text-[10px]"></span>
+                  <span class="text-border">•</span>
+                  <span id="td-updated" class="text-[10px]"></span>
+                </span>
               </div>
             </div>
           </div>
@@ -97,7 +100,7 @@ try {
               <button id="td-delete" type="button" class="p-1.5 hover:bg-bg-hover hover:text-red-400 text-text-secondary rounded transition-colors" title="Delete Task" aria-label="Delete Task">
                 <Icon name="trash" size={18} sprite={true} />
               </button>
-              <div class="w-px h-5 bg-border mx-1"></div>
+              <div class="td-action-divider w-px h-5 bg-border mx-1"></div>
             </div>
             <button id="td-close" type="button" class="p-1.5 hover:bg-bg-hover hover:text-text-primary text-text-secondary rounded transition-colors" aria-label="Close detail" title="Close">
               <Icon name="x" size={18} sprite={true} />
@@ -351,9 +354,9 @@ try {
 
                     <div class="grid grid-cols-[100px_minmax(0,1fr)] items-center gap-2 min-w-0" data-layout-item="due">
                       <label for="td-due-date" class="text-xs text-text-secondary">Due</label>
-                      <input id="td-due-date" aria-describedby="td-routine-date-hint" type="date" class="form-input text-xs py-1.5 bg-bg-card hover:bg-bg-hover border border-border transition-colors w-full min-w-0 cursor-pointer" />
+                      <input id="td-due-date" aria-describedby="td-routine-date-hint td-due-note" type="date" data-enable-time="true" step="any" class="form-input text-xs py-1.5 bg-bg-card hover:bg-bg-hover border border-border transition-colors w-full min-w-0 cursor-pointer" />
+                      <span id="td-due-note" class="col-span-full text-xs text-text-secondary" hidden></span>
                     </div>
-
 
                     <div class="grid grid-cols-[100px_minmax(0,1fr)] items-center gap-2 min-w-0" data-layout-item="progress">
                       <label for="td-progress" class="text-xs text-text-secondary">Progress</label>
@@ -377,7 +380,16 @@ try {
                       <option value="FREQ=MONTHLY">Monthly</option>
                       <option value="FREQ=YEARLY">Annually</option>
                     </select>
-                    <span id="td-recurrence-desc" class="col-start-2 text-xs text-text-secondary hidden"></span>
+                    <span id="td-recurrence-desc" hidden class="text-xs text-text-secondary col-span-full"
+                      data-calendar={t("task_detail.repeat_calendar", locale)} data-routine={t("task_detail.repeat_routine", locale)}></span>
+                    <div class="td-repeat-from" id="td-repeat-from" hidden>
+                      <label for="td-recurrence-anchor" class="text-xs text-text-secondary font-medium">{t("task_detail.repeat_from", locale)}</label>
+                      <select id="td-recurrence-anchor" class="form-select text-xs" aria-describedby="td-repeat-hint">
+                        <option value="due_date">{t("task_detail.repeat_scheduled", locale)}</option>
+                        <option value="completion_date">{t("task_detail.repeat_completed", locale)}</option>
+                      </select>
+                      <small id="td-repeat-hint" class="text-xs text-text-secondary">{t("task_detail.repeat_fallback", locale)}</small>
+                    </div>
                   </div>
 
                   <div class="grid grid-cols-[100px_minmax(0,1fr)] items-center gap-2 min-w-0" data-layout-item="reminder">
@@ -385,17 +397,22 @@ try {
                     <input id="td-reminder" type="datetime-local" class="form-input text-xs py-1.5 bg-bg-card hover:border-border-focus border border-border transition-colors w-full min-w-0 cursor-pointer" />
                   </div>
 
-                  <div class="grid grid-cols-[100px_minmax(0,1fr)] items-center gap-2 min-w-0" data-layout-item="calendar-push">
-                    <span class="text-xs text-text-secondary font-medium">Calendar Sync</span>
+                  <div class="grid grid-cols-[100px_minmax(0,1fr)] items-center gap-2 min-w-0" data-layout-item="calendar-push" hidden>
+                    <span class="text-xs text-text-secondary font-medium">{t("calendar_export.label", locale)}</span>
                     <button
                       id="td-push-calendar-btn"
                       type="button"
                       class="btn btn-sm btn-secondary justify-center gap-1.5 w-full"
-                      title="Manually push this ticket's due date or event schedule to the Board's connected Home Assistant calendar"
+                      data-unsaved={t("calendar_export.unsaved", locale)}
+                      aria-describedby="td-calendar-status" data-sending={t("calendar_export.sending", locale)} data-label={t("calendar_export.push", locale)}
                     >
                       <Icon name="calendar-event" size={14} sprite={true} />
-                      <span>Push to Calendar</span>
+                      <span>{t("calendar_export.push", locale)}</span>
                     </button>
+                    <span id="td-calendar-status" class="col-span-full text-xs text-text-secondary" role="status"
+                      data-created={t("calendar_export.created", locale)} data-uncertain={t("calendar_export.uncertain", locale)}
+                      data-minimal={t("calendar_export.minimal", locale)} data-details={t("calendar_export.details", locale)}
+                      data-reminder={t("calendar_export.reminder", locale)} data-partial={t("calendar_export.partial", locale)}></span>
                   </div>
                 </div>
 
@@ -433,6 +450,9 @@ try {
                     </label>
                     <input id="td-event-location" type="text" placeholder={t("task_modal.add_location", locale)} maxlength="240" class="form-input text-xs py-1.5" />
                   </div>
+                  <p id="td-event-date-note" class="text-xs text-text-secondary"
+                    data-day={t("task_detail.event_day", locale)} data-time={t("task_detail.event_time", locale)}
+                    data-floating={t("task_detail.event_floating", locale)}></p>
                   <p id="td-event-date-error" class="text-xs text-danger" role="alert" hidden>{t("task_modal.event_order", locale)}</p>
                 </details>
               </TaskDetailSection>

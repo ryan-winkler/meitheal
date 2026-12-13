@@ -4,21 +4,24 @@ import {
   prepareWorkIntegrationSettings, saveWorkIntegrationSettings, validCalendarInterval, type BoardScope, type WorkBinding, type WorkOperation,
 } from "@domains/tasks"
 import {
-  MAX_HA_CALENDAR_BINDINGS, getCalendarSyncConfigs, calendarSyncResult, ticketDetailsEnabled,
+  readHACalendarPlan, MAX_HA_CALENDAR_BINDINGS, getCalendarSyncConfigs, calendarSyncResult, ticketDetailsEnabled,
   getCalendarSyncStatus, syncFromHA, syncCalDAVEvents, startCalendarSync, stopCalendarSync,
   listApprovedProfile, refreshCalDAV, refreshHACalendars, isCalendarMode,
 } from "@domains/calendar"
 import { journaledBoardCommandAck, withBoardScope } from "@lib/board-http"
 import { currentSettingsAccess } from "@lib/current-settings-access"
-import { apiJson, apiError } from "@lib/api-response"
+import { apiJson, apiError, apiProblem, ProblemTypes } from "@lib/api-response"
 import { requestIntegrationBinding } from "@lib/integration-binding-access"
 
 const operation: WorkOperation = { resource: "board", action: "manage" }
 const approvalChanged = () => apiError("Calendar approval changed. Refresh and review the Board destination.", 409)
 type Input = Record<string, unknown>
 
-export const GET: APIRoute = withBoardScope({ resource: "task", action: "read" }, async (_context, scope) =>
-  apiJson({ ok: true, sync: await getCalendarSyncStatus(scope) }))
+export const GET: APIRoute = withBoardScope({ resource: "task", action: "read" }, async ({ request, locals }, scope) => {
+  const access = await currentSettingsAccess(request, locals, true)
+  if (access instanceof Response) return access
+  return apiJson({ ok: true, sync: await getCalendarSyncStatus(scope) })
+})
 
 async function configureHA(scope: BoardScope, body: Input) {
   const ids = body.entities
@@ -47,7 +50,10 @@ async function configureHA(scope: BoardScope, body: Input) {
   const selected = current.bindings.filter(binding => binding.enabled && binding.integration === "calendar" &&
     binding.purpose === "calendar.sync" && settings.calendar_entities.includes(binding.sourceId))
   if (selected.length > MAX_HA_CALENDAR_BINDINGS)
-    return apiError(`Choose at most ${MAX_HA_CALENDAR_BINDINGS} Home Assistant calendar destinations across all Boards.`, 400)
+    return apiProblem({
+      type: ProblemTypes.CALENDAR_LIMIT, status: 400,
+      detail: `Choose at most ${MAX_HA_CALENDAR_BINDINGS} Home Assistant calendar destinations across all Boards.`,
+    })
   if (!await saveWorkIntegrationSettings(db, scope.principal, entries, approval)) return approvalChanged()
   await refreshHACalendars()
   return journaledBoardCommandAck(scope, operation)
@@ -122,7 +128,9 @@ export const POST: APIRoute = withBoardScope(operation, async (context, scope) =
     return configureCalDAV(scope, candidates[0]!, action, body)
   }
   if (action === "discover") return apiError("Select a CalDAV destination.", 400)
-  if (action === "enable") {
+  // Legacy clients can resume a saved job but cannot override its direction or privacy.
+  const plan = action === "enable" ? await readHACalendarPlan() : null
+  if (plan) {
     const requested = new Set(getCalendarSyncConfigs().map(job => job.bindingId))
     for (const binding of candidates) requested.add(binding.id)
     if (requested.size > MAX_HA_CALENDAR_BINDINGS)
@@ -142,6 +150,13 @@ export const POST: APIRoute = withBoardScope(operation, async (context, scope) =
       (body.write_ticket_details !== undefined && typeof body.write_ticket_details !== "boolean")) return apiError("Choose a valid Calendar mode and interval.", 400)
     const approved = await requestIntegrationBinding(scope, "calendar", "calendar.sync", { binding_id: binding.id, generation: binding.generation }, operation)
     if (!approved?.ok) return approvalChanged()
+    if (plan?.configured) {
+      const job = plan.configs.find(item => item.bindingId === binding.id && item.generation === binding.generation)
+      if (!job || ((body.sync_mode !== undefined || Object.hasOwn(modes, binding.sourceId)) && mode !== job.syncMode))
+        return apiError("Use Calendar settings to select sources and change their direction.", 409)
+      await startCalendarSync(job, approved.value)
+      continue
+    }
     const saved = mode !== "import" && body.write_ticket_details === undefined
       ? (await new TaskRepository(getPersistenceClient(), scope).getSettings(["calendar_write_ticket_details"])).calendar_write_ticket_details
       : undefined

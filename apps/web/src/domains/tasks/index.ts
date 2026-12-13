@@ -9,13 +9,13 @@ export {
 } from "./agent-board-authority"
 export { resolveHAAssignmentProof, type AssignmentProof } from "./assignment-proof"
 export { listSharedGoals } from "./persistence/shared-goal-repository"
-export { ROUTINE_NEWLY_COMPLETED, TemplateRepository } from "./persistence/template-repository"
+export { ROUTINE_NEWLY_COMPLETED, TemplateRepository, type RoutinePreview } from "./persistence/template-repository"
 export {
   isVerifiedPrincipalCurrent, boardPlanningOwnership, boardTaskOwnership, boardOwnerInsertExpression,
   guardWorkPersistence, sql, sourceSql, joinSql, type SqlFragment,
 } from "./server-persistence"
 export {
-  requireBoardScope, scopeAssignedTo, scopePermits, scopeServicePurpose, scopeBoardAccess, validateBoardScope,
+  boardAdministratorExpiry, requireBoardScope, scopeAssignedTo, scopePermits, scopeServicePurpose, scopeBoardAccess, validateBoardScope,
   type BoardScope, type BoardCapabilities, type ScopeResult, type VerifiedPrincipal,
   type WorkOperation, type WorkResource, type WorkAction, type WorkspaceContext, type TaskPlacement,
 } from "./board-scope"
@@ -107,8 +107,9 @@ export {
 } from "./board-availability"
 
 
-export { readCalDAVApproval, saveCalDAVApproval, validCalendarInterval } from "./caldav-approval"
-export { isWorkIntegrationSetting, saveWorkIntegrationSettings, saveWorkBinding } from "./work-binding-manager"
+export { readCalDAVApproval, saveCalDAVApproval } from "./caldav-approval"
+export { validCalendarInterval } from "../../lib/calendar-interval"
+export { isWorkIntegrationSetting, saveWorkIntegrationSettings, saveWorkBinding, workBindingRequiresAdmin } from "./work-binding-manager"
 export { currentBoardGrantRevision } from "./persistence/board-grant-fence"
 export { ContinuityLockedError, isGuardedContinuityClient } from "./persistence/continuity-client"
 export { persistManualCalendarConfirmation } from "./persistence/store"

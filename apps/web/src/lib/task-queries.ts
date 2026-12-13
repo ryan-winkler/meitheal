@@ -21,7 +21,7 @@ import {
   getPersistenceClient,
 } from "@domains/tasks/persistence/store";
 import { taskTimestampMs } from "@domains/tasks/persistence/task-timestamp";
-import type { InValue, Row } from "@libsql/client";
+import type { Client, InValue, Row } from "@libsql/client";
 import { deriveEisenhowerQuadrant } from "@meitheal/domain-tasks";
 import { boardCustomFieldsSettingKey, normalizeCustomFieldDefs } from "./custom-field-defs"
 import { parseCalendarDay } from "./calendar-day"
@@ -604,9 +604,9 @@ export async function getTodayTaskRows(
   }
 }
 
-export async function readStoredHouseholdTimezone(): Promise<string> {
+export async function readStoredHouseholdTimezone(reader?: Pick<Client, "execute">): Promise<string> {
   try {
-    const res = await getPersistenceClient().execute({
+    const res = await (reader ?? getPersistenceClient()).execute({
       sql: "SELECT value FROM settings WHERE key = 'timezone' LIMIT 1",
       args: [],
     })

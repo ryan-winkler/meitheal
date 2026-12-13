@@ -1,5 +1,5 @@
 import type { APIRoute } from "astro"
-import { getPersistenceClient, readWorkDestinations, parseWorkDestinations, saveWorkBinding } from "@domains/tasks"
+import { getPersistenceClient, readWorkDestinations, parseWorkDestinations, saveWorkBinding, workBindingRequiresAdmin } from "@domains/tasks"
 import { withBoardScope, boardScopeResponse } from "@lib/board-http"
 import { resolveBoardRequestScope } from "@lib/board-request-context"
 import { currentSettingsAccess } from "@lib/current-settings-access"
@@ -20,11 +20,17 @@ export const PUT: APIRoute = async context => {
   const candidate = parseWorkDestinations({ version: 1, revision: input.revision, bindings: [input.binding] })
   const binding = candidate?.bindings[0]
   if (!candidate || !binding || binding.destination.boardId !== selected.scope.boardId) return apiError("Choose this Board as the destination.", 400)
-  const access = await currentSettingsAccess(context.request, context.locals, binding.integration !== "builtin")
+  const db = getPersistenceClient()
+  const configuration = await readWorkDestinations(db)
+  if (!configuration) return apiError("Integration approval is unavailable.", 503)
+  const previous = configuration.bindings.find(item => item.id === binding.id)
+  const access = await currentSettingsAccess(context.request, context.locals, workBindingRequiresAdmin(binding, previous))
   if (access instanceof Response) return access
-  const saved = await saveWorkBinding(getPersistenceClient(), selected.scope.principal, candidate.revision, binding)
+  const saved = configuration.revision === candidate.revision
+    ? await saveWorkBinding(db, selected.scope.principal, candidate.revision, binding)
+    : { ok: false as const }
   if (!saved.ok) return apiError("Approval changed or this destination is unavailable. Refresh before saving.", 409)
-  if (binding.integration === "calendar" || binding.integration === "caldav") {
+  if ([binding, previous].some(item => item?.integration === "calendar" || item?.integration === "caldav")) {
     const { refreshCalDAV, refreshHACalendars } = await import("@domains/calendar")
     await Promise.allSettled([refreshCalDAV(), refreshHACalendars()])
   }

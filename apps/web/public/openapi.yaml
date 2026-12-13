@@ -780,9 +780,36 @@ components:
         calendar_sync_state:
           type: string
           nullable: true
+        calendar_export:
+          type: string
+          enum:
+            - created
+            - partial
+            - uncertain
+            - reminder
+          readOnly: true
+          description: Local Home Assistant delivery receipt on editable task details. No provider link.
+        calendar_push:
+          type: string
+          enum:
+            - minimal
+            - details
+          readOnly: true
+          description: Manual export field preview for an eligible Board.
         recurrence_rule:
           type: string
           nullable: true
+        recurrence_anchor:
+          type: string
+          enum:
+            - due_date
+            - completion_date
+        recurrence_owner:
+          type: string
+          enum:
+            - routine
+            - calendar
+          readOnly: true
         board_id:
           type: string
           nullable: true
@@ -2988,6 +3015,9 @@ paths:
                           type: string
                         start:
                           type: string
+                        originalStart:
+                          type: string
+                          description: Original start of a moved CalDAV occurrence. Use start for the current schedule.
                         entity:
                           type:
                             - string
@@ -3159,6 +3189,11 @@ paths:
                 recurrence_rule:
                   type: string
                   nullable: true
+                recurrence_anchor:
+                  type: string
+                  enum:
+                    - due_date
+                    - completion_date
                 urgency:
                   type: integer
                   minimum: 0
@@ -8931,9 +8966,12 @@ paths:
   /api/ha/calendars:
     get:
       operationId: getHACalendars
+      security: *a9
       tags:
         - HomeAssistant
       summary: List HA calendar entities
+      description: Administrators can discover calendars for setup. Board members see only approved inbound sources. Include
+        entity_id, start and end together for an administrator preview.
       parameters:
         - name: configured
           in: query
@@ -8941,19 +8979,64 @@ paths:
             type: integer
             enum:
               - 1
-          description: Return only configured calendar entity IDs in the entities array.
+          description: Return only readable calendar IDs for the current Board.
+        - name: entity_id
+          in: query
+          schema:
+            type: string
+        - name: start
+          in: query
+          schema:
+            type: string
+        - name: end
+          in: query
+          schema:
+            type: string
       responses:
         "200":
-          description: Calendars
+          description: Calendars or a preview
+        "403":
+          description: Access denied
+        "404":
+          description: Source unavailable
   /api/ha/events:
     get:
       operationId: getHAEvents
+      security: *a9
       tags:
         - HomeAssistant
-      summary: List recent HA events
+      summary: List events from an approved HA calendar
+      description: Requires a household user or local operator with full visibility of the selected Board. Use an enabled
+        inbound source and ISO dates or timestamps.
+      parameters:
+        - name: entity_id
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: start
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: end
+          in: query
+          required: true
+          schema:
+            type: string
       responses:
         "200":
-          description: Events
+          description: Calendar events and supported features
+        "400":
+          description: Missing or duplicate parameters
+        "403":
+          description: Access denied
+        "404":
+          description: Source unavailable
+        "409":
+          description: Access changed
+        "502":
+          description: Provider unavailable
   /api/ha/services:
     get:
       operationId: getHAServices
@@ -9127,7 +9210,7 @@ paths:
       operationId: pushTaskToCalendar
       tags:
         - Integrations
-      summary: Manually push a scheduled task to the Board's connected Home Assistant calendar
+      summary: Create one event per approved Home Assistant export calendar for a scheduled task
       requestBody:
         required: true
         content:
@@ -9139,27 +9222,74 @@ paths:
               properties:
                 task_id:
                   type: string
+                task_version:
+                  type: integer
+                  minimum: 0
+                  description: Send only if the task still has this saved version.
                 entity_id:
                   type: string
+                  description: Limit the request to this approved calendar.
+                include_details:
+                  type: boolean
+                  description: False limits this export to title, dates and attribution. True cannot override the saved privacy setting.
               additionalProperties: false
       responses:
         "200":
-          description: Task pushed to calendar
+          description: One or more events created. Inspect status for skipped or uncertain destinations. Events do not have a
+            provider link.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  status:
+                    type: string
+                    enum:
+                      - created
+                      - partial
+                      - uncertain
+                  linked:
+                    type: boolean
+                    const: false
+                  pushed:
+                    type: integer
+                  existing:
+                    type: integer
+                  uncertain:
+                    type: integer
+                  skipped:
+                    type: integer
+                  message:
+                    type: string
+                  entityIds:
+                    type: array
+                    items:
+                      type: string
+                additionalProperties: false
         "400":
           description: Task missing due date or invalid input
         "404":
           description: Task or enabled calendar binding not found
         "409":
-          description: Imported calendar task or reminder artifact cannot be pushed back
+          description: Export blocked, existing, covered by an acknowledged due reminder (status reminder) or uncertain. Check the
+            original calendar before creating an event there.
+        "502":
+          description: Home Assistant or calendar creation unavailable
   /api/integrations/calendar/status:
     get:
       operationId: getCalendarSyncStatus
+      security: *a9
       tags:
         - Integrations
       summary: Get calendar sync status
       responses:
         "200":
-          description: Status
+          description: Current Board registrations. sync.capacityReached indicates that this Board has an approved destination
+            waiting for a Home Assistant sync slot.
+        "403":
+          description: Administrator access required
   /api/integrations/n8n/health:
     get:
       operationId: getN8nHealth

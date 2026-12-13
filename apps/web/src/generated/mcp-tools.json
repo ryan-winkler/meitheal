@@ -334,6 +334,13 @@
             "type": "string",
             "nullable": true
           },
+          "recurrence_anchor": {
+            "type": "string",
+            "enum": [
+              "due_date",
+              "completion_date"
+            ]
+          },
           "urgency": {
             "type": "integer",
             "minimum": 0,
@@ -2847,30 +2854,6 @@
       }
     },
     {
-      "name": "getHACalendars",
-      "description": "List HA calendar entities",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "configured": {
-            "type": "integer",
-            "enum": [
-              1
-            ],
-            "description": "Return only configured calendar entity IDs in the entities array."
-          }
-        }
-      }
-    },
-    {
-      "name": "getHAEvents",
-      "description": "List recent HA events",
-      "inputSchema": {
-        "type": "object",
-        "properties": {}
-      }
-    },
-    {
       "name": "getHAServices",
       "description": "Returns Home Assistant Core services, Supervisor Services registry entries, and (for administrators) Meitheal webserver add-on options.",
       "inputSchema": {
@@ -3016,28 +2999,30 @@
     },
     {
       "name": "pushTaskToCalendar",
-      "description": "Manually push a scheduled task to the Board's connected Home Assistant calendar",
+      "description": "Create one event per approved Home Assistant export calendar for a scheduled task",
       "inputSchema": {
         "type": "object",
         "properties": {
           "task_id": {
             "type": "string"
           },
+          "task_version": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Send only if the task still has this saved version."
+          },
           "entity_id": {
-            "type": "string"
+            "type": "string",
+            "description": "Limit the request to this approved calendar."
+          },
+          "include_details": {
+            "type": "boolean",
+            "description": "False limits this export to title, dates and attribution. True cannot override the saved privacy setting."
           }
         },
         "required": [
           "task_id"
         ]
-      }
-    },
-    {
-      "name": "getCalendarSyncStatus",
-      "description": "Get calendar sync status",
-      "inputSchema": {
-        "type": "object",
-        "properties": {}
       }
     },
     {
@@ -4202,22 +4187,6 @@
       "pathParams": [],
       "queryParams": []
     },
-    "getHACalendars": {
-      "method": "GET",
-      "path": "/api/ha/calendars",
-      "hasBody": false,
-      "pathParams": [],
-      "queryParams": [
-        "configured"
-      ]
-    },
-    "getHAEvents": {
-      "method": "GET",
-      "path": "/api/ha/events",
-      "hasBody": false,
-      "pathParams": [],
-      "queryParams": []
-    },
     "getHAServices": {
       "method": "GET",
       "path": "/api/ha/services",
@@ -4285,13 +4254,6 @@
       "method": "POST",
       "path": "/api/integrations/calendar/push",
       "hasBody": true,
-      "pathParams": [],
-      "queryParams": []
-    },
-    "getCalendarSyncStatus": {
-      "method": "GET",
-      "path": "/api/integrations/calendar/status",
-      "hasBody": false,
       "pathParams": [],
       "queryParams": []
     },

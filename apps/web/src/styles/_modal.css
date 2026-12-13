@@ -534,9 +534,18 @@ body:has(
     white-space: nowrap;
   }
 }
-#td-id { white-space: nowrap; }
+#td-id { overflow-wrap: anywhere; text-align: center; }
 #td-task-heading > div { overflow: hidden; }
-#td-task-heading #td-created, #td-task-heading #td-updated { white-space: nowrap; }
+/* Measure what remains after the ticket key and actions, including in the dock. */
+.td-heading-context { container: task-heading / inline-size; white-space: nowrap; }
+.td-heading-context > span { display: none; }
+@container task-heading (min-width: 7rem) {
+  #td-toolbar-title:not(:empty),
+  #td-toolbar-title:empty + #td-created { display: block; }
+}
+@container task-heading (min-width: 20rem) {
+  #td-toolbar-title:empty ~ span { display: block; }
+}
 
 .td-scroller {
   flex: 1;
@@ -934,7 +943,14 @@ body:has(
 
 #td-resize-handle { display: none; }
 
+/* Keep all six touch targets intact. Give the ticket key the unused caption space. */
+@container task-inspector (max-width: 400px) {
+  .td-heading-context { display: none; }
+  #td-id { padding-inline: .25rem; }
+}
 @container task-inspector (max-width: 370px) {
+  .td-toolbar { padding-inline: .5rem; }
+  .td-action-divider { display: none; }
   #td-task-heading :is(#td-type-icon, .td-priority-dot) { display: none; }
   .td-toolbar__top #td-task-actions { gap: 0; }
   .td-toolbar__top #td-task-actions button { padding-inline: .25rem; }
@@ -2898,3 +2914,12 @@ body.has-docked-inspector #task-detail-panel {
   #td-task-heading #td-task-kind-badge { display: none; }
 }
 .td-chat-card:has(#td-comment-emoji:not([hidden])) .td-chat-empty { visibility: hidden; }
+
+.td-repeat-from:not([hidden]) {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  gap: 4px 8px;
+}
+.td-repeat-from small { grid-column: -2 / -1; }

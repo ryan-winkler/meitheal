@@ -1,3 +1,4 @@
+import { calendarPushPreview } from "@domains/calendar"
 import { isWorkBlockEligible, parseTaskWorkBlock } from "@domains/tasks"
 import { checkWorkBlock } from "@lib/work-block-planning"
 import { scopePermits, type BoardScope } from "@domains/tasks/board-scope"
@@ -90,11 +91,18 @@ export const GET: APIRoute = withBoardScope({ resource: "task", action: "read" }
         ? row.parent_ticket_ref
         : formatTicketKey(parentTicketNum))
     : null
+  const actions = taskActionHints(scope, row)
+  const preview = actions.includes("edit") && row.calendar_export !== "uncertain" && row.calendar_sync_state !== "synced"
+    ? await calendarPushPreview(scope, row.id, row.calendar_export).catch(() => null) : null
+  const receipt = preview === "uncertain" || preview === "reminder" ? preview : row.calendar_export
   const enriched = {
     ...detail,
+    ...(row.source_template_id ? { recurrence_owner: "routine" } : Number(row.calendar_imported) ? { recurrence_owner: "calendar" } : {}),
     pillar_id: pillarId,
     principle_id: principleId,
-    actions: taskActionHints(scope, row),
+    actions,
+    ...(preview && !receipt ? { calendar_push: preview } : {}),
+    ...(actions.includes("edit") && receipt ? { calendar_export: receipt } : {}),
     is_promoted: Boolean(row.is_promoted),
     ticket_key: row.ticket_key ?? row.ticket_ref ?? formatTicketKey(ticketNum),
     parent_ticket_key: parentTicketKey,

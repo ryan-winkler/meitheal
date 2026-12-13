@@ -1880,7 +1880,10 @@ test("CalDAV sync parses RRULE, EXDATE, colons in DESCRIPTION, exclusive all-day
   const d14 = shiftCalendarDay(todayStr, 14)
   const compact = (day: string) => day.replace(/-/g, "")
 
+  let detached: string[] = []
   let summaryTitle = "CalDAV Standup"
+  let location = "Room 1"
+  let allDay = false
   let startDay = todayStr
   let recurring = true
   let omitFirstOccurrence = false
@@ -1904,14 +1907,17 @@ test("CalDAV sync parses RRULE, EXDATE, colons in DESCRIPTION, exclusive all-day
         "BEGIN:VEVENT",
         recurring ? "UID:caldav-weekly-1" : "UID:caldav-one-off",
         `SUMMARY:${summaryTitle}`,
-        `DTSTART;TZID=Europe/Dublin:${compact(startDay)}T093000`,
-        `DTEND;TZID=Europe/Dublin:${compact(startDay)}T100000`,
+        `LOCATION:${location}`,
+        ...(allDay ? [`DTSTART;VALUE=DATE:${compact(startDay)}`, "DURATION:P3D"] :
+          [`DTSTART;TZID=Europe/Dublin:${compact(startDay)}T093000`]),
+        ...(recurring ? [`DTEND;TZID=Europe/Dublin:${compact(startDay)}T100000`] : []),
         ...(recurring
           ? ["RRULE:FREQ=WEEKLY;COUNT=3", `EXDATE;TZID=Europe/Dublin:${compact(d7)}T093000`]
           : []),
         ...(omitFirstOccurrence ? [`EXDATE;TZID=Europe/Dublin:${compact(todayStr)}T093000`] : []),
         "DESCRIPTION:Agenda: https://meet.example.com/room:8443",
         "END:VEVENT",
+        ...detached,
         "END:VCALENDAR"
       ].join("\r\n")
       response
@@ -2000,6 +2006,30 @@ test("CalDAV sync parses RRULE, EXDATE, colons in DESCRIPTION, exclusive all-day
     expect(rows2).toHaveLength(1)
     expect(rows2[0]!.title).toBe("CalDAV Standup (Renamed)")
 
+    // Move the final occurrence onto the first. Both slots still share one task.
+    const original = `RECURRENCE-ID;TZID=Europe/Dublin:${compact(d14)}T093000`
+    const exception = (...props: string[]) => [
+      "BEGIN:VEVENT", "UID:caldav-weekly-1", "SUMMARY:Moved meeting", original, ...props, "END:VEVENT",
+    ]
+    const tomorrow = shiftCalendarDay(todayStr, 1)
+    for (const duration of ["PT30M", "PT18H"]) {
+      detached = exception(`DTSTART;TZID=Europe/Dublin:${compact(todayStr)}T093000`, "DURATION:" + duration)
+      expect((await syncCalDAVEvents(runtimeFixture.binding.id)).created).toBe(0)
+      const linked = await repo.getLinkedCalendarEvents(todayStr, d14, "Europe/Dublin")
+      const pair = linked[todayStr]!
+      expect(pair).toHaveLength(2)
+      expect(pair[0]!.id).toBe(pair[1]!.id)
+      expect(pair[0]!.start).toBe(pair[1]!.start)
+      const moved = pair.find(item => item.originalStart)
+      expect(moved?.originalStart?.slice(0, 10)).toBe(d14)
+      expect(linked[d14]).toBeUndefined()
+      expect(linked[tomorrow] ?? []).toEqual(duration === "PT18H" ? [moved] : [])
+    }
+    detached = exception("STATUS:CANCELLED")
+    await syncCalDAVEvents(runtimeFixture.binding.id)
+    expect(await repo.getCalendarHAEventCounts(todayStr, d14, "Europe/Dublin")).toEqual({ [todayStr]: 1 })
+    detached = []
+
     // A deleted CalDAV task stays deleted while its occurrence is still the current one.
     for (const row of (await db.execute("SELECT id FROM tasks")).rows)
       expect(await repo.deleteTask(String(row.id))).toBe(true)
@@ -2019,6 +2049,24 @@ test("CalDAV sync parses RRULE, EXDATE, colons in DESCRIPTION, exclusive all-day
     summaryTitle = "CalDAV One-off"
     startDay = todayStr
     expect((await syncCalDAVEvents(runtimeFixture.binding.id)).created).toBe(1)
+    const stored = async () => (await db.execute("SELECT start_date, end_date, custom_fields FROM tasks")).rows[0]!
+    const first = await stored()
+    expect(String(first.start_date)).toContain("T")
+    expect(first.end_date).toBeNull()
+    expect(JSON.parse(String(first.custom_fields))).toEqual({ location })
+
+    allDay = true
+    location = "Room 2"
+    expect((await syncCalDAVEvents(runtimeFixture.binding.id)).updated).toBe(1)
+    const trip = await stored()
+    expect(trip.start_date).toBe(todayStr)
+    expect(trip.end_date).toBe(shiftCalendarDay(todayStr, 2))
+    expect(JSON.parse(String(trip.custom_fields))).toEqual({ location })
+    const custom = { location: "Home", other: 42 }
+    await db.execute({ sql: "UPDATE tasks SET custom_fields = ?", args: [JSON.stringify(custom)] })
+    location = "Room 3"
+    await syncCalDAVEvents(runtimeFixture.binding.id)
+    expect(JSON.parse(String((await stored()).custom_fields))).toEqual(custom)
     for (const row of (await db.execute("SELECT id FROM tasks")).rows)
       expect(await repo.deleteTask(String(row.id))).toBe(true)
     startDay = d7

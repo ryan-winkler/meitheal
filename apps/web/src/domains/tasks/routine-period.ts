@@ -1,5 +1,5 @@
 import { calendarToday, shiftCalendarDay } from "../../lib/date"
-import { cadenceToRRule, parseRRule } from "./recurrence"
+import { cadenceToRRule, getNextOccurrence, parseRRule, type RecurrenceRule } from "./recurrence"
 
 const CODE_BY_UTC_DAY = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"] as const
 
@@ -12,6 +12,47 @@ function daysInUtcMonth(year: number, monthIndex: number): number {
 }
 
 /**
+ * A multi-period Routine keeps the same check-in until its next active period.
+ * Use calendar arithmetic so a daylight-saving change cannot change its phase.
+ */
+function activePeriodDay(rule: RecurrenceRule, today: string, origin: string): string {
+  const start = new Date(origin)
+  const current = new Date(today)
+  const days = (current.getTime() - start.getTime()) / 86400000
+  if (days < 0) return today
+  switch (rule.freq) {
+    case "DAILY":
+      return shiftCalendarDay(today, -(days % rule.interval))
+    case "WEEKLY": {
+      // The repeat engine orders selected weekdays Sunday to Saturday.
+      // Plain weekly check-ins instead run Monday to Sunday.
+      const offset = rule.byDay?.length ? 0 : 6
+      const startIndex = (start.getUTCDay() + offset) % 7
+      const index = (current.getUTCDay() + offset) % 7
+      const weeks = (days + startIndex - index) / 7
+      const skip = weeks % rule.interval
+      if (skip === 0 && !rule.byDay?.length) return today
+      // In an active week before the first selected weekday, the last check-in
+      // belongs to the previous active week, not an intervening skipped week.
+      const hasCheckIn = CODE_BY_UTC_DAY.some((code, day) => day <= index && rule.byDay?.includes(code))
+      if (!skip && hasCheckIn) return today
+      return shiftCalendarDay(today, 6 - index - 7 * (skip || rule.interval))
+    }
+    case "MONTHLY": {
+      const months = (current.getUTCFullYear() - start.getUTCFullYear()) * 12 +
+        current.getUTCMonth() - start.getUTCMonth()
+      current.setUTCMonth(current.getUTCMonth() - months % rule.interval, 1)
+      break
+    }
+    case "YEARLY":
+      current.setUTCFullYear(current.getUTCFullYear() -
+        (current.getUTCFullYear() - start.getUTCFullYear()) % rule.interval, 0, 1)
+      break
+  }
+  return current.toISOString().slice(0, 10)
+}
+
+/**
  * Determine the canonical YYYY-MM-DD occurrence period key for a routine cadence or RRULE.
  *
  * - Legacy `"daily"` / `FREQ=DAILY`: today's calendar day (`YYYY-MM-DD`).
@@ -20,10 +61,10 @@ function daysInUtcMonth(year: number, monthIndex: number): number {
  * - `FREQ=MONTHLY`: the configured day-of-month or ordinal weekday in the current month (or 1st of month).
  * - `FREQ=YEARLY`: the configured month/day in the current year (or Jan 1).
  */
-export function routinePeriod(cadence: string, now = new Date(), timezone = "UTC"): string {
-  const today = !timezone || timezone === "UTC"
-    ? new Date(now).toISOString().slice(0, 10)
-    : calendarToday(timezone, now)
+export function routinePeriod(
+  cadence: string, now: Date | string = new Date(), timezone = "UTC", createdAt?: number,
+): string {
+  let today = typeof now === "string" ? now : calendarToday(timezone, now)
 
   const trimmed = cadence.trim()
   if (trimmed === "daily" || trimmed === "FREQ=DAILY") return today
@@ -35,8 +76,11 @@ export function routinePeriod(cadence: string, now = new Date(), timezone = "UTC
   const rruleStr = cadenceToRRule(trimmed)
   const rule = rruleStr ? parseRRule(rruleStr) : null
   if (!rule) return today
+  if (rule.interval > 1 && createdAt !== undefined && Number.isFinite(createdAt)) {
+    today = activePeriodDay(rule, today, calendarToday(timezone, new Date(createdAt)))
+  }
 
-  const [year, month, day] = today.split("-").map(Number) as [number, number, number]
+  const [year, month] = today.split("-").map(Number) as [number, number, number]
   let dateKey = today
 
   switch (rule.freq) {
@@ -121,6 +165,33 @@ export function isRoutineActiveForPeriod(
   if (rule.until && period.slice(0, 10) > rule.until.slice(0, 10)) return false
   if (rule.count !== undefined && existingTaskCount >= rule.count) return false
   return true
+}
+
+/**
+ * Project one due date from the same household period the check-in writer uses.
+ * COUNT consumes generated occurrences, including an open task for this period.
+ * Keep floating times on their household day across clock changes.
+ */
+export function nextRoutineDue(
+  cadence: string, period: string, today: string, generated: number, current: "open" | "complete" | "closed" | null,
+): string | null {
+  const day = period.slice(0, 10)
+  const previous = current === "open" ? Math.max(0, generated - 1) : generated
+  if (day >= today && (!current || current === "open") &&
+    isRoutineActiveForPeriod(cadence, period, previous)) return period
+
+  const rule = parseRRule(cadenceToRRule(cadence) ?? "")
+  if (!rule) return null
+  // Start at day one before changing months. A fifth Monday on January 31
+  // must use February's own missing-ordinal fallback, without overflowing.
+  const base = new Date(day)
+  if (rule.freq === "MONTHLY") {
+    base.setUTCMonth(base.getUTCMonth() + rule.interval, 1)
+    const next = routinePeriod(cadence, base)
+    return isRoutineActiveForPeriod(cadence, next, generated) ? next : null
+  }
+  const next = getNextOccurrence(rule, base, generated)
+  return next ? routinePeriod(cadence, next) : null
 }
 
 /**

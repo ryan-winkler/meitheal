@@ -1,5 +1,5 @@
 import { isWorkBlockEligible, parseTaskWorkBlock, WORK_BLOCK_MAX_MINUTES, type TaskWorkBlock } from "@domains/tasks/task-work-block"
-import { calendarDayFromInput, calendarToday, formatTimeInZone, householdTimeCandidates, resolveTimezone, timezoneOffsetAt } from "./date"
+import { calendarDayFromInput, calendarToday, formatTimeInZone, shiftCalendarDay, householdTimeCandidates, resolveTimezone, timezoneOffsetAt } from "./date"
 import { pageLifecycle } from "./page-lifecycle"
 import { safeFetch } from "./safe-fetch"
 import { currentTaskApiContext, taskApiHeaders, type TaskApiContext } from "./task-api"
@@ -280,7 +280,10 @@ pageLifecycle.onPageLoad(signal => {
     }
     add(msg("preview").replace("{time}", intervalLabel(block)))
     for (const item of data.overlaps) add(`${msg(item.kind)} · ${intervalLabel(item)}`)
-    for (const item of data.allDay) add(`${msg("all_day")} · ${item.start}`)
+    for (const item of data.allDay) {
+      const through = shiftCalendarDay(item.end, -1)
+      add(`${msg("all_day")} · ${item.start}${through > item.start ? " – " + through : ""}`)
+    }
     const { coverage } = data
     if (!coverage.localChecked) add(msg("local_unavailable"))
     if (coverage.configured === null) add(msg("calendar_unavailable"))

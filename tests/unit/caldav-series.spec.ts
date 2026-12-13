@@ -93,6 +93,7 @@ test("invalid or excessive recurrence data skips that series and retains unrelat
   for (const invalid of [
     "RDATE;VALUE=PERIOD:20260405T120000Z/PT0S",
     "RDATE:20260229T090000Z",
+    "RECURRENCE-ID:invalid",
     "RDATE;TZID=Unknown/City:20260601T090000",
     "DTSTART;TZID=Unknown/City:20260401T120000",
     "RDATE;VALUE=DATE:20260803",
@@ -134,6 +135,21 @@ test("an explicit date cannot resurrect an excluded UTC or local occurrence", ()
   )
   expect(expandCalDAVEventsInWindow(events, first, last).map(e => e.dtstart)).toEqual([
     "2026-06-01T10:00:00Z", "2026-06-03T09:00:00Z",
+  ])
+})
+
+test("a later range and a detached move can coincide without losing their original slots", () => {
+  const events = parse(
+    event("DTSTART:20260901T090000Z", "DURATION:PT1H", "RRULE:FREQ=DAILY;COUNT=4"),
+    event("RECURRENCE-ID;RANGE=THISANDFUTURE:20260902T090000Z", "DTSTART:20260901T090000Z", "DURATION:PT1H"),
+    event("RECURRENCE-ID:20260904T090000Z", "DTSTART:20260902T090000Z", "DURATION:PT30M"),
+  )
+  const slots = expandCalDAVEventsInWindow(events, first, last)
+  expect(slots.map(item => [item.recurrenceId, item.dtstart, item.dtend])).toEqual([
+    ["2026-09-01T09:00:00Z", "2026-09-01T09:00:00Z", "2026-09-01T10:00:00Z"],
+    ["2026-09-02T09:00:00Z", "2026-09-01T09:00:00Z", "2026-09-01T10:00:00Z"],
+    ["2026-09-03T09:00:00Z", "2026-09-02T09:00:00Z", "2026-09-02T10:00:00Z"],
+    ["2026-09-04T09:00:00Z", "2026-09-02T09:00:00Z", "2026-09-02T09:30:00Z"],
   ])
 })
 

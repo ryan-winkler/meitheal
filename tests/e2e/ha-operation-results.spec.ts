@@ -19,6 +19,10 @@ test("calendar distinguishes empty success, rejection, partial success and skipp
   expect(calendarSyncResult(["calendar.empty"], [success]).ok).toBe(true)
   const failed = { status: "rejected" as const, reason: new Error("fixture secret must not reach response") }
   const outcome = calendarSyncResult(["calendar.empty", "calendar.failed"], [success, failed])
+  const rules = { ...success, value: { ...success.value, unsupportedRule: true } }
+  expect(calendarSyncResult(["caldav"], [rules]).message).not.toContain("could not be read")
+  const mixed = { ...rules, value: { ...rules.value, failed: "Collection unavailable" } }
+  expect(calendarSyncResult(["caldav"], [mixed]).message).toMatch(/repeat rules.*could not be read/)
   expect(outcome).toMatchObject({ ok: false, partial: true, total: 0 })
   expect(JSON.stringify(outcome)).not.toContain("fixture secret")
   expect(calendarSyncResult(["calendar.running"], [{ status: "fulfilled", value: { created: 0, updated: 0, total: 0, skipped: "sync already running" } }]).ok).toBe(false)

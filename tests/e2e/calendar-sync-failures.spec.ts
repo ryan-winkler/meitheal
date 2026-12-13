@@ -322,7 +322,9 @@ test("HA checks the destination limit before saving and reports older over-limit
   const before = await db.execute("SELECT value FROM settings WHERE key IN ('calendar_entities','work-destinations') ORDER BY key")
   const overLimit = await configure(entities)
   expect(overLimit.status).toBe(400)
-  expect((await overLimit.json()).error).toContain("10")
+  expect(await overLimit.json()).toMatchObject({
+    type: "https://meitheal.local/problems/calendar-limit", error: expect.stringContaining("10"),
+  })
   expect((await db.execute("SELECT value FROM settings WHERE key IN ('calendar_entities','work-destinations') ORDER BY key")).rows).toEqual(before.rows)
   expect((await command({ action: "enable", entity_id: entities[10], interval_ms: 0 })).status).toBe(409)
   expect(getCalendarSyncConfigs().map(item => item.entityId)).toEqual(approved)
@@ -390,4 +392,19 @@ test("HA saves every selected source, preserves manual mode and removes stale ti
   expect(calls()).toBe(3)
   expect((await configure([], 0)).status).toBe(200)
   expect(getCalendarSyncConfigs()).toHaveLength(0)
+})
+
+test("the legacy enable action respects a saved selection, direction and manual interval", async ({ environment: { ha } }) => {
+  const command = (data: Record<string, unknown>) => integrationRoute(manualSync, "/api/integrations/calendar/sync?board_id=household", data)
+  const configure = (entities: string[]) => command({ action: "configure", entities, interval_ms: 0,
+    sync_modes: {}, sync_mode: "import", manual_push: false, write_back: false, write_ticket_details: false })
+  expect((await configure([entity])).status).toBe(200)
+  const enable = { action: "enable", entity_id: entity, interval_ms: 60_000, write_ticket_details: true }
+  expect((await command({ ...enable, sync_mode: "export" })).status).toBe(409)
+  expect((await command(enable)).status).toBe(200)
+  expect(getCalendarSyncConfigs()[0]).toMatchObject({ syncMode: "import", syncIntervalMs: 0, writeTicketDetails: false })
+  expect((await configure([])).status).toBe(200)
+  expect((await command(enable)).status).toBe(409)
+  expect(getCalendarSyncConfigs()).toHaveLength(0)
+  expect(ha.serviceCalls.some(call => call.service === "get_events")).toBe(false)
 })

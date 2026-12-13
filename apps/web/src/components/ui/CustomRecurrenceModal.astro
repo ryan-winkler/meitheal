@@ -134,7 +134,7 @@ import Icon from "./Icon.astro"
                 type="number"
                 id="cr-count"
                 min="1"
-                max="999"
+                max="9999"
                 step="1"
                 value="13"
                 class="form-control cr-count-input"
@@ -175,15 +175,21 @@ import Icon from "./Icon.astro"
   .custom-recurrence-dialog {
     width: 100%;
     max-width: 400px;
+    min-width: 0;
+    min-height: 0;
     margin: 0;
   }
-  .custom-recurrence-content {
+  .custom-recurrence-dialog .custom-recurrence-content {
+    margin: 0;
     background: var(--bg-card);
     color: var(--text-primary);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg, 14px);
     box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
     overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100dvh - 2rem);
     width: 100%;
     max-width: 400px;
     opacity: 1;
@@ -206,10 +212,17 @@ import Icon from "./Icon.astro"
     color: var(--text-primary);
   }
   .custom-recurrence-body {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
     display: flex;
     flex-direction: column;
     gap: 1rem;
     padding: 1rem 1.25rem;
+  }
+  .custom-recurrence-body > * {
+    flex-shrink: 0;
+    min-width: 0;
   }
   .cr-row--inline {
     display: flex;
@@ -235,9 +248,12 @@ import Icon from "./Icon.astro"
     flex: 1;
     justify-content: flex-end;
   }
+  #custom-recurrence-overlay .custom-recurrence-body :is(.form-control, .form-select):not(:focus) {
+    border-color: var(--control-border, var(--border));
+  }
   .custom-recurrence-body .form-control,
   .custom-recurrence-body .form-select {
-    background: var(--bg-input, var(--bg-surface));
+    background-color: var(--bg-input, var(--bg-surface));
     color: var(--text-primary);
     border: 1px solid var(--border);
     border-radius: var(--radius-md, 8px);
@@ -258,10 +274,13 @@ import Icon from "./Icon.astro"
     opacity: 0.55;
     cursor: not-allowed;
   }
-  .cr-interval-input {
-    width: 4.75rem;
+  .cr-interval-input,
+  .cr-count-input {
+    width: 5.25rem;
+    padding-inline: .375rem;
     text-align: center;
   }
+  .custom-recurrence-body .form-select { padding-right: 2rem; }
   .cr-freq-select {
     width: 8rem;
   }
@@ -360,10 +379,6 @@ import Icon from "./Icon.astro"
     gap: 0.5rem;
     max-width: 11.5rem;
   }
-  .cr-count-input {
-    width: 4.75rem;
-    text-align: center;
-  }
   .cr-after-suffix {
     font-size: 0.8125rem;
     color: var(--text-secondary);
@@ -385,12 +400,27 @@ import Icon from "./Icon.astro"
     padding: 0.75rem 1.25rem;
     border-top: 1px solid var(--border);
   }
+  @media (max-width: 380px) {
+    .custom-recurrence-body,
+    .custom-recurrence-header,
+    .custom-recurrence-footer { padding: .75rem; }
+    .custom-recurrence-body { gap: .75rem; }
+    .cr-row--inline { flex-direction: column; align-items: stretch; gap: .375rem; }
+    .cr-interval-group, .cr-time-group { justify-content: flex-start; }
+    .cr-freq-select { flex: 1; min-width: 0; }
+    .cr-end-option { flex-wrap: wrap; gap: .375rem; justify-content: flex-start; }
+    .cr-radio-wrap { min-width: 4rem; min-height: 2.5rem; }
+    .cr-weekday-grid { gap: .125rem; justify-content: space-between; }
+    .cr-day-btn { flex: 1 1 0; min-width: 0; padding: 0; height: 2.5rem; }
+    .cr-time-group { flex-wrap: wrap; }
+  }
   @keyframes crFadeIn {
     from { opacity: 0; }
     to { opacity: 1; }
   }
   @media (prefers-reduced-motion: reduce) {
     .custom-recurrence-overlay,
+    .custom-recurrence-overlay:not([hidden]) .custom-recurrence-content,
     .cr-day-btn {
       animation: none;
       transition: none;

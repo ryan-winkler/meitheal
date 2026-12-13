@@ -700,6 +700,7 @@ const completionPercent = todayCompletionPercent(completedTodayCount, remainingC
                     <span class="habit-card__meta">
                       {habit.currentStreak > 0 && <span class="habit-card__streak"><Icon name="flame" size={14} sprite />{habit.currentStreak}</span>}
                       <span class="habit-card__total">{habit.totalCompletions} total</span>
+                      {habit.scheduleActive === false && <span class="habit-card__inactive">{t("routine_preview.end", language)}</span>}
                       {!habit.projectActive && <span class="habit-card__inactive">Paused project</span>}
                       {habit.todayTaskId && <a class="habit-card__task-link" href={taskDetailPath(habit.todayTaskId)}>View task</a>}
                     </span>
@@ -707,7 +708,7 @@ const completionPercent = todayCompletionPercent(completedTodayCount, remainingC
                   <button
                     type="button"
                     class="habit-card__complete btn btn-sm"
-                    disabled={habit.todayCompleted || !canCompleteRoutine || !habit.projectActive}
+                    disabled={habit.todayCompleted || !canCompleteRoutine || !habit.projectActive || habit.scheduleActive === false}
                     aria-pressed={habit.todayCompleted ? "true" : "false"}
                   >
                     {habit.todayCompleted ? <><Icon name="check" size={14} sprite /> Done</> : "Complete"}

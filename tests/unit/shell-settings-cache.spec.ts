@@ -73,6 +73,12 @@ test("shell settings follow external SQLite commits and keep legacy values reada
       calendar_write_back: null,
       calendar_sync_interval_ms: 60000,
     })
+    putSetting.run("calendar_entity", JSON.stringify("calendar.family"))
+    putSetting.run("calendar_write_ticket_details", "false")
+    putSetting.run("calendar_sync_mode", JSON.stringify("export"))
+    expect((await readCachedCalendarPushPolicy(db)).calendar_new_export).toBe("minimal")
+    putSetting.run("calendar_entities", "[]")
+    expect((await readCachedCalendarPushPolicy(db)).calendar_new_export).toBeUndefined()
     policy.calendar_sync_interval_ms = 1
     expect((await readCachedCalendarPushPolicy(db)).calendar_sync_interval_ms).toBe(60000)
 

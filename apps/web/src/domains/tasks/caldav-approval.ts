@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto"
 import type { Client } from "@libsql/client"
+import { validCalendarInterval } from "../../lib/calendar-interval"
+import { calDAVCollectionId } from "../../lib/caldav-collection-id"
+import { retainCalendarSeries } from "./calendar-series"
 import { principalProof, validateBoardScope, type BoardScope } from "./board-scope"
 import { readWorkDestinations, selectWorkBinding, type WorkBinding } from "./integration-destinations"
 import { changeBoardGrants } from "./persistence/board-grant-fence"
@@ -7,11 +10,6 @@ import { SettingsRepository } from "./persistence/settings-repository"
 
 type CalDAVApproval = { intervalMs: number, collections: string[] }
 const approvalKey = (binding: WorkBinding) => `caldav:approval:${binding.id}`
-
-export function validCalendarInterval(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) &&
-    (value === 0 || (value >= 60_000 && value <= 2_147_483_647))
-}
 
 function validApproval(value: unknown): value is CalDAVApproval {
   if (!value || typeof value !== "object") return false
@@ -28,6 +26,21 @@ export async function readCalDAVApproval(db: Client, binding: WorkBinding): Prom
   return validApproval(value) && "generation" in value && value.generation === binding.generation ? value : null
 }
 
+/** A display name is insufficient to identify a collection after an upgrade. */
+export async function approvedSeriesCollection(db: Pick<Client, "execute" | "batch">, binding: WorkBinding, path: string) {
+  if (!path.startsWith("/") || binding.sourceId !== "configured-caldav") return false
+  const key = approvalKey(binding)
+  const saved = await new SettingsRepository(db).getByKeys([key, "caldav_url"])
+  const approval = saved[key]
+  if (!validApproval(approval) || !("generation" in approval) || approval.generation !== binding.generation ||
+    typeof saved.caldav_url !== "string") return false
+  try {
+    const base = new URL(saved.caldav_url)
+    const target = new URL(path, base)
+    return target.origin === base.origin && target.pathname === path && approval.collections.includes(calDAVCollectionId(target))
+  } catch { return false }
+}
+
 /** Rotate just this receiver. In-flight writers must present the new generation before committing. */
 export async function saveCalDAVApproval(db: Client, scope: BoardScope, expected: WorkBinding,
   approval: CalDAVApproval | null): Promise<boolean> {
@@ -38,6 +51,13 @@ export async function saveCalDAVApproval(db: Client, scope: BoardScope, expected
     if (!current || !binding || binding.integration !== "caldav" || binding.sourceId !== "configured-caldav" ||
       binding.purpose !== "calendar.sync" || binding.destination.boardId !== scope.boardId ||
       !(await validateBoardScope(scope, tx, { resource: "board", action: "manage" })).ok) return { unchanged: false }
+    if (approval) {
+      const previous = (await new SettingsRepository(tx).getByKey(approvalKey(binding)))?.value
+      // An upgraded installation has no approval yet. Bridge only the current generation.
+      if (previous === undefined || (validApproval(previous) && "generation" in previous &&
+        previous.generation === binding.generation && previous.collections.length === approval.collections.length &&
+        approval.collections.every(id => previous.collections.includes(id)))) await retainCalendarSeries(tx, binding)
+    }
     const generation = binding.generation + 1
     const next = {
       ...current, revision: randomUUID(),

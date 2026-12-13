@@ -167,6 +167,24 @@ If the counter disagrees with Today, check the timezone in **Settings → Langua
 `e2e/launch-layout-regressions.spec.ts` covers the counter with tasks due
 yesterday, today and tomorrow.
 
+## Calendar events on Today
+
+Today counts events from the calendars that respond. If some sources fail, a
+message above the events warns that the list is incomplete. If all sources
+fail, Today shows a warning without a count. Refresh Today to try again. A
+successful read with no events leaves the section hidden.
+
+In **New Task**, open **More options** and set a due date to see the calendar
+choice when manual export is enabled. Clearing the date removes that choice.
+After changing a deadline that a reminder already covers, wait for the task
+to save and check the new reminder status. Reopen the ticket if the check fails.
+
+Before you select **Create event**, finish editing the location and retry any
+failed checklist save. An end date without a time includes that day, even if
+the start has a time. When you switch tickets, the custom repeat dialog closes
+and discards an unfinished rule. A rejected repeat change restores the saved
+rule. Reload the task if Meitheal reports a conflicting change.
+
 ## First visit appearance
 
 A browser with no saved theme uses Auto. Auto follows the Home Assistant theme
@@ -216,6 +234,10 @@ to the docked inspector or centered dialog for the current window size. Use
 even after a saved status refreshes the card. To verify this with the keyboard, open a recent card with **Edit
 task**, change its status, then close Details and check that **Edit task** has
 focus again.
+
+When you scroll past the title, the toolbar shows the saved title beside the
+ticket key if there is room. Scroll back to the top to see the full title and
+the dates. On a narrow screen, check the key before marking a task done.
 
 When testing new themes, check that the ticket ID stays readable in the toolbar
 in both Light and Dark.

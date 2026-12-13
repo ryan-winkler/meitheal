@@ -64,7 +64,7 @@ test.describe("Track C — Evergreen Carbon Surfaces, Tabler 1.75px Sprites & 5-
           )
           return
         }
-        socket.send(JSON.stringify({ id: msg.id, type: "result", success: true, result: msg.type === "get_states" ? [] : null }))
+        socket.send(JSON.stringify({ id: msg.id, type: "result", success: true, result: msg.type === "get_states" ? [{ entity_id: "calendar.household", state: "off", attributes: { supported_features: 1 } }] : null }))
       })
     })
 
@@ -113,6 +113,7 @@ test.describe("Track C — Evergreen Carbon Surfaces, Tabler 1.75px Sprites & 5-
             { text: "Flush air separator", done: false },
           ],
         },
+        true,
       )
       expect(pushed).toBe(true)
       expect(createdPayloads).toHaveLength(1)
@@ -151,7 +152,12 @@ test.describe("Track C — Evergreen Carbon Surfaces, Tabler 1.75px Sprites & 5-
         },
       ]
       const counts = await syncFromHA(approved.binding.id)
-      expect(counts.updated).toBe(1)
+      // An export receipt is no proof that an unrelated same-title event belongs to the task.
+      expect(counts.updated).toBe(0)
+      expect(counts.created).toBe(1)
+      const imported = await db.execute("SELECT description FROM tasks WHERE id != 'task-cal-1'")
+      expect(imported.rows).toHaveLength(1)
+      expect(String(imported.rows[0]?.description)).not.toContain("Inspect strainer")
 
       const updated = await db.execute({
         sql: "SELECT title, description FROM tasks WHERE id = ?",

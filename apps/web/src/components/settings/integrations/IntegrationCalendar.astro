@@ -33,8 +33,10 @@ const locale = Astro.props.locale || "en"
     </div>
     <div id="cal-sources" aria-live="polite" class="form-group"
       data-active={t("settings.cal_registered", locale)}
+      data-capacity={t("settings.cal_capacity", locale)}
       data-manual={t("settings.cal_sync_manual", locale)}
       data-failed={t("settings.cal_incomplete", locale)}
+      data-rule-warning={t("settings.cal_rule_warning", locale)}
       data-committed={t("settings.cal_committed", locale)}
       data-export={t("settings.cal_export_only", locale)}
       data-unavailable={t("settings.cal_unavailable", locale)}
@@ -203,10 +205,10 @@ const locale = Astro.props.locale || "en"
       <div class="form-group form-group--spaced" id="cal-manual-push-group">
         <label class="form-label" style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
           <input type="checkbox" id="cal-manual-push" checked />
-          <span>Show "Push to Calendar" option on tasks</span>
+          <span>Allow manual calendar exports</span>
         </label>
         <small class="form-hint" id="cal-manual-push-hint">
-          Automatically hidden when scheduled bidirectional sync with write-back is active; shown when syncing manually or when calendar export is off.
+          {t("settings.cal_manual_hint", locale)}
         </small>
       </div>
 

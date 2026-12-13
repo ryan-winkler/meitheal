@@ -8,16 +8,16 @@ import { visibleIntegrationBindings } from "@lib/integration-binding-access"
 import { apiJson } from "@lib/api-response"
 
 export const GET: APIRoute = withBoardScope({ resource: "task", action: "read" }, async ({ request, locals }, scope) => {
+  const access = await currentSettingsAccess(request, locals, true)
+  if (access instanceof Response) return access
   const bindings = await visibleIntegrationBindings(scope, ["calendar", "caldav"])
-  const access = await currentSettingsAccess(request, locals, false)
-  const ids = new Set(bindings.map(binding => binding.sourceId))
-  const entities = getCalendarEntities().filter(entity => !(access instanceof Response) && access.admin || ids.has(entity.entity_id)).map(entity => ({
+  const entities = getCalendarEntities().map(entity => ({
     entity_id: entity.entity_id, friendly_name: entity.attributes?.friendly_name ?? entity.entity_id,
   }))
   const destinations = []
   const db = getPersistenceClient()
   const dav = bindings.filter(binding => binding.integration === "caldav" && binding.purpose === "calendar.sync")
-  if (dav.length && !(access instanceof Response) && access.admin &&
+  if (dav.length &&
     (await validateBoardScope(scope, db, { resource: "board", action: "manage" })).ok) {
     const hierarchy = new HierarchyRepository(db, scope)
     const areas = dav.some(({ destination }) => !destination.projectId && destination.areaId) &&

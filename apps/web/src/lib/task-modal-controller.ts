@@ -1,5 +1,7 @@
+import { effectiveTaskScheduledDate, validateScheduleWindow } from "@meitheal/domain-tasks"
+import { enhanceRecurrenceSelect } from "@lib/recurrence-picker"
 import { isWorkBlockEligible, parseTaskWorkBlock } from "@domains/tasks/task-work-block"
-import { calendarDayFromInput, resolveTimezone } from "./date"
+import { calendarDayFromInput, calendarStartInstant, resolveTimezone } from "./date"
 import { formatTaskWorkBlock } from "./work-block-display"
 import { dashboardTaskFocus } from "./dashboard-task-focus"
 import { currentTaskApiContext, taskApiHeaders } from "./task-api"
@@ -109,6 +111,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
           queuedDescriptionTransition = undefined
           hasChecklistTextDraft = undefined
           taskSaveQueues.clear()
+          failedTaskFields.clear()
           pendingAreaWrites.clear()
           commentAttempt = undefined
           _descOriginalValue = ""
@@ -137,6 +140,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
           // the cancelled confirmation and its original request remain aborted.
           if (currentTaskId && taskLoaded && _modalAbortController?.signal.aborted) {
             _modalAbortController = new AbortController()
+            watchTaskTitle(_modalAbortController.signal)
             resumeLoadedTask?.()
           }
           tdOverlay.hidden = false
@@ -152,28 +156,55 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
           checklist: "Checklist",
           quick_capture: "Quick Capture",
         }
+        const dueInput = byId<HTMLInputElement>("td-due-date")!
+        const repeat = byId<HTMLSelectElement>("td-recurrence")!
+        const repeatAnchor = byId<HTMLSelectElement>("td-recurrence-anchor")!
+        const repeatFrom = byId("td-repeat-from")!
+        let localRepeat = false
+        let savingRepeat = -1
+        let savedRule = ""
+        let savedAnchor = "due_date"
+        let routineDue = false
+        let floatingDue = false
+        const startInput = byId<HTMLInputElement>("td-start-date")!
+        const endInput = byId<HTMLInputElement>("td-end-date")!
+        const allDayEl = byId<HTMLInputElement>("td-event-all-day")!
+        let floatingEvent = false
+        const eventDates = new Map<string, { raw: string, display: string }>()
+        const hasOffset = (raw: string) => /(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw)
         function formatEventInputValue(raw: string, allDay: boolean): string {
           if (!raw) return ""
           if (allDay) return raw.slice(0, 10)
           if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return `${raw}T09:00`
+          if (!hasOffset(raw)) return raw.replace(" ", "T")
           const d = new Date(raw)
-          if (Number.isNaN(d.getTime())) return raw.slice(0, 16)
-          return new Date(d.valueOf() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+          if (Number.isNaN(d.getTime())) return ""
+          return new Date(d.valueOf() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, -1)
         }
-        function parseEventInputForSave(val: string, allDay: boolean): string | null {
-          if (!val) return null
-          if (allDay) return val.slice(0, 10)
-          const d = new Date(val)
-          return Number.isNaN(d.getTime()) ? val : d.toISOString()
+        function restoreEventInput(input: HTMLInputElement, raw: string, allDay: boolean): void {
+          input.value = formatEventInputValue(raw, allDay)
+          eventDates.set(input.id, { raw, display: input.value })
+        }
+        function parseEventInputForSave(input: HTMLInputElement, allDay: boolean, floating = floatingEvent): string | null {
+          if (!input.value) return null
+          const saved = eventDates.get(input.id)
+          if (saved?.display === input.value) return saved.raw
+          if (allDay || floating || input.type === "date") return input.value
+          return new Date(input.value).toISOString()
+        }
+        function syncDueNote(): void {
+          const note = byId("td-due-note")
+          if (!note) return
+          note.hidden = !dueInput.value || dueInput.type === "date"
+          note.textContent = byId("td-event-date-note")?.dataset[floatingDue ? "floating" : "time"] ?? ""
         }
         function syncEventInputsType(allDay: boolean): void {
-          const startInput = byId("td-start-date") as HTMLInputElement | null
-          const endInput = byId("td-end-date") as HTMLInputElement | null
-          const prevStart = startInput?.value ?? ""
-          const prevEnd = endInput?.value ?? ""
+          const note = byId("td-event-date-note")
+          if (note) note.textContent = note.dataset[allDay ? "day" : floatingEvent ? "floating" : "time"] ?? ""
+          const prevStart = startInput.value
+          const prevEnd = endInput.value
           const sameAllDay = !allDay && /^\d{4}-\d{2}-\d{2}$/.test(prevStart) && prevEnd === prevStart
           for (const inputEl of [startInput, endInput]) {
-            if (!inputEl) continue
             const prev = inputEl.value
             inputEl.type = allDay ? "date" : "datetime-local"
             if (!allDay) inputEl.step = "any"
@@ -259,6 +290,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
           }, { signal: __signal })
         }
         const tdHeading = document.getElementById("td-task-heading")
+        const toolbarTitle = byId("td-toolbar-title")
         const tdActions = document.getElementById("td-task-actions")
         const tdTitleInput = tdPanel?.querySelector<HTMLTextAreaElement>("#td-title")
         const statusSelect = document.querySelector<HTMLSelectElement>("#td-status")
@@ -277,6 +309,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
         const currentTaskActions = new Set<string>()
         let taskSaveConflict = false
         let pendingPromotionGeneration: number | undefined
+        const failedTaskFields = new Set<string>()
         const taskSaveQueues = new Map<string, Promise<void>>()
         let sessionTicketId: string | null = null
         let currentTicketKey: string | null = null
@@ -352,6 +385,21 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
           if (label && focusToggle) {
             label.textContent = (focusMode ? focusToggle.dataset.exitLabel : focusToggle.dataset.enterLabel) ?? ""
           }
+        }
+
+        function watchTaskTitle(signal: AbortSignal) {
+          if (!tdTitleInput || !scroller || !toolbarTitle || !("IntersectionObserver" in window)) return
+          const observer = new IntersectionObserver(entries => {
+            const entry = entries.at(-1)
+            if (signal.aborted || !entry) return
+            const above = !entry.isIntersecting && entry.rootBounds && entry.boundingClientRect.bottom < entry.rootBounds.top
+            toolbarTitle.textContent = above ? tdTitleInput.dataset.savedTitle ?? "" : ""
+          }, { root: scroller })
+          observer.observe(tdTitleInput)
+          signal.addEventListener("abort", () => {
+            observer.disconnect()
+            toolbarTitle.textContent = ""
+          }, { once: true })
         }
 
         function resizeTitle(): void {
@@ -679,6 +727,11 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
         function syncTaskActionControls() {
           const editable = taskLoaded && !_isPopulating && currentTaskActions.has("edit")
           if (tdTitleInput) tdTitleInput.readOnly = !editable
+          dueInput.disabled = !editable || routineDue
+          repeat.disabled = !editable || !localRepeat || savingRepeat === detailGeneration
+          repeatFrom.hidden = !localRepeat || !savedRule
+          repeatAnchor.disabled = !editable || repeatFrom.hidden || savingRepeat === detailGeneration
+          for (const input of [startInput, endInput, allDayEl]) input.disabled = !editable
           if (typeSelect) typeSelect.disabled = !editable
           if (promoteButton) promoteButton.disabled = !editable || pendingPromotionGeneration === detailGeneration
           if (statusSelect) {
@@ -813,6 +866,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
           void flushPendingCustomFieldsSave?.()
           if (search) searchSession = { handoff: search, lifetime: new AbortController(), dirty: false, pending: 0 }
           detailGeneration++
+          failedTaskFields.clear()
           const loadedGeneration = detailGeneration
           resumeLoadedTask = undefined
           closeTaskReferences()
@@ -1418,20 +1472,24 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
             })()
             ;(byId("td-color") as HTMLInputElement).value =
               String(t.color ?? fallbackAccentHex);
-            const dueInput = byId("td-due-date") as HTMLInputElement
-            dueInput.value = String(t.due_date ?? "")
-            dueInput.disabled = Number(t.routine_occurrence) === 1
-            byId("td-routine-date-hint")?.toggleAttribute("hidden", !dueInput.disabled)
+            const dueRaw = String(t.due_date ?? "")
+            const timedDue = /[ T]\d{2}:\d{2}/.test(dueRaw)
+            floatingDue = timedDue && !hasOffset(dueRaw)
+            dueInput.type = timedDue ? "datetime-local" : "date"
+            restoreEventInput(dueInput, dueRaw, !timedDue)
+            syncDueNote()
+            routineDue = Number(t.routine_occurrence) === 1
+            byId("td-routine-date-hint")?.toggleAttribute("hidden", !routineDue)
             const startRaw = String(t.start_date ?? "");
             const endRaw = String(t.end_date ?? "");
-            const allDayEl = byId("td-event-all-day") as HTMLInputElement | null;
-            const isAllDay = Boolean((startRaw && !startRaw.includes("T")) || (endRaw && !endRaw.includes("T")));
-            if (allDayEl) allDayEl.checked = isAllDay;
-            syncEventInputsType(isAllDay);
-            const startInput = byId("td-start-date") as HTMLInputElement;
-            startInput.value = formatEventInputValue(startRaw, isAllDay);
-            const endInput = byId("td-end-date") as HTMLInputElement;
-            endInput.value = formatEventInputValue(endRaw, isAllDay);
+            const first = startRaw || endRaw
+            const isAllDay = /^\d{4}-\d{2}-\d{2}$/.test(first)
+            floatingEvent = !!first && !isAllDay && !hasOffset(first)
+            allDayEl.checked = isAllDay
+            syncEventInputsType(isAllDay)
+            restoreEventInput(startInput, startRaw, isAllDay)
+            if (endRaw.length === 10) endInput.type = "date"
+            restoreEventInput(endInput, endRaw, endInput.type === "date")
             byId("td-event-date-error")?.setAttribute("hidden", "");
             const trackedInput = byId("td-time-tracked") as HTMLInputElement
             trackedInput.value = String(t.time_tracked ?? 0)
@@ -1521,25 +1579,13 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
               signal: modalSignal,
               selectedId: String(t.principle_id ?? ""),
             })
-            // Set recurrence select to current value with Google Calendar presets & custom RRULE support
-            const recurrenceSelect = byId("td-recurrence") as HTMLSelectElement | null;
-            if (recurrenceSelect) {
-              const { syncRecurrenceSelectValue } = await import("@lib/recurrence-picker");
-              const { describeRule } = await import("@domains/tasks/recurrence");
-              const syncedRule = syncRecurrenceSelectValue(
-                recurrenceSelect,
-                t.recurrence_rule ? String(t.recurrence_rule) : "",
-                {
-                  allowNone: true,
-                  noneLabel: "Does not repeat",
-                  anchorDate: String(t.due_date ?? t.start_date ?? ""),
-                },
-              );
-              const descEl = byId("td-recurrence-desc");
-              if (descEl) {
-                descEl.textContent = syncedRule ? describeRule(syncedRule) : "";
-              }
-            }
+            localRepeat = !routineDue && !t.source_template_id && !t.recurrence_owner
+            const ownerHint = byId("td-recurrence-desc")!
+            ownerHint.hidden = localRepeat
+            ownerHint.textContent = localRepeat ? "" : ownerHint.dataset[t.recurrence_owner === "calendar" ? "calendar" : "routine"] ?? ""
+            savedAnchor = t.recurrence_anchor === "completion_date" ? "completion_date" : "due_date"
+            repeatAnchor.value = savedAnchor
+            savedRule = repeatPicker.syncValue(String(t.recurrence_rule ?? ""))
 
             const isPromoted = Boolean(t.is_promoted);
             if (promoteButton) {
@@ -1664,6 +1710,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
             if (tdUpdated)
               tdUpdated.textContent = updated ? `Last updated ${updated}` : "";
             mountTaskChecklist(taskId, t.checklists, modalSignal, typeof t.ticket_key === "string" ? t.ticket_key : undefined)
+            labelsApi.loadCalendar(t)
             const taskReactions = document.getElementById("td-task-reactions")
             let pendingComment = commentTarget
             const refreshDiscussion = (signal: AbortSignal) => {
@@ -1677,7 +1724,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
                 await loadComments({ id: taskId, ticket_key: currentTicketKey }, signal, pendingComment)
                 if (signal.aborted || !byId("td-retry-comments")?.hidden) return
                 pendingComment = null
-                if (commentButton && canComment(taskId, signal)) commentButton.disabled = false
+                if (commentButton && canEditCurrentTask(taskId, signal)) commentButton.disabled = false
               }
               byId("td-retry-comments")?.addEventListener("click", read, { signal })
               void read()
@@ -1706,6 +1753,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
             tdHeading?.classList.remove("invisible")
             tdActions?.removeAttribute("hidden")
             taskLoaded = true
+            watchTaskTitle(modalSignal)
             syncInspectorDockMode()
             tdLoaded?.classList.remove("hidden")
             if (!keepDescriptionDraft) {
@@ -1722,13 +1770,13 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
                 composerSignal = liveSignal
                 if (liveSignal !== modalSignal) {
                   refreshDiscussion(liveSignal)
-                  if (postingComment && commentError && canComment(taskId, liveSignal)) {
+                  if (postingComment && commentError && canEditCurrentTask(taskId, liveSignal)) {
                     commentError.textContent = commentError.dataset.interrupted ?? ""
                     commentError.hidden = false
                   }
                   postingComment = undefined
                 }
-                bindCommentEmoji(commentInput, liveSignal, () => canComment(taskId, liveSignal))
+                bindCommentEmoji(commentInput, liveSignal, () => canEditCurrentTask(taskId, liveSignal))
               }
               if (descSaveBtn && !pendingDescriptionSave) descSaveBtn.disabled = false
               syncTaskActionControls()
@@ -1837,7 +1885,17 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
         function saveTaskFields(patch: Record<string, unknown>, updatedAt?: number): Promise<boolean> {
           if (!currentTaskId || _isPopulating || boardWithheld || !currentTaskActions.has("edit")) return Promise.resolve(false)
           const generation = detailGeneration
-          return queueTaskWrite(currentTaskId, () => generation === detailGeneration ? saveTaskPatchNow(patch, updatedAt) : false)
+          return queueTaskWrite(currentTaskId, async () => {
+            if (generation !== detailGeneration) return false
+            const saved = await saveTaskPatchNow(patch, updatedAt)
+            if (generation === detailGeneration) {
+              for (const field of Object.keys(patch)) {
+                if (saved) failedTaskFields.delete(field)
+                else failedTaskFields.add(field)
+              }
+            }
+            return saved
+          })
         }
 
         let _tdSaveFeedbackTimer: number | null = null
@@ -1919,6 +1977,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
               if (generation === detailGeneration) {
                 currentTaskVersion = result.version
                 displayPlan(result.task)
+                if ("due_date" in patch) void labelsApi.refreshReminder(taskId, _modalAbortController?.signal)
                 setTicketSaveFeedback("saved", primaryField)
               }
               if (Object.hasOwn(patch, "area_id")) {
@@ -2102,8 +2161,10 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
               return
             }
             if (next === savedTitle) return
-            if (await saveTaskField("title", next)) {
+            const generation = detailGeneration
+            if (await saveTaskField("title", next) && generation === detailGeneration) {
               inputEl.dataset.savedTitle = next
+              if (toolbarTitle?.textContent) toolbarTitle.textContent = next
             }
           }, { signal: __signal });
           tdTitleInput.addEventListener("input", resizeTitle, { signal: __signal })
@@ -2366,38 +2427,30 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
           ?.addEventListener("change", (e) =>
             saveTaskField("color", (e.target as HTMLInputElement).value),
           { signal: __signal });
-        document
-          .getElementById("td-due-date")
-          ?.addEventListener("change", (e) =>
-            saveTaskField("due_date", (e.target as HTMLInputElement).value || null),
-          { signal: __signal });
+        dueInput.addEventListener("change", () => {
+          syncDueNote()
+          void saveTaskField("due_date", parseEventInputForSave(dueInput, dueInput.type === "date", floatingDue))
+        }, { signal: __signal })
         function saveEventWindow(): void {
-          const allDay = Boolean((byId("td-event-all-day") as HTMLInputElement | null)?.checked)
-          const startInput = byId("td-start-date") as HTMLInputElement | null
-          const endInput = byId("td-end-date") as HTMLInputElement | null
+          const allDay = allDayEl.checked
           const errEl = byId("td-event-date-error")
-          const startIso = parseEventInputForSave(startInput?.value ?? "", allDay)
-          const endIso = parseEventInputForSave(endInput?.value ?? "", allDay)
+          const startIso = parseEventInputForSave(startInput, allDay)
+          const endIso = parseEventInputForSave(endInput, allDay)
+          const zone = resolveTimezone(window.mSettings?.timezone)
           const invalid = Boolean(
-            startIso && endIso && (allDay ? endIso < startIso : new Date(endIso) <= new Date(startIso)),
+            startIso && endIso && (startIso.length === 10 || endIso.length === 10
+              ? validateScheduleWindow(startIso, endIso)
+              : calendarStartInstant(endIso, zone) <= calendarStartInstant(startIso, zone)),
           )
           errEl?.toggleAttribute("hidden", !invalid)
           if (invalid) return
           void saveTaskFields({ start_date: startIso, end_date: endIso })
         }
-        document
-          .getElementById("td-event-all-day")
-          ?.addEventListener("change", (e) => {
-            const allDay = (e.target as HTMLInputElement).checked
-            syncEventInputsType(allDay)
-            saveEventWindow()
-          }, { signal: __signal });
-        document
-          .getElementById("td-start-date")
-          ?.addEventListener("change", saveEventWindow, { signal: __signal });
-        document
-          .getElementById("td-end-date")
-          ?.addEventListener("change", saveEventWindow, { signal: __signal });
+        allDayEl.addEventListener("change", () => {
+          syncEventInputsType(allDayEl.checked)
+          saveEventWindow()
+        }, { signal: __signal })
+        for (const input of [startInput, endInput]) input.addEventListener("change", saveEventWindow, { signal: __signal })
         document
           .getElementById("td-event-location")
           ?.addEventListener("change", (e) => {
@@ -2414,14 +2467,71 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
           { signal: __signal });
 
         // ───── Labels + Subtasks (extracted) ─────
+        async function calendarTaskVersion(taskId: string): Promise<number | null> {
+          const signal = _modalAbortController?.signal
+          if (!signal || !canEditCurrentTask(taskId, signal)) return null
+          await flushPendingCustomFieldsSave?.()
+          const checklist = pendingChecklistSave(taskId)
+          if (checklist && !await checklist) return null
+          // A second field can queue a write while the first one is in flight.
+          while (!signal.aborted && taskSaveQueues.has(taskId)) await taskSaveQueues.get(taskId)
+          const location = cfApi.getStructuredField("location")
+          if (!canEditCurrentTask(taskId, signal) || taskSaveConflict || failedTaskFields.size ||
+              !byId("td-event-date-error")?.hidden || hasChecklistTextDraft?.() ||
+              byId("td-checklist-recover")?.hidden === false ||
+              byId<HTMLInputElement>("td-event-location")?.value.trim() !== (typeof location === "string" ? location.trim() : "")) return null
+          for (const input of [dueInput, startInput, endInput]) {
+            if (!input.validity.valid || input.nextElementSibling?.querySelector(".idp-text-input:invalid")) return null
+          }
+          if (!descEditContainer?.classList.contains("hidden")) {
+            descEditor?.flushToTextarea()
+            if (tdDescription.value !== _descOriginalValue) return null
+          }
+          return currentTaskVersion
+        }
+
         const labelsApi = initLabelsAndSubtasks({
+          calendarTaskVersion,
           saveTD: saveTaskField,
           getCurrentTaskId: () => currentTaskId,
           openTaskDetail,
           signal: __signal,
         })
         const addLabelChip = labelsApi.addLabelChip
-
+        const repeatPicker = enhanceRecurrenceSelect(repeat, {
+          getDialogSignal: () => _modalAbortController?.signal,
+          getAnchorDate: () => effectiveTaskScheduledDate({
+            task_kind: currentTaskKind,
+            due_date: parseEventInputForSave(dueInput, dueInput.type === "date", floatingDue),
+            start_date: parseEventInputForSave(startInput, allDayEl.checked),
+            end_date: parseEventInputForSave(endInput, allDayEl.checked),
+          }),
+          signal: __signal,
+        })
+        for (const field of [dueInput, startInput, endInput, allDayEl, byId("td-task-kind")]) {
+          field?.addEventListener("change", repeatPicker.refreshPresets, { signal: __signal })
+        }
+        async function saveRepeat(event: Event) {
+          const field = event.target === repeat ? "recurrence_rule" : "recurrence_anchor"
+          const input = field === "recurrence_rule" ? repeat : repeatAnchor
+          if (input.disabled) return
+          const generation = detailGeneration
+          const next = input.value
+          savingRepeat = generation
+          syncTaskActionControls()
+          const saved = await saveTaskField(field, next || null)
+          if (generation !== detailGeneration) return
+          if (field === "recurrence_rule") {
+            if (saved) savedRule = next
+            else repeatPicker.syncValue(savedRule)
+          } else if (saved) savedAnchor = next
+          else repeatAnchor.value = savedAnchor
+          if (!saved && !taskSaveConflict) failedTaskFields.delete(field)
+          savingRepeat = -1
+          syncTaskActionControls()
+        }
+        repeat.addEventListener("change", saveRepeat, { signal: __signal })
+        repeatAnchor.addEventListener("change", saveRepeat, { signal: __signal })
 
         // ───── Custom Fields (extracted) ─────
         const cfApi = initCustomFields({
@@ -2712,7 +2822,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
             }
           }, { signal: __signal });
 
-        function canComment(taskId: string, signal: AbortSignal) {
+        function canEditCurrentTask(taskId: string, signal: AbortSignal) {
           return !signal.aborted && taskLoaded && !boardWithheld && currentTaskId === taskId && currentTaskActions.has("edit")
         }
 
@@ -2722,7 +2832,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
           const ticketKey = currentTicketKey
           const signal = _modalAbortController?.signal
           const draft = commentInput?.value
-          if (!taskId || !signal || !canComment(taskId, signal) || !commentInput || !draft?.trim()) return
+          if (!taskId || !signal || !canEditCurrentTask(taskId, signal) || !commentInput || !draft?.trim()) return
 
           closeTaskReferences()
           postingComment = signal

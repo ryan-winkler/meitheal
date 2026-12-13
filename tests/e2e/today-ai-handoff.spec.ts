@@ -324,3 +324,41 @@ test("closing task detail aborts a pending handoff before it can copy or show a 
   await expect(page.getByRole("alertdialog", { name: "Use an external provider" })).toHaveCount(0)
   await expect(page.locator("#td-ai-response")).toHaveCount(0)
 })
+
+test("Today and Assist read this Board's calendar while the external fallback omits its details", async ({ page }) => {
+  const sources: string[] = []
+  const start = new Date().toISOString()
+  const end = new Date(Date.parse(start) + 60_000).toISOString()
+  const events = [{ summary: "Private dental appointment", start, end, description: "Secret notes", location: "Private clinic" }]
+  await page.route(snapshot, route => route.fulfill({ json: settings("custom", true, "https://assistant.example/chat") }))
+  await page.route("**/api/ha/calendars?configured=1", route => route.fulfill({ json: { entities: ["calendar.family"] } }))
+  await page.route("**/api/ha/events?*", route => {
+    sources.push(route.request().headers()["x-meitheal-board-id"] ?? "")
+    return route.fulfill({ json: { events } })
+  })
+  let prompt = ""
+  await page.route("**/api/ha/assist", route => {
+    prompt = route.request().postDataJSON().text
+    return route.fulfill({ status: 503, json: {} })
+  })
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text: string) => {
+      document.documentElement.dataset.clipboardAttempt = text
+    } } })
+  })
+  await page.goto("/today")
+  await expect(page.locator("#calendar-events-list")).toContainText(events[0]!.summary)
+  await row(page).click()
+  await page.locator("#td-ask-ai").click()
+  const dialog = page.getByRole("alertdialog", { name: "Use an external provider" })
+  await expect(dialog).toContainText("routines and principles")
+  await expect(dialog).not.toContainText(/calendar|busy times/i)
+  await dialog.getByRole("button", { name: "Copy prompt", exact: true }).click()
+  expect(sources).toEqual(["household", "household"])
+  expect(prompt).toContain(start + " to " + end)
+  expect(prompt).not.toMatch(/Private dental|Secret notes|Private clinic|calendar.family/)
+  const copied = await page.locator("html").getAttribute("data-clipboard-attempt")
+  expect(copied).toContain("Today provider privacy fixture")
+  expect(copied).not.toContain(start)
+  expect(copied).not.toMatch(/Busy times|Private dental|Secret notes|Private clinic|calendar.family/)
+})

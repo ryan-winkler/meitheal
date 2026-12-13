@@ -31,6 +31,16 @@ writeFileSync(
   JSON.stringify({ version: MEITHEAL_VERSION, generatedAt: new Date().toISOString() })
 );
 
+// The layout and sidebar already load these modules together. Share four
+// browser chunks to avoid a separate request and repeated imports for each
+// helper. Keep optional features and dynamic entry points outside the groups.
+const sharedBrowserGroups = [
+  { name: "shell", test: /\/src\/lib\/(?:page-lifecycle|page-shell-links|client-logger|ingress-navigation|ingress-state-persistence|workspace-preferences|safe-fetch|safe-html|dom-helpers|browser-uuid)\.ts$/ },
+  { name: "work", test: /\/src\/lib\/(?:task-api|task-api-client|task-page-url|task-detail-handoff)\.ts$/ },
+  { name: "dialogs", test: /\/src\/lib\/(?:dialog-overlay|focus-trap|layout-shortcuts-controller|single-key-shortcuts)\.ts$/ },
+  { name: "icons", test: /\/src\/(?:generated\/icon-registry|lib\/tabler-svg)\.ts$/ },
+];
+
 // A dynamic import runs after its host and all static imports have loaded.
 // Vite handles CSS separately. Keep the original order of all other preloads.
 const staticImports = new Map()
@@ -131,7 +141,13 @@ export default defineConfig({
         // Astro sets modulePreload when it creates the Vite environments.
         // Merge with that policy after creation and only for the browser.
         configEnvironment(name) {
-          if (name === "client") return { build: { modulePreload: { resolveDependencies: resolvePreloads } } }
+          if (name !== "client") return
+          return {
+            build: {
+              modulePreload: { resolveDependencies: resolvePreloads },
+              rolldownOptions: { output: { codeSplitting: { groups: sharedBrowserGroups } } },
+            },
+          }
         },
         generateBundle: {
           order: "pre",
