@@ -12,8 +12,11 @@
  */
 import Layout from "../layouts/Layout.astro"
 import Icon from "../components/ui/Icon.astro"
+import { scopeBoardAccess } from "@domains/tasks"
 import { boardScopeResponse } from "@lib/board-http"
+import { readBoardPagePlacement } from "@lib/board-page-placement"
 import { resolveBoardRequestScope } from "@lib/board-request-context"
+import { boardContextHref } from "@lib/board-workspace"
 import { PWA_TASK_SHORTCUT_KINDS, resolvePwaTaskKind } from "@lib/pwa-manifest-builder"
 import { SHOPPING_CATEGORIES } from "@lib/pwa-capture-builder"
 
@@ -40,16 +43,23 @@ const scopeRes = await resolveBoardRequestScope(Astro, {
 })
 if (!scopeRes.ok) return boardScopeResponse(scopeRes.errorCode)
 const defaultBoardId = scopeRes.scope.boardId
+const board = scopeBoardAccess(scopeRes.scope)
+const selection = await readBoardPagePlacement(scopeRes.scope, Astro.url)
+if (!selection.ok) return boardScopeResponse(selection.errorCode)
+const destination = { boardId: defaultBoardId, area: selection.area?.id, project: selection.project?.id }
+const boardHref = boardContextHref({ ...destination, boardId: board.ticketPrefix }, "/tasks")
+const destinationName = [board.name, selection.area?.name, selection.project?.name].filter(Boolean).join(" › ")
 
 const isShopping = activeSpec.kind === "shopping_item"
 const isChecklist = activeSpec.kind === "checklist"
+const isEvent = activeSpec.kind === "calendar_event"
 ---
 
 <Layout
   title={`${activeSpec.label} — Meitheal`}
   description={activeSpec.description}
   manifestHref={manifestHref}
-  workNavigation={{ scope: scopeRes.scope }}
+  workNavigation={{ scope: scopeRes.scope, placement: selection }}
 >
   <Fragment slot="page-title">
     <span class="new-pwa-page-title">
@@ -65,7 +75,7 @@ const isChecklist = activeSpec.kind === "checklist"
           <img src="/icon-192.png" alt="Meitheal" width="40" height="40" decoding="async" class="new-pwa-card__app-icon" />
           <div>
             <h1 id="new-pwa-heading" class="new-pwa-card__title">{activeSpec.name}</h1>
-            <p class="new-pwa-card__subtitle">{activeSpec.description}</p>
+            <p class="new-pwa-card__subtitle">Adding to {destinationName}</p>
           </div>
         </div>
       </header>
@@ -73,7 +83,7 @@ const isChecklist = activeSpec.kind === "checklist"
       <nav class="new-pwa-kind-tabs" aria-label="Choose task type to capture or save as shortcut">
         {PWA_TASK_SHORTCUT_KINDS.map((spec) => (
           <a
-            href={`/new?kind=${encodeURIComponent(spec.kind)}`}
+            href={boardContextHref(destination, spec.kind === "routine" ? "/routines?new=1" : `/new?kind=${spec.kind}`)}
             class:list={["new-pwa-kind-pill", spec.kind === activeSpec.kind && "is-active"]}
             aria-current={spec.kind === activeSpec.kind ? "page" : undefined}
           >
@@ -88,6 +98,8 @@ const isChecklist = activeSpec.kind === "checklist"
         class="new-pwa-form"
         data-kind={activeSpec.kind}
         data-board-id={defaultBoardId}
+        data-area-id={destination.area}
+        data-project-id={destination.project}
       >
         <div class="new-pwa-field">
           <label for="new-pwa-title" class="new-pwa-label">
@@ -203,6 +215,20 @@ const isChecklist = activeSpec.kind === "checklist"
           >{initialNotes}</textarea>
         </div>
 
+        {isEvent && (
+          <div class="new-pwa-row">
+            <div class="new-pwa-field">
+              <label for="new-pwa-start" class="new-pwa-label">Starts</label>
+              <input id="new-pwa-start" name="start_date" type="datetime-local" data-native-date="true" class="new-pwa-input" required />
+            </div>
+            <div class="new-pwa-field">
+              <label for="new-pwa-end" class="new-pwa-label">Ends (optional)</label>
+              <input id="new-pwa-end" name="end_date" type="datetime-local" data-native-date="true" class="new-pwa-input" aria-describedby="new-pwa-date-error" />
+              <span role="alert" id="new-pwa-date-error" hidden>End must be after start.</span>
+            </div>
+          </div>
+        )}
+
         <div class="new-pwa-row">
           <div class="new-pwa-field">
             <label for="new-pwa-priority" class="new-pwa-label">Priority</label>
@@ -215,18 +241,18 @@ const isChecklist = activeSpec.kind === "checklist"
             </select>
           </div>
 
-          <div class="new-pwa-field">
+          {!isEvent && <div class="new-pwa-field">
             <label for="new-pwa-due" class="new-pwa-label">Due date</label>
             <input id="new-pwa-due" name="due_date" type="date" class="new-pwa-input" />
-          </div>
+          </div>}
         </div>
 
         <div class="new-pwa-actions">
           <button type="submit" id="new-pwa-submit" class="btn btn-primary">
             <Icon name="plus" size={16} sprite={true} />
-            <span>Create {activeSpec.label}</span>
+            <span>{activeSpec.kind === "standard_action" ? "Create task" : `Create ${activeSpec.label.toLowerCase()}`}</span>
           </button>
-          <a href="/tasks" class="btn btn-ghost">Back to Tasks</a>
+          <a href={boardHref} class="btn btn-ghost">Back to {board.name}</a>
         </div>
 
         <div id="new-pwa-feedback" class="new-pwa-feedback" role="status" aria-live="polite" hidden></div>
@@ -269,7 +295,8 @@ const isChecklist = activeSpec.kind === "checklist"
   .new-pwa-card {
     display: flex;
     flex-direction: column;
-    gap: 18px;
+    gap: 20px;
+    overflow-wrap: anywhere;
     padding: 20px;
     border-radius: var(--radius-lg, 14px);
     border: 1px solid var(--border);
@@ -338,6 +365,7 @@ const isChecklist = activeSpec.kind === "checklist"
     gap: 14px;
   }
   .new-pwa-field {
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -352,6 +380,8 @@ const isChecklist = activeSpec.kind === "checklist"
   .new-pwa-input,
   .new-pwa-textarea,
   .new-pwa-select {
+    min-width: 0;
+    min-height: 44px;
     width: 100%;
     box-sizing: border-box;
     padding: 9px 12px;
@@ -631,6 +661,7 @@ const isChecklist = activeSpec.kind === "checklist"
 </style>
 
 <script>
+  import { confirmDialog } from "@lib/confirm-dialog"
   import { consumePwaInstallPrompt } from "@lib/layout-pwa-controller"
   import { pageLifecycle } from "@lib/page-lifecycle"
   import { currentOfflinePartition, enqueueSyncOp } from "@domains/offline/offline-store"
@@ -638,6 +669,7 @@ const isChecklist = activeSpec.kind === "checklist"
   import { browserUuid } from "@lib/browser-uuid"
   import { countOfflineMutations, OFFLINE_QUEUE_EVENT } from "@lib/pwa-offline-sync"
   import { currentTaskApiContext, taskApiHeaders } from "@lib/task-api"
+  import { buildTaskPermalink } from "@lib/task-detail-handoff"
   import {
     buildQuickCapturePayload,
     SHOPPING_CATEGORIES,
@@ -656,6 +688,18 @@ const isChecklist = activeSpec.kind === "checklist"
     const notesInput = document.getElementById("new-pwa-notes") as HTMLTextAreaElement | null
     const priorityInput = document.getElementById("new-pwa-priority") as HTMLSelectElement | null
     const dueInput = document.getElementById("new-pwa-due") as HTMLInputElement | null
+
+    const start = form.querySelector<HTMLInputElement>("#new-pwa-start")
+    const end = form.querySelector<HTMLInputElement>("#new-pwa-end")
+    const dateError = document.getElementById("new-pwa-date-error")
+    function validEventRange() {
+      if (!start || !end || !dateError) return true
+      const invalid = end.valueAsNumber <= start.valueAsNumber
+      end.setAttribute("aria-invalid", String(invalid))
+      dateError.hidden = !invalid
+      return !invalid
+    }
+    for (const field of [start, end]) field?.addEventListener("input", validEventRange, { signal })
 
     // Interactive Shopping List state
     const shoppingItems: QuickShoppingItem[] = []
@@ -829,8 +873,36 @@ const isChecklist = activeSpec.kind === "checklist"
       }
     }, { signal })
 
+    for (const link of document.querySelectorAll<HTMLAnchorElement>(".new-pwa-kind-tabs a, .new-pwa-actions a")) {
+      link.addEventListener("click", async event => {
+        if (event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+        if (link.hasAttribute("aria-current") || submitBtn?.disabled) {
+          event.preventDefault()
+          return
+        }
+        if (!titleInput?.value && !notesInput?.value && !dueInput?.value && !start?.value && !end?.value &&
+          !shoppingItems.length && !checklistSteps.length && !shopNameInput?.value && !checkInput?.value) return
+        event.preventDefault()
+        const leave = await confirmDialog({
+          title: "Discard this entry?",
+          message: "Leaving this form clears your changes.",
+          confirmText: "Discard entry",
+          cancelText: "Keep editing",
+          variant: "danger",
+          signal,
+        })
+        if (leave && !signal.aborted) location.assign(link.href)
+      }, { signal })
+    }
+
+    let pending: { payload: string, id: string } | undefined
     form.addEventListener("submit", async (e) => {
       e.preventDefault()
+      if (submitBtn?.disabled) return
+      if (!validEventRange()) {
+        end?.focus()
+        return
+      }
       // Capture any un-submitted item/step sitting in the inline composer
       if (kind === "shopping_item" && shopNameInput?.value.trim()) addShoppingItem()
       if (kind === "checklist" && checkInput?.value.trim()) addChecklistStep()
@@ -849,12 +921,18 @@ const isChecklist = activeSpec.kind === "checklist"
         feedback.className = "new-pwa-feedback"
       }
 
+      const stepCount = checklistSteps.length
+      const itemCount = shoppingItems.length
       const resetFormAfterCapture = () => {
+        pending = undefined
+        if (signal.aborted || serialize() !== serializedPayload) return
         if (titleInput) {
           titleInput.value = ""
           titleInput.focus()
         }
         if (notesInput) notesInput.value = ""
+        if (start) start.value = ""
+        if (end) end.value = ""
         if (shoppingItems.length > 0) {
           shoppingItems.length = 0
           renderShoppingList()
@@ -865,20 +943,27 @@ const isChecklist = activeSpec.kind === "checklist"
         }
       }
 
-      const payload = buildQuickCapturePayload({
-        title,
-        kind,
-        description: notesInput?.value,
-        priority: priorityInput?.value || "medium",
-        dueDate: dueInput?.value,
-        shoppingItems,
-        checklistSteps,
+      const serialize = () => JSON.stringify({
+        ...buildQuickCapturePayload({
+          title: titleInput?.value ?? "",
+          kind,
+          description: notesInput?.value,
+          priority: priorityInput?.value || "medium",
+          dueDate: dueInput?.value,
+          shoppingItems,
+          checklistSteps,
+        }),
+        start_date: start?.value || undefined,
+        end_date: end?.value || undefined,
+        area_id: form.dataset.areaId,
+        project_id: form.dataset.projectId,
       })
-      const serializedPayload = JSON.stringify(payload)
+      const serializedPayload = serialize()
       const boardId = form.dataset.boardId?.trim() || undefined
       const taskContext = currentTaskApiContext()
       const partition = currentOfflinePartition()
-      const attemptId = browserUuid()
+      if (pending?.payload !== serializedPayload) pending = { payload: serializedPayload, id: browserUuid() }
+      const attemptId = pending.id
 
       const queueForOffline = async () => {
         if (!partition || partition.boardId !== boardId) throw new Error("Open the original Board before saving offline.")
@@ -931,27 +1016,27 @@ const isChecklist = activeSpec.kind === "checklist"
           throw new Error(typeof data?.error === "string" ? data.error : "Could not create item.")
         }
 
-        // POST /api/tasks returns a flat task object { id, ticket_key, title, ... }
+        if (typeof data?.id !== "string" || !data.id.trim() || (data.board_id != null && data.board_id !== boardId)) {
+          throw new Error("Could not confirm the save. Check the Board before trying again.")
+        }
         const ticketKey = typeof data?.ticket_key === "string" ? data.ticket_key : ""
         if (feedback) {
           feedback.textContent = ""
           const msg = document.createElement("span")
-          const itemSummary = kind === "shopping_item" && shoppingItems.length > 0
-            ? ` (${shoppingItems.length} ${shoppingItems.length === 1 ? "item" : "items"})`
-            : kind === "checklist" && checklistSteps.length > 0
-              ? ` (${checklistSteps.length} ${checklistSteps.length === 1 ? "step" : "steps"})`
+          const itemSummary = itemCount
+            ? ` (${itemCount} ${itemCount === 1 ? "item" : "items"})`
+            : stepCount
+              ? ` (${stepCount} ${stepCount === 1 ? "step" : "steps"})`
               : ""
           msg.textContent = ticketKey
             ? `Created ${ticketKey}: ${title}${itemSummary}`
             : `Created: ${title}${itemSummary}`
           feedback.appendChild(msg)
-          if (ticketKey) {
-            const link = document.createElement("a")
-            link.href = `/tickets/${encodeURIComponent(ticketKey)}`
-            link.className = "btn btn-secondary btn-sm"
-            link.textContent = `Open ${ticketKey}`
-            feedback.appendChild(link)
-          }
+          const link = document.createElement("a")
+          link.href = buildTaskPermalink(data)
+          link.className = "btn btn-secondary btn-sm"
+          link.textContent = `Open ${ticketKey || "task"}`
+          feedback.appendChild(link)
           feedback.className = "new-pwa-feedback new-pwa-feedback--ok"
           feedback.hidden = false
         }

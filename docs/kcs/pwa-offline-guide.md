@@ -14,6 +14,10 @@ Open a task shortcut while connected to establish its Board context. In browsers
 
 Home Assistant ingress can open a shortcut directly in the browser. The form establishes the current Board and account before submission and requires current write permission when it saves.
 
+Check **Adding to** before entering a title. The destination shows the Board and any selected Area or Project. Choose the task type first. Switching types opens a fresh form in that destination. If you have entered text or steps, choose **Keep editing** to stay or **Discard entry** to leave. **Back to** returns to the selected Board. After a confirmed save, choose **Open** to see the ticket in the same Home Assistant session.
+
+If the form cannot confirm a save, check the Board first. Retrying the unchanged entry in the same open form reuses the original request. Editing the entry or reloading the page can start a different request.
+
 ## Pending changes
 
 A pending operation keeps its original Board, actor, placement and retry identity. Reconnect using the same account and Board. Do not create another task just because the response was lost.
@@ -47,5 +51,9 @@ Consuming an install prompt immediately clears the shared prompt and hides both 
 When an updated Service Worker waits to activate, `#toast-container` shows a persistent update prompt (`#sw-update-btn`), and **Settings → App & Companion** exposes **Update & reload** (`#pwa-update-settings-btn`) and **Force App Update** (`#pwa-force-update-btn`). Clicking any of those controls sets `aria-disabled="true"` and `aria-busy="true"`, announces status via `#sync-announcer` (`announceStatus()`), and clears state on failure or timeout so the user can retry. If activation completes elsewhere (`update-activated`), the persistent toast and idle Settings update prompt clear automatically. See [Toast Notifications Reference](toast-notifications.md) for banner suppression and Top-Layer stacking rules.
 
 ## Verification
+
+Choose **New Event**, set **Starts**, and enter an optional **Ends** time. An end at or before the start keeps the form open. After saving, check the date on the Board calendar.
+
+Open a task shortcut for a Project on a named Board. Switch to **Checklist**, enter a title and one step, then save. Confirm the new ticket opens in the same Home Assistant panel and belongs to the selected Project. On a disposable installation, run `pwa-board-capture.spec.ts` to check the same flow after a missing confirmation.
 
 Test an account switch during an IndexedDB read, a Board switch during capture, offline receipt checks, permission revocation and replay of an unchanged attempt. After building the exact candidate, run the worker cache-policy and offline-context browser suites. A source-worker check does not qualify the minified package or the installed Home Assistant ingress/PWA scope.
