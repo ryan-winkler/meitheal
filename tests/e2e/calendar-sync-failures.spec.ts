@@ -210,6 +210,54 @@ test("stale reconciliation failure reports partial committed imports through bot
   expect((await getCalendarSyncStatus(fixture.scope)).lastSyncError).toBeNull()
 })
 
+test("HA checks the destination limit before saving and reports older over-limit selections", async ({ environment: { db } }) => {
+  const { currentBoardScope } = await import("../helpers/current-board-scope")
+  const { refreshHACalendars } = await import("../../apps/web/src/domains/calendar")
+  const entities = [entity]
+  for (let i = 0; i < 10; i++) {
+    const sourceId = "calendar.room_" + i
+    await integrationFixture({ integration: "calendar", sourceId, purpose: "calendar.sync" })
+    entities.push(sourceId)
+  }
+  const command = (body: object) => integrationRoute(manualSync, "/api/integrations/calendar/sync?board_id=household", body)
+  const configure = (ids: string[], interval_ms = 0) => command({
+    action: "configure", entities: ids, interval_ms, sync_modes: {}, sync_mode: "import",
+    manual_push: false, write_back: false, write_ticket_details: false,
+  })
+  const approved = entities.slice(0, 10)
+  expect((await configure(approved, 1000)).status).toBe(400)
+  expect((await configure(approved)).status).toBe(200)
+  const before = await db.execute("SELECT value FROM settings WHERE key IN ('calendar_entities','work-destinations') ORDER BY key")
+  const overLimit = await configure(entities)
+  expect(overLimit.status).toBe(400)
+  expect((await overLimit.json()).error).toContain("10")
+  expect((await db.execute("SELECT value FROM settings WHERE key IN ('calendar_entities','work-destinations') ORDER BY key")).rows).toEqual(before.rows)
+  expect((await command({ action: "enable", entity_id: entities[10], interval_ms: 0 })).status).toBe(409)
+  expect(getCalendarSyncConfigs().map(item => item.entityId)).toEqual(approved)
+  // Older versions saved selections that exceeded the runtime limit.
+  await db.execute({ sql: "UPDATE settings SET value=? WHERE key='calendar_entities'", args: [JSON.stringify(entities)] })
+  await refreshHACalendars()
+  expect(await getCalendarSyncStatus(await currentBoardScope(db, "household"))).toMatchObject({ capacityReached: true, entityCount: 10 })
+  expect((await configure(entities.slice(1))).status).toBe(200)
+  expect(await getCalendarSyncStatus(await currentBoardScope(db, "household"))).toMatchObject({ capacityReached: false, entityCount: 10 })
+  expect(getCalendarSyncConfigs().map(item => item.entityId)).toContain("calendar.room_9")
+})
+
+test("HA disable intersects entity_id with entities and accepts a list alone", async ({ environment: {} }) => {
+  const second = "calendar.kitchen"
+  await integrationFixture({ integration: "calendar", sourceId: second, purpose: "calendar.sync" })
+  const entities = [entity, second]
+  const command = (body: object) => integrationRoute(manualSync, "/api/integrations/calendar/sync?board_id=household", body)
+  expect((await command({ action: "configure", entities, interval_ms: 0, sync_modes: {}, sync_mode: "import",
+    manual_push: false, write_back: false, write_ticket_details: false })).status).toBe(200)
+  expect((await command({ action: "disable", entity_id: entity, entities: [second] })).status).toBe(404)
+  expect(getCalendarSyncConfigs()).toHaveLength(2)
+  expect((await command({ action: "disable", entity_id: entity, entities })).status).toBe(200)
+  expect(getCalendarSyncConfigs().map(item => item.entityId)).toEqual([second])
+  expect((await command({ action: "disable", entities: [second] })).status).toBe(200)
+  expect(getCalendarSyncConfigs()).toHaveLength(0)
+})
+
 test("enable validates mode without coercion and preserves saved ticket privacy", async ({ environment: { db } }) => {
   const enable = (mode: unknown, extra = {}) => integrationRoute(manualSync, "/api/integrations/calendar/sync?board_id=household", {
     action: "enable", binding_id: fixture.binding.id, sync_mode: mode, interval_ms: 0, ...extra,

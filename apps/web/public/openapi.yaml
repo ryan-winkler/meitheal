@@ -9053,8 +9053,10 @@ paths:
         - Integrations
       summary: Sync approved calendars on the current Board
       description: Manual sync requires Board management access. Administrator settings can configure Home Assistant sources
-        or discover, enable and pause a CalDAV selection on an approved Board destination. Enabling CalDAV requires the
-        current binding, generation, discovered collection IDs and interval. Zero selects manual imports.
+        or discover, enable and pause a CalDAV selection on an approved Board destination. Up to ten Home Assistant
+        destinations can be active across Boards. Discovery omits unsupported CalDAV paths and returns their count in
+        unsupportedCollections. Enabling CalDAV requires the current binding, generation, distinct discovered collection
+        IDs and interval. Zero selects manual imports.
       requestBody:
         content:
           application/json:
@@ -9083,9 +9085,15 @@ paths:
                   type: string
                 interval_ms:
                   type: integer
-                  minimum: 0
+                  oneOf:
+                    - const: 0
+                    - minimum: 60000
+                      maximum: 2147483647
                 collections:
                   type: array
+                  minItems: 1
+                  maxItems: 100
+                  uniqueItems: true
                   items:
                     type: string
                 sync_mode:
@@ -9108,8 +9116,10 @@ paths:
       responses:
         "200":
           description: Registration, discovery or sync result
+        "400":
+          description: Invalid selection, interval or calendar limit
         "409":
-          description: Approval changed
+          description: Approval changed or capacity reached
         "502":
           description: Provider unavailable or partial import
   /api/integrations/calendar/push:

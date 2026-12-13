@@ -177,6 +177,7 @@ const SYNC_TIMEOUT_MS = 30_000
 
 /** Map of entityId → sync state for multi-calendar support */
 const activeSyncs = new Map<string, EntitySyncState>()
+const waitingForCapacity = new Map<string, number>()
 
 // Cached persistence refs — avoids repeated dynamic imports in hot sync path
 let _storeModule: typeof import("@domains/tasks") | null = null
@@ -275,6 +276,9 @@ export async function startMultiCalendarSync(configs: CalendarSyncConfig[], opti
     })
   }
 
+  waitingForCapacity.clear()
+  for (const config of enabled.slice(MAX_HA_CALENDAR_BINDINGS))
+    waitingForCapacity.set(config.bindingId, config.generation)
   const capped = enabled.slice(0, MAX_HA_CALENDAR_BINDINGS)
   for (const id of activeSyncs.keys()) {
     if (!capped.some(config => config.bindingId === id)) stopSingleEntitySync(id)
@@ -337,6 +341,9 @@ export async function startCalendarSync(
   )
     throw new Error("Calendar approval is unavailable")
   const existing = activeSyncs.get(config.bindingId)
+  if (config.syncEnabled && !existing && activeSyncs.size >= MAX_HA_CALENDAR_BINDINGS)
+    throw new Error("Home Assistant calendar capacity reached")
+  waitingForCapacity.delete(config.bindingId)
   if (existing) stopSingleEntitySync(config.bindingId)
   if (!config.syncEnabled) return
   startSingleEntitySync(config, false)
@@ -2288,6 +2295,9 @@ function stopSingleEntitySync(entityId: string): void {
  * Stop all calendar syncs and clean up.
  */
 export function stopCalendarSync(bindingId?: string, generation?: number): void {
+  if (!bindingId) waitingForCapacity.clear()
+  else if (generation === undefined || waitingForCapacity.get(bindingId) === generation)
+    waitingForCapacity.delete(bindingId)
   // Copy keys to array first — stopSingleEntitySync deletes from the map,
   // so iterating the map directly risks ConcurrentModificationError
   const entityIds = Array.from(activeSyncs.keys())
@@ -2387,6 +2397,9 @@ export async function getCalendarSyncStatus(scope?: BoardScope) {
 
   return {
     active: scope ? entities.length > 0 : haActive || caldavSyncStates.size > 0,
+    capacityReached: configuration?.bindings.some(binding => binding.enabled &&
+      (!scope || binding.destination.boardId === scope.boardId) &&
+      waitingForCapacity.get(binding.id) === binding.generation) ?? false,
     entities,
     entityCount: entities.length,
     entityId: first?.entityId ?? null,

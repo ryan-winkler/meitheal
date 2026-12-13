@@ -23,8 +23,7 @@ import { closeSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, unli
 import { homedir } from "node:os"
 import path from "node:path"
 import type { APIRoute } from "astro"
-import { testConnection, validateCalDAVUrl } from "@domains/calendar/caldav-client"
-import { stopCalDAVSync } from "@domains/calendar"
+import { readCalDAVProfile, stopCalDAVSync, testConnection, validateCalDAVUrl } from "@domains/calendar"
 import { ensureSchema, getLocalDataDirectory, getPersistenceClient, SettingsRepository, saveWorkIntegrationSettings } from "@domains/tasks"
 import { logApiError, logApiWarn } from "../../../../lib/api-logger"
 import { requireSystemSettingsAdmin } from "../../../../lib/settings-security"
@@ -221,13 +220,12 @@ export const GET: APIRoute = async ({ locals, request }) => {
     const repo = new SettingsRepository(getPersistenceClient())
     await repo.ensureSettingsTable()
 
-    const settings = await repo.getByKeys([...CALDAV_KEYS])
-
+    const profile = await readCalDAVProfile()
     return new Response(JSON.stringify({
       ok: true,
-      configured: !!(settings.caldav_url && settings.caldav_username && settings.caldav_password_enc),
-      url: (settings.caldav_url as string) || null,
-      username: (settings.caldav_username as string) || null,
+      configured: profile !== null,
+      url: profile?.url ?? null,
+      username: profile?.username ?? null,
     }), { status: 200, headers: { "Content-Type": "application/json", "Cache-Control": "private, no-store" } })
   } catch (err) {
     logApiError("caldav-credentials", "GET failed", err)

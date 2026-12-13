@@ -2936,7 +2936,7 @@
     },
     {
       "name": "syncCalendar",
-      "description": "Manual sync requires Board management access. Administrator settings can configure Home Assistant sources or discover, enable and pause a CalDAV selection on an approved Board destination. Enabling CalDAV requires the current binding, generation, discovered collection IDs and interval. Zero selects manual imports.",
+      "description": "Manual sync requires Board management access. Administrator settings can configure Home Assistant sources or discover, enable and pause a CalDAV selection on an approved Board destination. Up to ten Home Assistant destinations can be active across Boards. Discovery omits unsupported CalDAV paths and returns their count in unsupportedCollections. Enabling CalDAV requires the current binding, generation, distinct discovered collection IDs and interval. Zero selects manual imports.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2969,10 +2969,21 @@
           },
           "interval_ms": {
             "type": "integer",
-            "minimum": 0
+            "oneOf": [
+              {
+                "const": 0
+              },
+              {
+                "minimum": 60000,
+                "maximum": 2147483647
+              }
+            ]
           },
           "collections": {
             "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "uniqueItems": true,
             "items": {
               "type": "string"
             }

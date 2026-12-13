@@ -239,6 +239,12 @@ Use this after changing the Calendar shell, `calendar-controller.ts`, or route-s
 4. Confirm clicking a month cell opens the day drawer.
 5. Confirm `Add Task` from the day drawer opens the shared task modal.
 
+### Check calendar selection limits
+
+Use a disposable installation. Run the calendar and CalDAV sync failure specs against the local fixtures. Save ten approved Home Assistant destinations. Try an eleventh and verify HTTP 400 with the original settings intact. For an older selection above the limit, check `capacityReached` on the affected Board and reduce the selection.
+
+Disable Groups and Projects. A whole-Board CalDAV destination should still appear. Check `approvedIntervalMs` on that destination even when the job has stopped. Zero means manual approval. A null value means no current approval. Discovery reports the number of skipped paths in `unsupportedCollections`. Confirm that an unsupported path and a repeated collection ID cannot become approved.
+
 ### Verify calendar startup and destination access
 
 Use a disposable Board and a synthetic CalDAV profile. Run the [calendar setup](calendar-shell-guide.md#import-a-calendar-with-or-without-home-assistant) first on standalone without Home Assistant, then with the HA socket unavailable, and finally through HA ingress.

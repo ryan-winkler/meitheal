@@ -1,5 +1,5 @@
 import type { APIRoute } from "astro"
-import { HierarchyRepository, getPersistenceClient, validateBoardScope } from "@domains/tasks"
+import { HierarchyRepository, getPersistenceClient, readCalDAVApproval, validateBoardScope } from "@domains/tasks"
 import { getCalendarEntities } from "@domains/ha"
 import { getCalendarSyncStatus } from "@domains/calendar"
 import { withBoardScope } from "@lib/board-http"
@@ -20,11 +20,19 @@ export const GET: APIRoute = withBoardScope({ resource: "task", action: "read" }
   if (dav.length && !(access instanceof Response) && access.admin &&
     (await validateBoardScope(scope, db, { resource: "board", action: "manage" })).ok) {
     const hierarchy = new HierarchyRepository(db, scope)
-    const [areas, projects] = await Promise.all([hierarchy.findAllAreas(), hierarchy.findAllProjects()])
-    for (const { id, generation, destination } of dav) {
+    const areas = dav.some(({ destination }) => !destination.projectId && destination.areaId) &&
+      (await validateBoardScope(scope, db, { resource: "area", action: "read" })).ok
+      ? await hierarchy.findAllAreas() : []
+    const projects = dav.some(({ destination }) => destination.projectId) &&
+      (await validateBoardScope(scope, db, { resource: "project", action: "read" })).ok
+      ? await hierarchy.findAllProjects() : []
+    for (const binding of dav) {
+      const { id, generation, destination } = binding
       const label = destination.projectId ? projects.find(project => project.id === destination.projectId)?.title
         : destination.areaId ? areas.find(area => area.id === destination.areaId)?.name : ""
-      if (label !== undefined) destinations.push({ id, generation, label })
+      if (label === undefined) continue
+      const approval = await readCalDAVApproval(db, binding)
+      destinations.push({ id, generation, label, approvedIntervalMs: approval?.intervalMs ?? null })
     }
   }
   const status = await getCalendarSyncStatus(scope)

@@ -1,14 +1,13 @@
 import type { APIRoute } from "astro"
 import {
   TaskRepository, getPersistenceClient, readCalDAVApproval, readWorkDestinations, saveCalDAVApproval,
-  saveWorkIntegrationSettings, validCalendarInterval, type BoardScope, type WorkBinding, type WorkOperation,
+  prepareWorkIntegrationSettings, saveWorkIntegrationSettings, validCalendarInterval, type BoardScope, type WorkBinding, type WorkOperation,
 } from "@domains/tasks"
 import {
+  MAX_HA_CALENDAR_BINDINGS, getCalendarSyncConfigs, calendarSyncResult, ticketDetailsEnabled,
   getCalendarSyncStatus, syncFromHA, syncCalDAVEvents, startCalendarSync, stopCalendarSync,
   listApprovedProfile, refreshCalDAV, refreshHACalendars, isCalendarMode,
 } from "@domains/calendar"
-import { ticketDetailsEnabled } from "@domains/calendar/calendar-policy"
-import { calendarSyncResult } from "@domains/calendar/calendar-sync-result"
 import { journaledBoardCommandAck, withBoardScope } from "@lib/board-http"
 import { currentSettingsAccess } from "@lib/current-settings-access"
 import { apiJson, apiError } from "@lib/api-response"
@@ -39,7 +38,17 @@ async function configureHA(scope: BoardScope, body: Input) {
     calendar_manual_push_enabled: body.manual_push,
   }
   const entries = Object.entries(settings).map(([key, value]) => ({ key, value: JSON.stringify(value) }))
-  if (!await saveWorkIntegrationSettings(getPersistenceClient(), scope.principal, entries)) return approvalChanged()
+  // The registration limit counts destinations across Boards, including multiple receivers for one source.
+  const db = getPersistenceClient()
+  const approval = await prepareWorkIntegrationSettings(db, scope.principal, Object.keys(settings))
+  if (!approval) return approvalChanged()
+  const current = await readWorkDestinations(db)
+  if (!current) return approvalChanged()
+  const selected = current.bindings.filter(binding => binding.enabled && binding.integration === "calendar" &&
+    binding.purpose === "calendar.sync" && settings.calendar_entities.includes(binding.sourceId))
+  if (selected.length > MAX_HA_CALENDAR_BINDINGS)
+    return apiError(`Choose at most ${MAX_HA_CALENDAR_BINDINGS} Home Assistant calendar destinations across all Boards.`, 400)
+  if (!await saveWorkIntegrationSettings(db, scope.principal, entries, approval)) return approvalChanged()
   await refreshHACalendars()
   return journaledBoardCommandAck(scope, operation)
 }
@@ -52,15 +61,18 @@ async function configureCalDAV(scope: BoardScope, binding: WorkBinding, action: 
   if (action === "disable") {
     if (!await saveCalDAVApproval(db, scope, binding, null)) return approvalChanged()
   } else {
-    const choices = await listApprovedProfile(approved.value).catch(() => null)
-    if (!choices) return apiError("Check the saved CalDAV credentials and server access.", 502)
+    const collections = body.collections
+    if (action === "enable" && Array.isArray(collections) && new Set(collections).size !== collections.length)
+      return apiError("Choose each CalDAV collection only once.", 400)
+    const discovery = await listApprovedProfile(approved.value).catch(() => null)
+    if (!discovery) return apiError("Check the saved CalDAV credentials and server access.", 502)
+    const { collections: choices, unsupportedCollections } = discovery
     if (action === "discover") {
       const current = await readCalDAVApproval(db, binding)
-      return apiJson({ ok: true, collections: choices.map(choice => ({
+      return apiJson({ ok: true, unsupportedCollections, collections: choices.map(choice => ({
         ...choice, selected: current?.collections.includes(choice.id) ?? false,
       })) })
     }
-    const collections = body.collections
     if (!validCalendarInterval(body.interval_ms) || !Array.isArray(collections) || !collections.length ||
       collections.length > 100 || collections.some(id => !choices.some(choice => choice.id === id))) {
       return apiError("Choose a current CalDAV collection and a valid interval.", 400)
@@ -94,8 +106,8 @@ export const POST: APIRoute = withBoardScope(operation, async (context, scope) =
     (!active || active.some(entity => entity.bindingId === binding.id && entity.generation === binding.generation)) &&
     (body.binding_id === undefined || binding.id === body.binding_id) &&
     (body.generation === undefined || binding.generation === body.generation) &&
-    (body.entities === undefined ? body.entity_id === undefined || binding.sourceId === body.entity_id :
-      Array.isArray(body.entities) && body.entities.includes(binding.sourceId))) ?? []
+    (body.entity_id === undefined || binding.sourceId === body.entity_id) &&
+    (body.entities === undefined || Array.isArray(body.entities) && body.entities.includes(binding.sourceId))) ?? []
   if (!candidates.length) return apiError("Choose a current Calendar destination in this Board.", 404)
   if (action === "sync") {
     const pending = candidates.map(async binding => {
@@ -110,6 +122,12 @@ export const POST: APIRoute = withBoardScope(operation, async (context, scope) =
     return configureCalDAV(scope, candidates[0]!, action, body)
   }
   if (action === "discover") return apiError("Select a CalDAV destination.", 400)
+  if (action === "enable") {
+    const requested = new Set(getCalendarSyncConfigs().map(job => job.bindingId))
+    for (const binding of candidates) requested.add(binding.id)
+    if (requested.size > MAX_HA_CALENDAR_BINDINGS)
+      return apiError("Disable another Home Assistant calendar destination before enabling this one.", 409)
+  }
   for (const binding of candidates) {
     if (action === "disable") {
       stopCalendarSync(binding.id, binding.generation)

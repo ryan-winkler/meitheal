@@ -312,6 +312,67 @@ test("unconfigured, missing credentials and empty discovery are distinct from su
   expect((await getCalendarSyncStatus(fixture.scope)).lastSyncError).toContain("incomplete")
 })
 
+test("CalDAV profile status preserves usernames that resemble JSON values", async ({ environment: { db } }) => {
+  const { GET: readProfile } = await import("../../apps/web/src/pages/api/integrations/calendar/caldav-credentials")
+  const path = "/api/integrations/calendar/caldav-credentials"
+  for (const username of ["0", "false", "null"]) {
+    expect((await integrationRoute(saveCredentials, path, {
+      action: "save", url: origin, username, password: "fixture-password",
+    })).status).toBe(200)
+    const response = await integrationRoute(readProfile, path, undefined, "GET")
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ ok: true, configured: true, url: origin, username })
+  }
+  await db.execute("DELETE FROM settings WHERE key='caldav_username'")
+  const missing = await integrationRoute(readProfile, path, undefined, "GET")
+  expect(await missing.json()).toMatchObject({ configured: false, username: null })
+})
+
+test("whole-Board CalDAV status shows saved approval without Projects, Groups or a running job", async ({ environment: { db } }) => {
+  const { GET: readStatus } = await import("../../apps/web/src/pages/api/integrations/calendar/status")
+  const { changeBoardGrants } = await import("../../apps/web/src/domains/tasks/persistence/board-grant-fence")
+  const change = await changeBoardGrants(db, fixture.scope.principal, async tx => {
+    await tx.execute("INSERT INTO organization_access_policies(scope,scope_id,board_id,audience,selected_users,revision) VALUES ('feature','projects','','nobody','[]',1),('feature','groups','','nobody','[]',1)")
+    return { next: true }
+  })
+  expect(change.status).toBe("committed")
+  const status = async () => {
+    const response = await integrationRoute(readStatus, "/api/integrations/calendar/status?board_id=household", undefined, "GET")
+    expect(response.status).toBe(200)
+    return response.json()
+  }
+  const { id, generation } = fixture.binding
+  expect((await status()).destinations).toEqual([{ id, generation, label: "", approvedIntervalMs: null }])
+  const enabled = await integrationRoute(manualSync, "/api/integrations/calendar/sync?board_id=household", {
+    action: "enable", binding_id: id, generation, collections: [collectionId(origin, "/good/")], interval_ms: 0,
+  })
+  expect(enabled.status).toBe(200)
+  stopCalDAVSync()
+  const snapshot = await status()
+  expect(snapshot.sync.active).toBe(false)
+  expect(snapshot.destinations).toEqual([{ id, generation: generation + 1, label: "", approvedIntervalMs: 0 }])
+  expect(JSON.stringify(snapshot)).not.toContain(collectionId(origin, "/good/"))
+})
+
+test("CalDAV keeps valid collections beside an unsupported path and rejects duplicate choices", async ({ environment: { dav } }) => {
+  dav.calendars = ["good", "archive/?view=shared", "bad", "good"]
+  const command = (action: string, extra = {}) => integrationRoute(manualSync, "/api/integrations/calendar/sync?board_id=household", {
+    action, binding_id: fixture.binding.id, generation: fixture.binding.generation, ...extra,
+  })
+  const discovery = await command("discover")
+  expect(discovery.status).toBe(200)
+  const ids = [collectionId(origin, "/good/"), collectionId(origin, "/bad/")]
+  expect(await discovery.json()).toEqual({
+    ok: true, unsupportedCollections: 1,
+    collections: [{ id: ids[0], name: "good", selected: false }, { id: ids[1], name: "bad", selected: false }],
+  })
+  expect((await command("enable", { interval_ms: 0, collections: [ids[0], ids[0]] })).status).toBe(400)
+  expect(dav.propfinds).toBe(1)
+  expect((await command("enable", { interval_ms: 1000, collections: ids })).status).toBe(400)
+  expect((await command("enable", { interval_ms: 0, collections: ids })).status).toBe(200)
+  expect(dav.reports).toBe(0)
+})
+
 test("standalone CalDAV needs explicit choices, survives restart and ignores new calendars", async ({
   environment: { db, dav }
 }) => {

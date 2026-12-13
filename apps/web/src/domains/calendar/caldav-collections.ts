@@ -43,10 +43,25 @@ export async function listApprovedProfile(context: IntegrationScope) {
     url: profile.url, username: profile.username, password: decryptCalDAVPassword(profile.encrypted),
   }, { operationAllowed })
   if (!await operationAllowed()) throw new Error("CalDAV approval changed.")
-  return calendars.map(calendar => ({
-    id: collectionId(profile.url, calendar.href),
-    name: calendars.filter(other => other.displayName === calendar.displayName).length === 1
-      ? calendar.displayName
-      : `${calendar.displayName} · ${resolveCalDAVHref(profile.url, calendar.href).pathname}`,
-  }))
+  const choices = new Map<string, { name: string, path: string }>()
+  const names = new Set<string>()
+  const repeatedNames = new Set<string>()
+  let unsupportedCollections = 0
+  for (const { href, displayName } of calendars) {
+    const id = selectableCollectionId(profile.url, href)
+    if (!id) {
+      unsupportedCollections++
+      continue
+    }
+    if (choices.has(id)) continue
+    if (names.has(displayName)) repeatedNames.add(displayName)
+    names.add(displayName)
+    choices.set(id, { name: displayName, path: resolveCalDAVHref(profile.url, href).pathname })
+  }
+  return {
+    unsupportedCollections,
+    collections: Array.from(choices, ([id, { name, path }]) => ({
+      id, name: repeatedNames.has(name) ? `${name} · ${path}` : name,
+    })),
+  }
 }

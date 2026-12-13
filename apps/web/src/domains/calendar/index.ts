@@ -25,8 +25,10 @@ export {
   type TaskCalendarMeta
 } from "./calendar-bridge"
 export { CALENDAR_ENTITY_SETTINGS, configuredCalendarEntityIds } from "./resolve-calendar-entities"
-export { hasCalendarSyncOptOut } from "./calendar-policy"
+export { hasCalendarSyncOptOut, ticketDetailsEnabled } from "./calendar-policy"
 
+export { calendarSyncResult } from "./calendar-sync-result"
+export { testConnection, validateCalDAVUrl } from "./caldav-client"
 export type { CalDAVOperationOptions } from "./caldav-client"
 export {
   isHtmlDescription,

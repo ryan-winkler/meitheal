@@ -74,6 +74,12 @@ Home Assistant calendar selection is separate. Enable each desired calendar and 
 
 ## Troubleshooting
 
+### A calendar selection will not save
+
+Home Assistant supports ten active calendar destinations across all Boards. One calendar approved on two Boards uses two places. If a selection exceeds the limit, the saved settings stay in effect. Remove an unused destination or deselect a calendar, then save again.
+
+For CalDAV, select each collection once. If some calendars are missing, check that the server lists stable collection paths without query strings or fragments. You can still select other calendars from the same account. Whole-Board imports remain available when Groups or Projects are off.
+
 ### Calendar sync reports incomplete work or stops retrying
 
 Open **Settings → Connected Services → Calendar Sync** and check the selected entity and its last sync error. A failed event import or stale-event reconciliation keeps the entity in an error state. Manual sync returns an incomplete result (HTTP 502), including counts for imports already saved; those saved tasks remain available.
