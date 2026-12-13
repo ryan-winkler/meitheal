@@ -22,6 +22,8 @@ The creation form does not offer routine, agent, attachment, all-day, location o
 
 Where private drafts are available through Home Assistant, the **Draft** actions save and resume the capture separately from publication. Resuming a draft opens More options when it has saved goals, repeat settings, tags or custom fields. Checklist identities, pending writes and the existing one-time publication flow are preserved. Older private draft metadata remains in its snapshot without exposing unsupported creation controls. Resuming and saving keeps multiline titles, all supported priorities (1–5), saved custom recurrence rules, timed or date-only due values, and event seconds and milliseconds. Existing ISO offsets remain unchanged until you edit their date control.
 
+To choose a due date, press Arrow Down in the date field or open the calendar button. Press Escape to return to the date field with the task still open. Clicking another field closes the calendar and keeps focus where you clicked.
+
 ## Create another task
 
 Check the Board shown under **New Task**, then choose the Area and Project. Open **More create options** next to Create and choose **Create and add another**. For a saved private draft, choose **Publish and add another**. After confirmation the form focuses an empty title and keeps the selected Board, Area and Project.
