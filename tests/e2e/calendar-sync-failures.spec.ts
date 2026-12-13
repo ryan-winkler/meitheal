@@ -19,6 +19,7 @@ import {
   getCalendarSyncConfigs,
   getCalendarSyncStatus,
   startCalendarSync,
+  startMultiCalendarSync,
   stopCalendarSync,
   syncFromHA
 } from "../../apps/web/src/domains/calendar/calendar-bridge"
@@ -35,6 +36,7 @@ const event = (uid: string) => ({
   start: `${new Date().toISOString().slice(0, 10)}T10:00:00Z`,
   end: `${new Date().toISOString().slice(0, 10)}T11:00:00Z`
 })
+const heldCalls: { domain: string, service: string }[] = []
 const test = base.extend<{ environment: { db: Database; ha: Fixture } }>({
   environment: async ({}, use) => {
     const previous = Object.fromEntries(
@@ -44,7 +46,8 @@ const test = base.extend<{ environment: { db: Database; ha: Fixture } }>({
       ])
     )
     const directory = await mkdtemp(join(tmpdir(), "meitheal-calendar-failure-"))
-    const ha = await startHAWebSocketFixture()
+    heldCalls.length = 0
+    const ha = await startHAWebSocketFixture({ holdServices: heldCalls })
     delete process.env.SUPERVISOR_TOKEN
     process.env.HA_BASE_URL = ha.url
     process.env.HA_TOKEN = "calendar-fixture"
@@ -77,7 +80,7 @@ const test = base.extend<{ environment: { db: Database; ha: Fixture } }>({
   }
 })
 
-async function start(interval = 0) {
+async function start(interval = 300_000) {
   await startCalendarSync(calendarFixtureConfig(fixture.binding, interval))
 }
 async function requestSync(route = manualSync) {
@@ -169,6 +172,95 @@ test("a partial event merge returns 502 with committed counts and retains the en
   expect((await getCalendarSyncStatus(fixture.scope)).lastSyncError).toBeNull()
 })
 
+test("queued HA imports skip a replacement in manual mode and keep an unchanged scheduled source", async ({
+  environment: { ha }
+}) => {
+  const bindings = [fixture.binding]
+  for (const sourceId of ["calendar.second", "calendar.later", "calendar.unchanged"]) {
+    bindings.push((await integrationFixture({ integration: "calendar", sourceId, purpose: "calendar.sync" })).binding)
+  }
+  const plan = bindings.map(binding => calendarFixtureConfig(binding, 300_000))
+  const calls = () => ha.serviceCalls.filter(call => call.service === "get_events")
+  heldCalls.push({ domain: "calendar", service: "get_events" })
+  const starting = startMultiCalendarSync(plan)
+  await expect.poll(() => calls().length).toBe(2)
+  await startMultiCalendarSync(plan.map((item, index) => index === 2 ? { ...item, syncIntervalMs: 0 } : { ...item }))
+  heldCalls.length = 0
+  ha.releaseService("calendar", "get_events")
+  ha.releaseService("calendar", "get_events")
+  await starting
+  expect(calls().length).toBe(3)
+  const { entities } = await getCalendarSyncStatus()
+  expect(entities.find(item => item.entityId === "calendar.later")?.lastSyncAt).toBeNull()
+  expect(entities.find(item => item.entityId === "calendar.unchanged")?.lastSuccessAt).toBeTruthy()
+  expect((await syncFromHA(bindings[2]!.id)).skipped).toBeUndefined()
+  expect(calls().length).toBe(4)
+})
+
+test("a new scheduled HA import waits for its predecessor and runs once", async ({ environment: { ha } }) => {
+  const calls = () => ha.serviceCalls.filter(call => call.service === "get_events").length
+  heldCalls.push({ domain: "calendar", service: "get_events" })
+  await start(300_000)
+  await expect.poll(calls).toBe(1)
+  await start(60_000)
+  heldCalls.length = 0
+  ha.releaseService("calendar", "get_events")
+  await expect.poll(async () => (await getCalendarSyncStatus(fixture.scope)).entities[0]?.lastSuccessAt).toBeTruthy()
+  expect(calls()).toBe(2)
+})
+
+test("legacy positive HA intervals stay scheduled and zero stays manual", async ({ environment: { db, ha } }) => {
+  const { refreshHACalendars } = await import("../../apps/web/src/domains/calendar")
+  const { SettingsRepository } = await import("../../apps/web/src/domains/tasks")
+  const settings = new SettingsRepository(db)
+  await settings.upsert("calendar_entities", JSON.stringify([entity]))
+  await settings.upsert("calendar_sync_interval_ms", JSON.stringify("30000"))
+  await refreshHACalendars()
+  expect(getCalendarSyncConfigs().map(item => item.syncIntervalMs)).toEqual([60_000])
+  const calls = () => ha.serviceCalls.filter(call => call.service === "get_events").length
+  await expect.poll(calls).toBe(1)
+  await settings.upsert("calendar_sync_interval_ms", JSON.stringify("0"))
+  await refreshHACalendars()
+  expect(getCalendarSyncConfigs().map(item => item.syncIntervalMs)).toEqual([0])
+  expect(calls()).toBe(1)
+})
+
+test("a reconnect during startup calendar selection starts exactly one HA import", async ({ environment: { db, ha } }) => {
+  const { watchHACalendars } = await import("../../apps/web/src/domains/ha/ha-startup")
+  const { refreshHACalendars } = await import("../../apps/web/src/domains/calendar")
+  const { SettingsRepository } = await import("../../apps/web/src/domains/tasks")
+  await new SettingsRepository(db).upsert("calendar_entities", JSON.stringify([entity]))
+  const execute = db.execute.bind(db)
+  let disconnected = false
+  let reconnected = false
+  db.execute = async statement => {
+    const result = await execute(statement)
+    const keys = typeof statement !== "string" && Array.isArray(statement.args) ? statement.args : []
+    if (!disconnected && keys.includes("calendar_sync_interval_ms")) {
+      disconnected = true
+      closeHAConnection()
+      // Invalidate the read cache so the next destination read is the reconnect point.
+      await execute("UPDATE settings SET updated_at=updated_at+1 WHERE key='calendar_entities'")
+    } else if (disconnected && !reconnected && keys.includes("work-destinations")) {
+      reconnected = true
+      await getHAConnection()
+    }
+    return result
+  }
+  let unsubscribe: (() => void) | undefined
+  try {
+    unsubscribe = await watchHACalendars()
+    expect(reconnected).toBe(true)
+    const calls = () => ha.serviceCalls.filter(call => call.service === "get_events").length
+    await expect.poll(calls, { timeout: 1_500 }).toBe(1)
+    await refreshHACalendars()
+    expect(calls()).toBe(1)
+  } finally {
+    db.execute = execute
+    unsubscribe?.()
+  }
+})
+
 test("stale reconciliation failure reports partial committed imports through both manual routes", async ({
   environment: { db, ha }
 }) => {
@@ -210,6 +302,54 @@ test("stale reconciliation failure reports partial committed imports through bot
   expect((await getCalendarSyncStatus(fixture.scope)).lastSyncError).toBeNull()
 })
 
+test("HA checks the destination limit before saving and reports older over-limit selections", async ({ environment: { db } }) => {
+  const { currentBoardScope } = await import("../helpers/current-board-scope")
+  const { refreshHACalendars } = await import("../../apps/web/src/domains/calendar")
+  const entities = [entity]
+  for (let i = 0; i < 10; i++) {
+    const sourceId = "calendar.room_" + i
+    await integrationFixture({ integration: "calendar", sourceId, purpose: "calendar.sync" })
+    entities.push(sourceId)
+  }
+  const command = (body: object) => integrationRoute(manualSync, "/api/integrations/calendar/sync?board_id=household", body)
+  const configure = (ids: string[], interval_ms = 0) => command({
+    action: "configure", entities: ids, interval_ms, sync_modes: {}, sync_mode: "import",
+    manual_push: false, write_back: false, write_ticket_details: false,
+  })
+  const approved = entities.slice(0, 10)
+  expect((await configure(approved, 1000)).status).toBe(400)
+  expect((await configure(approved)).status).toBe(200)
+  const before = await db.execute("SELECT value FROM settings WHERE key IN ('calendar_entities','work-destinations') ORDER BY key")
+  const overLimit = await configure(entities)
+  expect(overLimit.status).toBe(400)
+  expect((await overLimit.json()).error).toContain("10")
+  expect((await db.execute("SELECT value FROM settings WHERE key IN ('calendar_entities','work-destinations') ORDER BY key")).rows).toEqual(before.rows)
+  expect((await command({ action: "enable", entity_id: entities[10], interval_ms: 0 })).status).toBe(409)
+  expect(getCalendarSyncConfigs().map(item => item.entityId)).toEqual(approved)
+  // Older versions saved selections that exceeded the runtime limit.
+  await db.execute({ sql: "UPDATE settings SET value=? WHERE key='calendar_entities'", args: [JSON.stringify(entities)] })
+  await refreshHACalendars()
+  expect(await getCalendarSyncStatus(await currentBoardScope(db, "household"))).toMatchObject({ capacityReached: true, entityCount: 10 })
+  expect((await configure(entities.slice(1))).status).toBe(200)
+  expect(await getCalendarSyncStatus(await currentBoardScope(db, "household"))).toMatchObject({ capacityReached: false, entityCount: 10 })
+  expect(getCalendarSyncConfigs().map(item => item.entityId)).toContain("calendar.room_9")
+})
+
+test("HA disable intersects entity_id with entities and accepts a list alone", async ({ environment: {} }) => {
+  const second = "calendar.kitchen"
+  await integrationFixture({ integration: "calendar", sourceId: second, purpose: "calendar.sync" })
+  const entities = [entity, second]
+  const command = (body: object) => integrationRoute(manualSync, "/api/integrations/calendar/sync?board_id=household", body)
+  expect((await command({ action: "configure", entities, interval_ms: 0, sync_modes: {}, sync_mode: "import",
+    manual_push: false, write_back: false, write_ticket_details: false })).status).toBe(200)
+  expect((await command({ action: "disable", entity_id: entity, entities: [second] })).status).toBe(404)
+  expect(getCalendarSyncConfigs()).toHaveLength(2)
+  expect((await command({ action: "disable", entity_id: entity, entities })).status).toBe(200)
+  expect(getCalendarSyncConfigs().map(item => item.entityId)).toEqual([second])
+  expect((await command({ action: "disable", entities: [second] })).status).toBe(200)
+  expect(getCalendarSyncConfigs()).toHaveLength(0)
+})
+
 test("enable validates mode without coercion and preserves saved ticket privacy", async ({ environment: { db } }) => {
   const enable = (mode: unknown, extra = {}) => integrationRoute(manualSync, "/api/integrations/calendar/sync?board_id=household", {
     action: "enable", binding_id: fixture.binding.id, sync_mode: mode, interval_ms: 0, ...extra,
@@ -221,4 +361,33 @@ test("enable validates mode without coercion and preserves saved ticket privacy"
   expect(getCalendarSyncConfigs()[0]?.writeTicketDetails).toBe(false)
   expect((await enable("import", { write_ticket_details: true })).status).toBe(200)
   expect(getCalendarSyncConfigs()[0]).toMatchObject({ syncMode: "import", writeTicketDetails: false })
+})
+
+test("HA saves every selected source, preserves manual mode and removes stale timers", async ({ environment: { ha } }) => {
+  const { refreshHACalendars } = await import("../../apps/web/src/domains/calendar")
+  const second = "calendar.kitchen"
+  await integrationFixture({ integration: "calendar", sourceId: second, purpose: "calendar.sync" })
+  const configure = (entities: string[], interval_ms: number) => integrationRoute(manualSync,
+    "/api/integrations/calendar/sync?board_id=household", {
+      action: "configure", entities, interval_ms, sync_modes: {}, sync_mode: "import",
+      manual_push: false, write_back: false, write_ticket_details: false,
+    })
+  const calls = () => ha.serviceCalls.filter(call => call.domain === "calendar" && call.service === "get_events").length
+  expect((await configure([entity, second], 0)).status).toBe(200)
+  expect(getCalendarSyncConfigs().map(item => item.entityId).sort()).toEqual([entity, second])
+  expect(calls()).toBe(0)
+  stopCalendarSync()
+  await refreshHACalendars()
+  expect(getCalendarSyncConfigs().map(item => item.syncIntervalMs)).toEqual([0, 0])
+  expect(calls()).toBe(0)
+  const result = await integrationRoute(manualSync, "/api/integrations/calendar/sync?board_id=household", { action: "sync" })
+  expect(await result.json()).toMatchObject({ ok: true })
+  expect(calls()).toBe(2)
+  expect((await configure([second], 60_000)).status).toBe(200)
+  expect(getCalendarSyncConfigs().map(item => item.entityId)).toEqual([second])
+  await expect.poll(calls).toBe(3)
+  await Promise.all([refreshHACalendars(), refreshHACalendars()])
+  expect(calls()).toBe(3)
+  expect((await configure([], 0)).status).toBe(200)
+  expect(getCalendarSyncConfigs()).toHaveLength(0)
 })

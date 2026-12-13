@@ -24,6 +24,10 @@ export const PUT: APIRoute = async context => {
   if (access instanceof Response) return access
   const saved = await saveWorkBinding(getPersistenceClient(), selected.scope.principal, candidate.revision, binding)
   if (!saved.ok) return apiError("Approval changed or this destination is unavailable. Refresh before saving.", 409)
+  if (binding.integration === "calendar" || binding.integration === "caldav") {
+    const { refreshCalDAV, refreshHACalendars } = await import("@domains/calendar")
+    await Promise.allSettled([refreshCalDAV(), refreshHACalendars()])
+  }
   // This receipt reports the committed configuration only. The changed epoch
   // intentionally requires the client to refresh its work access before reuse.
   return apiJson({ ok: true, binding: saved.binding, refresh_required: true })

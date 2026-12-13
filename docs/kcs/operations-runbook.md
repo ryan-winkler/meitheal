@@ -243,6 +243,35 @@ Use this after changing the Calendar shell, `calendar-controller.ts`, or route-s
 4. Confirm clicking a month cell opens the day drawer.
 5. Confirm `Add Task` from the day drawer opens the shared task modal.
 
+### Check calendar selection limits
+
+Use a disposable installation. Run the calendar and CalDAV sync failure specs against the local fixtures. Save ten approved Home Assistant destinations. Try an eleventh and verify HTTP 400 with the original settings intact. For an older selection above the limit, check `capacityReached` on the affected Board and reduce the selection.
+
+Disable Groups and Projects. A whole-Board CalDAV destination should still appear. Check `approvedIntervalMs` on that destination even when the job has stopped. Zero means manual approval. A null value means no current approval. Discovery reports the number of skipped paths in `unsupportedCollections`. Confirm that an unsupported path and a repeated collection ID cannot become approved.
+
+### Verify calendar startup and destination access
+
+Use a disposable Board and a synthetic CalDAV profile. Run the [calendar setup](calendar-shell-guide.md#import-a-calendar-with-or-without-home-assistant) first on standalone without Home Assistant, then with the HA socket unavailable, and finally through HA ingress.
+
+1. Save a profile with two collections. The profile alone must cause no imports. Approve only one collection for that Board and select **Manual only**. Restart the app and confirm that no tasks appear. Use **Sync now** and check the title, Board, last success and saved count.
+2. Select a positive frequency. Verify one initial import and one timer per destination. Add a third collection to the provider. Confirm the new calendar remains excluded after restart and after a manual sync.
+3. Select two approved Home Assistant calendars, save and remove one. Check the remaining source and the independent CalDAV registration. Disable all HA selections, then pause CalDAV and restart. Confirm there are no new imports and that existing tasks remain.
+4. Change the profile or Board approval during an import. Confirm a stale choice cannot resume the job or commit to a different Board. Check that the ordinary Settings export contains no CalDAV approvals or passwords. Verify the destination as a manager before choosing collections again.
+5. Add an appointment whose original start is outside the sync window. Supply one extra date twice with `RDATE` inside the window. Run **Sync now** twice. Confirm one task, one visible date and the same ticket on both runs. Exclude that date and supply a different extra date. Confirm the excluded date no longer appears in the new import.
+6. In a separate event, add an invalid period. Verify that sync reports an incomplete import while the valid appointment remains available. Repair the period and retry. A `caldav.recurrence.unsupported` warning means the provider supplied a rule the app cannot expand. Check explicitly listed starts in the source calendar.
+
+For a missing source, verify the current Board, destination and permissions. Review the encrypted profile after changing the installation key. For incomplete sync, check the selected collection paths and access, then retry the affected source. Never log passwords or household event details.
+
+### Verify calendar schedule changes
+
+1. Hold two Home Assistant calendar requests. Change a queued source to **Manual only** and keep another scheduled. Release both requests. Only the unchanged scheduled calendar should start automatically.
+2. Reconnect Home Assistant during calendar startup. Verify a single initial import. Check that a saved 30-second interval now runs once a minute and an explicit zero waits for **Sync now**.
+3. Change the selected CalDAV collection during an active request. The new schedule must start once that request finishes. Repeat with **Manual only** and check that no new request starts.
+4. Interrupt a settings read before the second Board. Verify that its existing import remains active. After a successful refresh, a removed profile or approval must stop the corresponding jobs.
+5. Add an unselected collection with a query string. The approved imports must remain healthy. Remove a selected collection and verify that sync reports the missing calendar.
+
+To check Calendar Settings recovery, build the web app and run `MEITHEAL_TEST_BROWSER=1 pnpm --filter @meitheal/tests test e2e/calendar-settings-recovery.spec.ts`. The browser fixtures interrupt a status read after a successful write. Confirm that **Check status again** reads the latest sources without sending a second write. Check that an approved destination still offers **Pause imports** when startup fails and that a custom frequency survives a refresh.
+
 ### Calendar Sync Loop & Ticket Details Check
 
 Use this after changing `calendar-bridge.ts`, `calendar-event-identity.ts`, `due-date-reminders.ts`, or `cleanup-corrupt-titles.ts`.
@@ -251,6 +280,8 @@ Use this after changing `calendar-bridge.ts`, `calendar-event-identity.ts`, `due
 2. Confirm an imported Google Calendar or WebDAV/CalDAV event does not spawn a duplicate due-date reminder event on the same calendar and that HTML-wrapped or reminder-shaped echoes are skipped on inbound sync.
 3. Confirm bidirectional calendars expose `calendar_write_ticket_details` (default on) to append a blank line, ticket key, and direct Meitheal link while preserving `Added from Meitheal` attribution when disabled.
 4. Confirm outbound calendar syncs and due-date calendar reminders record a `calendar_sync` confirmation entry in `task_activity_log`.
+
+For CalDAV series, run `tests/unit/caldav-series.spec.ts`. Check a range change on the first extra period, a second extra period with its own end and a normal date. Repeat with an explicit replacement duration.
 
 ## Kanban Shell Verification
 

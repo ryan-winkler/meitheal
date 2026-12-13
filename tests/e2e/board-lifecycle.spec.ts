@@ -492,7 +492,9 @@ test("a calendar stale-snapshot reconciliation admitted before retirement keeps 
     await ready
     await repository.changeLifecycle(parent, "household", "retired", 1, true)
     release()
-    await syncing
+    // Manual sync owns the admitted read. Retirement invalidates its grant before any merge.
+    await expect(syncing).rejects.toMatchObject({ status: 409, errorCode: "stale" })
+    expect((await execute("SELECT id FROM tasks WHERE title = 'Current external event'")).rows).toHaveLength(0)
     expect((await execute("SELECT * FROM calendar_confirmations WHERE confirmation_id = 'manual-calendar-link'")).rows).toEqual(before)
   } finally {
     release?.()

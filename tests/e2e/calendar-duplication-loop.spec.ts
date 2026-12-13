@@ -1,3 +1,4 @@
+import { collectionId } from "../../apps/web/src/domains/calendar/caldav-collections"
 import { createServer } from "node:http"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -122,7 +123,7 @@ test("repro: one Google Calendar invite stays 1 task across due-date reminders a
   }])
 
   await startCalendarSync({
-    ...calendarFixtureConfig(calFixture.binding, 0),
+    ...calendarFixtureConfig(calFixture.binding, 300_000),
     syncMode: "bidirectional",
     writeBack: true,
     writeTicketDetails: true,
@@ -440,10 +441,10 @@ END:VCALENDAR</c:calendar-data></d:prop></d:propstat>
       purpose: "calendar.sync",
     })
 
-    await startCalDAVSync(origin, 0, {
+    await startCalDAVSync(origin, 300_000, {
       bindingId: caldavFixture.binding.id,
       generation: caldavFixture.binding.generation,
-    })
+    }, [collectionId(origin, "/cal/")])
     await expect.poll(async () => {
       const res = await syncCalDAVEvents(caldavFixture.binding.id, caldavFixture.scope, { resource: "task", action: "create" })
       return res.skipped ?? null

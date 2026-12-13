@@ -59,9 +59,36 @@ An older linked event keeps its saved final day when its confirmation has a prov
 2. Choose **Table** or **Kanban** from the Tasks view tabs.
 3. Confirm the selected filters remain in the URL after the view changes.
 
+### Import a calendar with or without Home Assistant
+
+1. Open **Settings → Connected Services → Calendar Sync → External Calendar (CalDAV)**. Enter the HTTPS address of the collection list, the username and an app password. Choose **Test Connection**, then **Save Calendar Settings**. A saved profile by itself imports nothing.
+2. As an administrator, open the destination Board and approve **CalDAV** under its integration destinations. Check the Area, Project and allowed task actions. The service needs permission to read, create and edit the imported tasks.
+3. Return to **Calendar Sync** for that Board. Under **External Calendar (CalDAV)**, find the destination and select **Choose collections**. Check only the calendars you want people on that Board to see. Review the import frequency and choose **Import selected calendars**.
+4. Use **Sync now** beside a source for one import. The button below the settings runs all registered inbound sources on this Board. Check each source for the last successful import, the number of tasks saved and any incomplete result.
+
+**Manual only** waits for **Sync now**, even after restart. A scheduled import runs when registered and then at the selected interval. **Pause imports** stops this destination. To resume, choose collections and frequency again. Previously imported tasks stay on the Board. A new collection stays excluded until you select it.
+
+After upgrading from a version that used one CalDAV profile for every collection, choose collections explicitly for each approved destination. Saving replacement credentials pauses the previous selections. A change to a Board destination also requires a new selection. Check the server address and account before approving it again.
+
+Home Assistant calendar selection is separate. Enable each desired calendar and choose its direction. Save the settings and verify the registered sources for the current Board. A selected entity also needs an approved Board destination. Changing Home Assistant selections leaves direct CalDAV imports alone.
+
+**Save** applies Home Assistant changes even if the CalDAV profile is incomplete. Finish the profile and save again when ready. Changes made while a save is in progress stay in the form. Review them before you save again.
+
+If the source list is unavailable, choose **Check status again**. This only reads status. It does not repeat a save or start an import. You can still save a CalDAV profile while the list is unavailable. When the list returns, check the selected collections and frequency. If a saved import did not start, you can still choose **Pause imports**. Disabling one destination keeps your draft choices for other unchanged destinations.
+
 ## Troubleshooting
 
+### A calendar selection will not save
+
+Home Assistant supports ten active calendar destinations across all Boards. One calendar approved on two Boards uses two places. If a selection exceeds the limit, the saved settings stay in effect. Remove an unused destination or deselect a calendar, then save again.
+
+For CalDAV, select each collection once. If some calendars are missing, check that the server lists stable collection paths without query strings or fragments. You can still select other calendars from the same account. Whole-Board imports remain available when Groups or Projects are off.
+
 ### Calendar sync reports incomplete work or stops retrying
+
+If you change a schedule during an import, Meitheal waits for the current request to finish before starting the new schedule. Switching to **Manual only** cancels the queued start. When you upgrade, an older Home Assistant interval shorter than one minute runs once a minute. An explicit zero remains manual.
+
+A new CalDAV collection with an unsupported address does not interrupt other imports. If a selected collection disappears or its address changes, review the selection and approve its current path.
 
 Open **Settings → Connected Services → Calendar Sync** and check the selected entity and its last sync error. A failed event import or stale-event reconciliation keeps the entity in an error state. Manual sync returns an incomplete result (HTTP 502), including counts for imports already saved; those saved tasks remain available.
 
@@ -78,7 +105,7 @@ Meitheal syncs two kinds of calendar: Home Assistant calendar entities, and CalD
 Check these first:
 
 - **Sync direction (Home Assistant).** A Home Assistant calendar set to **↑ Export only** never brings changes into Meitheal. Choose **↓ Import only** or **↔ Bidirectional** with the direction selector on that calendar's card under **Settings → Connected Services → Calendar Sync**. CalDAV calendars only import.
-- **Background sync.** Sync runs on the **Sync Interval** shared by all calendars (every 5 minutes by default) and when Meitheal starts. Home Assistant calendars also sync about 10 seconds after the calendar's current or next event changes; edits to later events wait for the interval. With **Manual only**, the interval stops, but Home Assistant calendars still sync on those other triggers. Press **Sync now** to sync at once.
+- **Background sync.** Scheduled Home Assistant calendars share the **Home Assistant sync interval**. They also sync about 10 seconds after the current or next event changes. Direct CalDAV imports use their own frequency for each destination. **Manual only** stops automatic imports, including startup and entity changes. Use **Sync now** to import.
 - **Events Meitheal sent.** Meitheal adds "Added from Meitheal" to the description of events it sends to a calendar, and never imports those events back from Home Assistant or CalDAV. Edit those tasks in Meitheal, not in the calendar app.
 - **Shared CalDAV invitations.** Two calendars can contain the same invitation. Each has its own task. If a task from an older version was linked only by a display name used by more than one calendar, sync leaves that task alone and imports the two calendar copies separately. If an older link names exactly one calendar, sync attaches it to that calendar on the next import.
 - **Sync window.** Sync reads events from 7 days ago to 30 days ahead. A CalDAV event that started earlier still counts if its end overlaps the window. That includes events whose calendar supplies a duration instead of an end time. Very long filtered repeats can exceed the scan limit. If that happens, sync reports an incomplete import and still saves the other events.
@@ -125,11 +152,18 @@ Home Assistant sends the date of each occurrence, so a difference there usually 
 - a weekday in a given month each year, such as the last Sunday in March;
 - an end date or a set number of repeats.
 
+If an organizer moves this and all later appointments, an extra period keeps its own length. A new duration or end on the change replaces that length for the affected dates.
+
+A CalDAV calendar can also supply extra dates (`RDATE`), with or without a repeat rule. Meitheal counts each original start once. An extra date leaves the rule's repeat count unchanged. A supplied period can give that occurrence its own end time or duration. Exclusions (`EXDATE`) remove both scheduled and extra dates. A moved or cancelled occurrence uses its original start to select the occurrence to change. These rules also apply when a provider moves this and all future occurrences.
+
+A single extra date in the sync window still belongs to the original series. The Calendar can show the date even if the task has no repeat rule. Edit the series in the calendar app.
+
+If sync reports an incomplete import, check for an unrecognised time zone or invalid extra date in the source. Use a standard time zone such as `Europe/Dublin`. Split series with more than 500 explicit dates, more than 500 overrides or more than 500 occurrences in the import window. Meitheal skips the affected series and continues with the remaining events. After correction, choose **Sync now**.
+
 Known differences:
 
 - A monthly series on the 29th, 30th or 31st skips months that do not have that day, and a yearly series on 29 February skips common years. This matches CalDAV servers and most calendar apps. To land on the last day of every month, choose "last day of the month" in the calendar app.
-- Repeats more often than daily are not supported: Meitheal imports only the first occurrence, and only when it falls inside the sync window.
-- A repeat rule that uses an option Meitheal does not support, such as specific hours of the day (`BYHOUR`), is not expanded at all: Meitheal imports only the first occurrence, and only when it falls inside the sync window. If later occurrences are missing, check the rule in the calendar app for options like these.
+- For repeats more frequent than daily or unsupported options such as specific hours of the day (`BYHOUR`), Meitheal can import the original start and explicitly supplied extra dates in the sync window. If later occurrences are missing, check the repeat options in the calendar app.
 - Combined rules such as "Friday the 13th" repeat only when both the weekday and the date match.
 
 ### The drawer opens but tasks or events stay empty

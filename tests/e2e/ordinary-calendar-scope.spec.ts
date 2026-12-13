@@ -1,3 +1,4 @@
+import { collectionId } from "../../apps/web/src/domains/calendar/caldav-collections"
 import { randomUUID } from "node:crypto"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -213,7 +214,7 @@ for (const encoding of ["legacy", "scoped"] as const) {
         syncEnabled: true,
         syncMode: "bidirectional",
         writeBack: true,
-        syncIntervalMs: 0
+        syncIntervalMs: 300_000
       }
     ])
     const repository = new TaskRepository(db, work)
@@ -445,7 +446,7 @@ test("CalDAV preserves collection-specific shared UIDs within an explicit Board 
     )
   }) as typeof fetch
   try {
-    await startCalDAVSync(origin, 0, { bindingId: binding.id, generation: 1 })
+    await startCalDAVSync(origin, 300_000, { bindingId: binding.id, generation: 1 }, [collectionId(origin, "/team/"), collectionId(origin, "/personal/")])
     await expect
       .poll(
         async () =>
@@ -513,7 +514,7 @@ test("manual Calendar reconciliation cannot complete work through a child's serv
       syncEnabled: true,
       syncMode: "bidirectional",
       writeBack: true,
-      syncIntervalMs: 0
+      syncIntervalMs: 300_000
     }
   ])
   const ownerWork = await scope(owner, id),
