@@ -93,6 +93,7 @@ const EXCLUDED_OPS = new Set([
   "updateLabel", "deleteLabel", // Shared vocabulary requires a current administrator, never an agent token
   "taskInactivity",
   "readCalendarAgenda", "checkTaskWorkBlock",
+  "getHACalendars", "getHAEvents", "getCalendarSyncStatus", // Live calendars require a human Board session
   "mcpEndpoint",       // Self-reference
   "getA2AAgentCard", "sendA2AMessage", "getA2ATask", // Separate A2A protocol boundary
   "healthPing",        // HEAD-only liveness

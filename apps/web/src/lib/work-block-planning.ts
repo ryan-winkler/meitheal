@@ -1,14 +1,16 @@
 import { createHash } from "node:crypto"
 
+import { openCalDAVBusyReader } from "@domains/calendar"
 import { listCalendarEvents, type CalendarEvent } from "@domains/ha"
 import {
-  canReadBoardAggregate, getPersistenceClient, validateIntegrationScope, workBlockDays,
+  boardAdministratorExpiry, getPersistenceClient, readCalDAVApproval, workBlockDays,
   TaskRepository, type BoardScope, type TaskWorkBlock, type WorkBinding,
 } from "@domains/tasks"
 import { parseCalendarDay } from "./calendar-day"
 import { currentSettingsAccess } from "./current-settings-access"
 import { calendarIntervalOverlaps, householdTimeCandidates } from "./date"
-import { requestIntegrationBinding, visibleIntegrationBindings } from "./integration-binding-access"
+import { calendarReadGuard, readableCalendarBindings } from "./calendar-read-access"
+import { visibleIntegrationBindings } from "./integration-binding-access"
 import { readStoredHouseholdTimezone } from "./task-queries"
 
 const maxCalendarSources = 5
@@ -46,7 +48,7 @@ async function readBeforeDeadline<T>(signal: AbortSignal, read: () => Promise<T>
   }
 }
 
-function calendarMatches(events: CalendarEvent[], interval: [number, number], days: string[], timezone: string) {
+function calendarMatches(events: Pick<CalendarEvent, "start" | "end">[], interval: [number, number], days: string[], timezone: string) {
   const overlaps: WorkBlockOverlap[] = []
   const allDay: WorkBlockOverlap[] = []
   let verified = true
@@ -70,15 +72,29 @@ function calendarMatches(events: CalendarEvent[], interval: [number, number], da
   return { overlaps, allDay, verified }
 }
 
-const read = { resource: "task", action: "read" } as const
+interface PlanCalendar {
+  binding: WorkBinding
+  collection?: string
+  ambiguous?: boolean
+}
 
-/** Use the same HA administrator and Board aggregate checks as the Calendar API. */
+/** Plan time reports only busy intervals to an administrator with full Board visibility. */
 async function calendarSources(scope: BoardScope, request: Request, locals: App.Locals) {
-  if (await currentSettingsAccess(request, locals, true) instanceof Response ||
-      !await canReadBoardAggregate(getPersistenceClient(), scope)) return null
-  return (await visibleIntegrationBindings(scope, ["calendar"]))
-    .filter(binding => binding.purpose === "calendar.sync")
-    .sort((a, b) => a.id.localeCompare(b.id))
+  if (await currentSettingsAccess(request, locals, true) instanceof Response) return null
+  const ha = await readableCalendarBindings(scope)
+  if (!ha) return null
+  const collections = new Map<string, PlanCalendar>()
+  for (const binding of await visibleIntegrationBindings(scope, ["caldav"])) {
+    if (binding.sourceId !== "configured-caldav" || binding.purpose !== "calendar.sync") continue
+    const approval = await readCalDAVApproval(getPersistenceClient(), binding)
+    for (const collection of approval?.collections ?? []) {
+      const existing = collections.get(collection)
+      if (existing) existing.ambiguous = true
+      else collections.set(collection, { binding, collection })
+    }
+  }
+  const sources: PlanCalendar[] = [...ha.map(binding => ({ binding })), ...collections.values()]
+  return sources.sort((a, b) => a.binding.id.localeCompare(b.binding.id) || (a.collection ?? "").localeCompare(b.collection ?? ""))
 }
 
 export async function workBlockContext(scope: BoardScope, request: Request, locals: App.Locals, id: string, block: TaskWorkBlock) {
@@ -88,25 +104,22 @@ export async function workBlockContext(scope: BoardScope, request: Request, loca
     repo.workBlockOverlaps(id, [Date.parse(block.start), Date.parse(block.end)]),
   ])
   const context = createHash("sha256").update(JSON.stringify([
-    scope.boardId, id, block, timezone, local, sources?.map(({ id, generation }) => [id, generation]),
+    scope.boardId, id, block, timezone, local, sources?.map(({ binding, collection, ambiguous }) => [binding.id, binding.generation, collection, ambiguous]),
   ])).digest("hex")
   return { timezone, sources, local, context }
 }
 
-async function readSource(scope: BoardScope, binding: WorkBinding, interval: [number, number], signal: AbortSignal) {
-  const db = getPersistenceClient()
-  const authority = await requestIntegrationBinding(scope, "calendar", "calendar.sync", {
-    binding_id: binding.id, generation: binding.generation, entity_id: binding.sourceId,
-  }, read)
-  if (!authority?.ok) throw new Error("Calendar access changed")
-  const operationAllowed = async () => !signal.aborted &&
-    (await validateIntegrationScope(authority.value, db, read)).ok && await canReadBoardAggregate(db, scope)
-  // Include all-day events when the provider and household use different timezones.
-  const start = new Date(interval[0] - dayMs).toISOString()
-  const end = new Date(interval[1] + dayMs).toISOString()
-  const events = await listCalendarEvents(binding.sourceId, start, end, { operationAllowed })
+async function readHASource(scope: BoardScope, binding: WorkBinding, start: Date, end: Date, signal: AbortSignal) {
+  const operationAllowed = await calendarReadGuard(scope, binding.sourceId, signal, binding)
   if (!await operationAllowed()) throw new Error("Calendar access changed")
-  return events
+  const events = await listCalendarEvents(binding.sourceId, start.toISOString(), end.toISOString(), { operationAllowed })
+  if (!await operationAllowed()) throw new Error("Calendar access changed")
+  return { events, verified: true }
+}
+
+// A calendar may appear both through Home Assistant and as a direct CalDAV collection.
+function uniqueIntervals(values: WorkBlockOverlap[]) {
+  return [...new Map(values.map(value => [value.start + "/" + value.end, value])).values()]
 }
 
 export async function workBlockReport(scope: BoardScope, block: TaskWorkBlock,
@@ -114,14 +127,34 @@ export async function workBlockReport(scope: BoardScope, block: TaskWorkBlock,
   const interval: [number, number] = [Date.parse(block.start), Date.parse(block.end)]
   const { timezone, sources, local, context } = snapshot
   const days = workBlockDays(interval, timezone)
-  const deadline = AbortSignal.any([signal, AbortSignal.timeout(6000)])
-  const results = await Promise.allSettled((sources ?? []).slice(0, maxCalendarSources).map(async binding =>
-    calendarMatches(await readBeforeDeadline(deadline, () => readSource(scope, binding, interval, deadline)), interval, days, timezone)))
+  // Browser authority lasts five seconds. Leave time to recheck the role, Board and local schedule.
+  const remaining = (boardAdministratorExpiry(scope) ?? 0) - Date.now() - 1_000
+  const deadline = remaining > 0
+    ? AbortSignal.any([signal, AbortSignal.timeout(Math.min(3_000, remaining))])
+    : AbortSignal.abort()
+  // Include all-day events when the provider and household use different timezones.
+  const start = new Date(interval[0] - dayMs)
+  const end = new Date(interval[1] + dayMs)
+  const readers = new Map<string, ReturnType<typeof openCalDAVBusyReader>>()
+  const results = await Promise.allSettled((sources ?? []).slice(0, maxCalendarSources).map(({ binding, collection, ambiguous }) =>
+    readBeforeDeadline(deadline, async () => {
+      if (ambiguous) throw new Error("Calendar approval is ambiguous")
+      let feed
+      if (collection) {
+        const reader = readers.get(binding.id) ?? openCalDAVBusyReader(scope, binding, deadline)
+        readers.set(binding.id, reader)
+        feed = await (await reader)(collection, start, end)
+      } else {
+        feed = await readHASource(scope, binding, start, end, deadline)
+      }
+      const matches = calendarMatches(feed.events, interval, days, timezone)
+      return { ...matches, verified: matches.verified && feed.verified }
+    })))
   const feeds = results.flatMap(result => result.status === "fulfilled" ? [result.value] : [])
   const checked = feeds.filter(feed => feed.verified).length
   const configured = sources?.length ?? null
-  const overlaps = [...local, ...feeds.flatMap(feed => feed.overlaps)].sort(byInterval)
-  const allDay = feeds.flatMap(feed => feed.allDay).sort(byInterval)
+  const overlaps = [...local, ...uniqueIntervals(feeds.flatMap(feed => feed.overlaps))].sort(byInterval)
+  const allDay = uniqueIntervals(feeds.flatMap(feed => feed.allDay)).sort(byInterval)
   return {
     timezone, overlaps: overlaps.slice(0, 25), allDay: allDay.slice(0, 25),
     context: createHash("sha256").update(JSON.stringify([

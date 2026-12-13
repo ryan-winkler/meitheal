@@ -217,6 +217,10 @@ even after a saved status refreshes the card. To verify this with the keyboard, 
 task**, change its status, then close Details and check that **Edit task** has
 focus again.
 
+When you scroll past the title, the toolbar shows the saved title beside the
+ticket key if there is room. Scroll back to the top to see the full title and
+the dates. On a narrow screen, check the key before marking a task done.
+
 When testing new themes, check that the ticket ID stays readable in the toolbar
 in both Light and Dark.
 

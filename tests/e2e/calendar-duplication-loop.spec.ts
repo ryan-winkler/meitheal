@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, test as base } from "@playwright/test"
-import { startHAWebSocketFixture } from "../scripts/ha-websocket-fixture"
+import { fixtureCalendar, startHAWebSocketFixture } from "../scripts/ha-websocket-fixture"
 import {
   ensureSchema,
   getPersistenceClient,
@@ -38,6 +38,9 @@ import {
 } from "../../apps/web/src/domains/notifications/due-date-reminders"
 import { sanitizeTodoTitle } from "../../apps/web/src/lib/cleanup-corrupt-titles"
 import { TaskRepository, resolveIntegrationScope } from "../../apps/web/src/domains/tasks"
+import { GET as getTask } from "../../apps/web/src/pages/api/tasks/[id]"
+import { GET as getActivity } from "../../apps/web/src/pages/api/tasks/[id]/activity"
+import { GET as getTimeline } from "../../apps/web/src/pages/api/tasks/[id]/timeline"
 import { POST as saveCredentials } from "../../apps/web/src/pages/api/integrations/calendar/caldav-credentials"
 import { POST as pushCalendarRoute } from "../../apps/web/src/pages/api/integrations/calendar/push"
 
@@ -53,7 +56,7 @@ const test = base.extend<{ env: { db: Database; ha: HAFixture; holdServices: { d
     )
     const directory = await mkdtemp(join(tmpdir(), "meitheal-cal-dup-"))
     const holdServices: { domain: string; service: string }[] = []
-    const ha = await startHAWebSocketFixture({ holdServices })
+    const ha = await startHAWebSocketFixture({ states: [fixtureCalendar(ENTITY)], holdServices })
     delete process.env.SUPERVISOR_TOKEN
     process.env.HA_BASE_URL = ha.url
     process.env.HA_TOKEN = "calendar-dup-fixture"
@@ -204,7 +207,7 @@ test("native task due-date reminder & outbound write-back include line break, ti
   const manual = await integrationRoute(pushCalendarRoute, "/api/integrations/calendar/push", { task_id: taskId })
   expect(manual.status).toBe(409)
   expect(await manual.text()).toContain("no-sync")
-  expect(await pushTaskToCalendar(ctx.value, taskId, createdTask.title, dueIso)).toBe(false)
+  expect(await pushTaskToCalendar(ctx.value, taskId, createdTask.title, dueIso, undefined, undefined, true)).toBe(false)
   await checkDueDates(now)
   expect(ha.serviceCalls.filter(call => ["create_event", "update_event"].includes(call.service))).toHaveLength(0)
   resetDueDateRemindersForTests()
@@ -212,7 +215,7 @@ test("native task due-date reminder & outbound write-back include line break, ti
   holdServices.push({ domain: "calendar", service: "create_event" })
   const reminding = checkDueDates(now)
   await expect.poll(() => ha.serviceCalls.filter(c => c.service === "create_event").length).toBe(1)
-  const competing = pushTaskToCalendar(ctx.value, taskId, createdTask.title, dueIso)
+  const competing = pushTaskToCalendar(ctx.value, taskId, createdTask.title, dueIso, undefined, undefined, true)
   holdServices.pop()
   ha.releaseService("calendar", "create_event")
   await reminding
@@ -241,6 +244,16 @@ test("native task due-date reminder & outbound write-back include line break, ti
   })
   expect(reminderAct.rows).toHaveLength(1)
   expect(String(reminderAct.rows[0]?.summary)).toContain(ENTITY)
+  for (const [path, route, key] of [["activity", getActivity, "activity"], ["timeline", getTimeline, "events"]] as const) {
+    const response = await integrationRoute(ctx => route({ ...ctx, params: { id: taskId } }),
+      `/api/tasks/${taskId}/${path}`, undefined, "GET")
+    expect(response.status).toBe(200)
+    const result = await response.json()
+    expect(result[key]).toContainEqual(expect.objectContaining({
+      event_type: "calendar_sync", summary: "Calendar due reminder sent", new_value: null, correlation_id: null,
+    }))
+    expect(JSON.stringify(result)).not.toContain(ENTITY)
+  }
 
   // Echo the created reminder back from Google Calendar wrapped in HTML and without uid
   ha.setCalendarEvents([{
@@ -272,10 +285,10 @@ test("native task due-date reminder & outbound write-back include line break, ti
     ticketUrl: "https://ha.local/meitheal_canary?meitheal=%2Fboards%2F1%3Fopen%3D42",
     status: "pending",
   }, { writeTicketDetails: false })
-  expect(minimalDesc).toBe("User notes\n\nAdded from Meitheal")
+  expect(minimalDesc).toBe("Added from Meitheal")
   expect(minimalDesc).not.toContain("HOME-42")
 
-  // Verify outbound pushTaskToCalendar records in-ticket confirmation
+  // The same due reminder still guards against duplicate exports after the queue drains.
   const freshCalCtx = await resolveIntegrationScope(
     db,
     calFixture.binding.id,
@@ -288,14 +301,15 @@ test("native task due-date reminder & outbound write-back include line break, ti
     createdTask.id,
     createdTask.title,
     dueIso,
-    createdTask.description ?? undefined,
+    createdTask.description ?? undefined, undefined, true,
   )
-  expect(pushed).toBe(true)
+  expect(pushed).toBe(false)
   const pushAct = await db.execute({
     sql: "SELECT summary FROM task_activity_log WHERE task_id = ? AND event_type = 'calendar_sync'",
     args: [createdTask.id],
   })
-  expect(pushAct.rows.length).toBeGreaterThanOrEqual(2)
+  expect(pushAct.rows).toHaveLength(1)
+  expect(ha.serviceCalls.filter(call => call.service === "create_event")).toHaveLength(1)
 
   // Verify import-only calendar receives 0 reminder create_event calls
   resetDueDateRemindersForTests()
@@ -480,4 +494,88 @@ test("event identity helpers handle custom board keys, HTML descriptions, plain 
 
   expect(sanitizeTodoTitle("MTH-34: 📋 MTH-30: Veterinário Fiona — DUE — DUE")).toBe("Veterinário Fiona")
   expect(sanitizeTodoTitle("📋 HOME-9: Water plants — DUE")).toBe("Water plants")
+})
+
+for (const reminderFirst of [true, false]) {
+  test(`one calendar delivery for floating due times and distinct Event starts, reminder first = ${reminderFirst}`, async ({ env: { db, ha } }) => {
+    const now = Date.parse("2032-07-12T07:30:00Z")
+    const due = "2032-07-12T09:00:00"
+    const calendar = await integrationFixture({ integration: "calendar", sourceId: ENTITY, purpose: "calendar.sync" })
+    await addCalendarReminderBinding(db, ENTITY)
+    await startCalendarSync({ ...calendarFixtureConfig(calendar.binding, 0), syncMode: "bidirectional", writeBack: true })
+    const repo = new TaskRepository(db, await currentBoardScope(db, "household"))
+    const context = await resolveIntegrationScope(db, calendar.binding.id, calendar.binding.generation, { resource: "task", action: "read" })
+    if (!context.ok) throw new Error("Missing export fixture")
+    const items = [false, true].map(event => ({ id: crypto.randomUUID(), title: event ? "Visit library" : "Collect books", event }))
+    for (const { id, title, event } of items) {
+      await repo.createTask({
+        id, title, description: "", status: "pending", priority: 2, due_date: due, labels: "[]",
+        framework_payload: "{}", area_id: "default", custom_fields: "{}", task_type: "task",
+        progress: 0, parent_id: null, color: null, assigned_to: null,
+        task_kind: event ? "calendar_event" : "standard_action",
+        start_date: event ? "2032-07-12T10:00:00Z" : null, end_date: event ? "2032-07-12T11:00:00Z" : null,
+      })
+    }
+    const creates = () => ha.serviceCalls.filter(call => call.service === "create_event")
+    if (reminderFirst) {
+      await checkDueDates(now)
+      expect(creates()).toHaveLength(2)
+    }
+    for (const { id, title } of items) {
+      expect(await pushTaskToCalendar(context.value, id, title, due, undefined, undefined, true)).toBe(!reminderFirst)
+    }
+    if (!reminderFirst) await checkDueDates(now)
+    expect(creates()).toHaveLength(2)
+    const starts = creates().map(call => Date.parse(String(call.service_data.start_date_time))).sort()
+    const deadline = Date.parse("2032-07-12T08:00:00Z")
+    expect(starts).toEqual([deadline, reminderFirst ? deadline : Date.parse("2032-07-12T10:00:00Z")])
+    expect(await repo.findDueReminderTasks(deadline + 1, deadline + 3600000)).toEqual([])
+    for (const [date, before] of [["2032-03-28T01:30", "2032-03-28"], ["2032-10-31T01:30", "2032-10-31"]] as const) {
+      expect(await repo.updateTask(items[0]!.id, { due_date: date })).toMatchObject({ ok: true })
+      const midnight = Date.parse(before + "T00:00:00Z")
+      expect(await repo.findDueReminderTasks(midnight, midnight + 7200000)).toEqual([])
+    }
+  })
+}
+
+test("a reminder-only Board keeps the current deadline even with manual export disabled", async ({ env: { db, ha } }) => {
+  const now = Date.parse("2032-07-12T08:30:00Z")
+  await addCalendarReminderBinding(db, ENTITY)
+  const repo = new TaskRepository(db, await currentBoardScope(db, "household"))
+  const id = crypto.randomUUID()
+  const detail = async () => (await integrationRoute(ctx => getTask({ ...ctx, params: { id } }),
+    `/api/tasks/${id}`, undefined, "GET")).json()
+  await repo.createTask({
+    id, title: "Pick up books", description: "", status: "pending", priority: 2, due_date: "2032-07-12T09:00:00Z",
+    labels: "[]", framework_payload: "{}", area_id: "default", custom_fields: "{}", task_type: "task",
+    start_date: null, end_date: null, progress: 0, parent_id: null, color: null, assigned_to: null,
+  })
+  const writes = () => ha.serviceCalls.filter(call => call.service === "create_event")
+  await checkDueDates(now)
+  expect(writes()).toHaveLength(1)
+  expect(await detail()).toMatchObject({ calendar_export: "reminder" })
+  await db.execute("INSERT OR REPLACE INTO settings(key,value) VALUES ('calendar_manual_push_enabled','false')")
+  expect(await repo.updateTask(id, { due_date: "2032-07-12T10:00:00Z" })).toMatchObject({ ok: true })
+  expect(await detail()).not.toHaveProperty("calendar_export")
+  await checkDueDates(now + 3600000)
+  await checkDueDates(now + 3600001)
+  expect(writes()).toHaveLength(2)
+  expect(writes()[1]?.service_data.start_date_time).toMatch(/^2032-07-12T10:00/)
+  closeHAConnection()
+  resetPersistenceForTests()
+  await ensureSchema()
+  expect(await detail()).toMatchObject({ calendar_export: "reminder" })
+  const reopened = getPersistenceClient()
+  await reopened.execute({
+    sql: "INSERT INTO calendar_confirmations(confirmation_id,task_id,request_id,provider_event_id,source,payload,created_at) VALUES (?,?,?,NULL,'ha.export_created',?,?)",
+    args: [crypto.randomUUID(), id, "calendar-export:calendar.other", JSON.stringify({ entity_id: "calendar.other" }), now],
+  })
+  await reopened.execute({ sql: "UPDATE calendar_reminder_deliveries SET acknowledged=0 WHERE task_id=? AND due_ms=?", args: [id, Date.parse("2032-07-12T10:00:00Z")] })
+  closeHAConnection()
+  resetPersistenceForTests()
+  await ensureSchema()
+  const result = await detail()
+  expect(result).toMatchObject({ calendar_export: "uncertain" })
+  expect(result).not.toHaveProperty("calendar_push")
+  expect(JSON.stringify(result)).not.toContain(ENTITY)
 })

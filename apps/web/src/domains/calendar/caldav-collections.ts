@@ -1,13 +1,15 @@
-import { createHash } from "node:crypto"
-import { getPersistenceClient, validateIntegrationScope, type IntegrationScope } from "@domains/tasks"
-import { discoverCalendars, resolveCalDAVHref } from "./caldav-client"
+import { calDAVCollectionId } from "../../lib/caldav-collection-id"
+import { shiftCalendarDay } from "../../lib/calendar-day"
+import {
+  canReadBoardAggregate, boardAdministratorExpiry, getPersistenceClient, readCalDAVApproval, resolveIntegrationScope,
+  validateIntegrationScope, type BoardScope, type IntegrationScope, type WorkBinding,
+} from "@domains/tasks"
+import { discoverCalendars, listCalDAVEvents, resolveCalDAVHref } from "./caldav-client"
 import { decodeCalendarSetting } from "./calendar-policy"
 
 /** Never place provider URLs in the client or treat a display name as an identifier. */
 export function collectionId(url: string, href: string): string {
-  const target = resolveCalDAVHref(url, href)
-  if (target.search || target.hash) throw new Error("Choose a CalDAV collection with a stable path.")
-  return createHash("sha256").update(target.href.replace(/\/+$/, "")).digest("hex")
+  return calDAVCollectionId(resolveCalDAVHref(url, href))
 }
 
 /** A provider may return unsupported paths alongside valid calendars. */
@@ -63,5 +65,42 @@ export async function listApprovedProfile(context: IntegrationScope) {
     collections: Array.from(choices, ([id, { name, path }]) => ({
       id, name: repeatedNames.has(name) ? `${name} · ${path}` : name,
     })),
+  }
+}
+
+/** A single Plan time request shares discovery across this destination's selected collections. */
+export async function openCalDAVBusyReader(scope: BoardScope, binding: WorkBinding, signal: AbortSignal) {
+  if (!boardAdministratorExpiry(scope)) throw new Error("Calendar access changed")
+  const db = getPersistenceClient()
+  const read = { resource: "task", action: "read" } as const
+  const access = await resolveIntegrationScope(db, binding.id, binding.generation, read, scope)
+  if (!access.ok || access.value.binding.integration !== "caldav" ||
+    access.value.binding.sourceId !== "configured-caldav" || access.value.binding.purpose !== "calendar.sync")
+    throw new Error("Calendar access changed")
+  const approval = await readCalDAVApproval(db, access.value.binding)
+  const profile = await readCalDAVProfile()
+  if (!approval || !profile) throw new Error("Calendar unavailable")
+  const operationAllowed = async () => !signal.aborted &&
+    (await validateIntegrationScope(access.value, db, read)).ok && await canReadBoardAggregate(db, scope) &&
+    JSON.stringify(await readCalDAVApproval(db, access.value.binding)) === JSON.stringify(approval) &&
+    JSON.stringify(await readCalDAVProfile()) === JSON.stringify(profile)
+  if (!await operationAllowed()) throw new Error("Calendar access changed")
+  const { decryptCalDAVPassword } = await import("../../pages/api/integrations/calendar/caldav-credentials")
+  const config = {
+    url: profile.url, username: profile.username, password: decryptCalDAVPassword(profile.encrypted, { readOnly: true }),
+  }
+  const calendars = await discoverCalendars(config, { operationAllowed, signal })
+  return async (id: string, start: Date, end: Date) => {
+    if (!approval.collections.includes(id) || !await operationAllowed()) throw new Error("Calendar access changed")
+    const matches = calendars.filter(calendar => selectableCollectionId(config.url, calendar.href) === id)
+    if (matches.length !== 1) throw new Error("Calendar unavailable")
+    const result = await listCalDAVEvents(config, matches[0]!.href, start, end, { operationAllowed, signal, busyOnly: true })
+    if (!await operationAllowed()) throw new Error("Calendar access changed")
+    return {
+      verified: result.skippedSeries === 0 && result.unsupportedRules === 0,
+      events: result.events.filter(event => !event.transparent).map(event => ({
+        start: event.dtstart, end: event.dtend ?? (event.allDay ? shiftCalendarDay(event.dtstart, 1) : ""),
+      })),
+    }
   }
 }

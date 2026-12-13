@@ -109,7 +109,8 @@ await ensureSchema();
 const db = getPersistenceClient();
 const repo = new TaskRepository(db, scope);
 const hierarchyRepo = new HierarchyRepository(db, scope);
-if (!compactRefresh && canCreate && (await isFeatureEnabled("habits").catch(() => false))) {
+// Calendar navigation and preview refreshes must never generate work.
+if (renderedView !== "calendar" && !compactRefresh && canCreate && (await isFeatureEnabled("habits").catch(() => false))) {
   await new TemplateRepository(db, scope).ensureDueRoutineTasks(timezone || "UTC").catch(() => 0)
 }
 const { rows: [boardMetadata] } = await db.execute({ sql: "SELECT name FROM task_boards WHERE id = ?", args: [boardId] })

@@ -66,6 +66,10 @@ This file is the canonical design-engineering specification and `learn-taste` le
 | Recent Activity | Separate cards repeated borders and moved on hover or entrance. | Use one stationary Tabler list with action icons, compact metadata, and a single Refresh action. | Events are easier to scan, and the list stays still during focus and touch scrolling. |
 | Workspace tour | The tour repeated a profile step and injected a dismissal message into the page layout. | Teach the workspace controls, show one toast on exit, and return focus to the keyboard menu. | Closing the tour keeps the current page in place and leaves replay within reach. |
 | Light theme actions | Paper Emerald and Nordic Frost primary fills made small white labels hard to read. Paper Emerald accent text also lost contrast on hovered rows. | Use darker themed fills for the same white labels, and use the darker Paper Emerald text token on colored rows. | Primary actions and their hover states meet the same contrast requirements as other controls. |
+| Calendar exports | A generic success toast implied that the task and event would stay in sync. | Show the shared fields before creation. Replace the action with a persistent status and a Home Assistant recovery step. | People can check the original event after an interruption without creating a duplicate. |
+| Calendar Routine preview | Opening Calendar generated tasks. A due date gave no indication of the current check-in. | Show one collapsed list of upcoming Routines. Label the next due date, current check-in and generated ticket separately. Open an existing ticket in the inspector and return focus to its link. | People can check the schedule without creating work or losing their place. |
+| Timed deadlines | A saved deadline with a time looked empty. Create event could use an earlier date while an edit was saving. | Display the time and its time zone. Wait for the saved version before sending. Keep invalid dates and unsaved drafts available for correction. | People can check the same deadline that the calendar receives. |
+| Event dates | A synced trip lost its last day in Today. Editing one field changed both timestamps. | Show the last included date in Task Details and Plan time. Name the time zone used for editing. Preserve unchanged timestamps. | People can compare a trip with the original invitation and adjust one time without moving the other. |
 | Calendar Sync | A count of discovered Home Assistant calendars looked like a successful import. The same switch also stopped direct CalDAV imports. | Show registered sources, import frequency, last success, saved counts and incomplete attempts. Give each CalDAV destination its own selection and pause controls. | Households can check what actually ran and change one source without affecting another. |
 | Plugin Health | Four counters and repeated badges made saved plugin checks look like live certification. | Show one status summary, one state per plugin, and a Tabler disclosure for check details. | Administrators can find the next action and distinguish setup checks from a browser runtime error. |
 | Grouped Kanban moves | Cards could only land inside a matching group. The reorder grip also appeared on a group with nowhere to move. | Accept lane drops and keep the card's grouping value. Show the Tabler grip when there is another group in the lane. Use the user's theme and panel style for the group surface. | Users can move tasks through the workflow, reorder whole groups, and see an action only when it can move a group. |
@@ -107,8 +111,21 @@ This file is the canonical design-engineering specification and `learn-taste` le
 - **After** The picker sits beside the draft. It inserts at the caret and returns focus to the text field. Each reaction stays with the item it changes.
 - **Why** A person can add an emoji while writing without publishing anything or losing their place.
 
+### Identify a task while reading comments
+
+- **Before** The title scrolled away from Mark as Done. A narrow toolbar could cut off a date or the last digits of a ticket key.
+- **After** The toolbar swaps timestamps for the saved title once the entire title field scrolls above the reading area. The ticket key and actions stay in place. On phones, omit secondary text first. Let a long ticket key wrap inside its badge and keep full touch targets.
+- **Why** A reader can check the task before completing it without losing their place or hearing the title twice.
+
 ### Task details on phones and larger screens
 
 - **Before** A second scroll container could move Close out of reach. An empty label list reserved a row and ordinary tasks showed a blank event form.
 - **After** Only the reading column scrolls. Kind shares the properties grid. An empty description starts short, with mode controls visible. Event details opens for saved dates, a location or an event.
 - **Why** Keep the title, shopping list and due date easy to find. Leave room for full dates and assignments on a narrow phone.
+
+### Repeat settings on a phone
+
+| Before | After | Why |
+| --- | --- | --- |
+| The frequency and end controls could extend beyond the right edge at 320 pixels. | The label sits above the frequency. End choices can wrap. The middle of the dialog scrolls between the title and actions. | People can inspect the complete rule and confirm it with one hand in either orientation. |
+| A repeating task always looked tied to a fixed date. | The date choice appears when a local repeat rule is active. Managed schedules identify the calendar or Routine that controls them. | A household can choose a fixed schedule or a gap after completion without adding another field to one-off tasks. |

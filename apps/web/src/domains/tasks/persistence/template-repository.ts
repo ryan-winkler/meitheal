@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { isRoutineActiveForPeriod, routinePeriod, routineStreakDayStep } from "../routine-period"
+import { isRoutineActiveForPeriod, nextRoutineDue, routinePeriod, routineStreakDayStep } from "../routine-period"
 import type { Client, InValue } from "@libsql/client"
 import {
   requireBoardScope,
@@ -15,7 +15,16 @@ import { ownedPlanning, storageBoardId } from "./board-storage"
 import { sql, sourceSql } from "./sql-fragment"
 import { TaskRepository } from "./task-repository"
 import { changeBoardGrants } from "./board-grant-fence"
+import { isClosedStatus, isDoneStatus } from "../../../lib/status-config"
 import { scopedTaskRead } from "./board-work-query"
+
+export interface RoutinePreview {
+  name: string
+  period: string
+  checkIn: "complete" | "pending" | "closed"
+  ticket: string | null
+  nextDue: string | null
+}
 
 export interface RoutineTemplateRow {
   id: string
@@ -256,20 +265,24 @@ export class TemplateRepository {
     })
     if (result.status === "locked") throw new BoardOperationError("continuity_locked", "Current template authority is unavailable")
   }
-  async findRoutines(areaId?: string, projectId?: string): Promise<RoutineTemplateRow[]> {
+  private async visibleRoutines(tx: Pick<Client, "execute">, areaId?: string, projectId?: string) {
     const filter = areaId
       ? sql`AND json_extract(template_json,'$.area_id')=${areaId}`
       : sourceSql("")
     const project = projectId
       ? sql`AND json_extract(template_json,'$.project_id')=${projectId}`
       : sourceSql("")
+    const { rows } = await tx.execute(
+      sql`SELECT * FROM task_templates AS template WHERE ${ownedPlanning(this.scope, "template")} AND is_routine=1 AND retired_at IS NULL ${filter} ${project} ORDER BY position,created_at,id`
+    )
+    const visible = []
+    for (const row of rows) if (await this.visible(tx, row)) visible.push(row)
+    return visible
+  }
+  async findRoutines(areaId?: string, projectId?: string): Promise<RoutineTemplateRow[]> {
     const tx = await this.db("read").transaction("read")
     try {
-      const { rows } = await tx.execute(
-        sql`SELECT * FROM task_templates AS template WHERE ${ownedPlanning(this.scope, "template")} AND is_routine=1 AND retired_at IS NULL ${filter} ${project} ORDER BY position,created_at,id`
-      )
-      const visible = []
-      for (const row of rows) if (await this.visible(tx, row)) visible.push(row)
+      const visible = await this.visibleRoutines(tx, areaId, projectId)
       await tx.commit()
       return visible.map((row) => ({
         id: String(row.id),
@@ -287,6 +300,85 @@ export class TemplateRepository {
       tx.close()
     }
   }
+  /** Read the template, active placement and current ticket in one authorized snapshot. */
+  async calendarPreview(today: string, selection: {
+    area?: string | undefined
+    project?: string | undefined
+    user?: string | undefined
+    search?: string | undefined
+  } = {}): Promise<RoutinePreview[]> {
+    if (!scopePermits(this.scope, { resource: "routine", action: "read" }) ||
+        !scopePermits(this.scope, { resource: "task", action: "read" }) ||
+        (selection.project && !scopePermits(this.scope, { resource: "project", action: "read" })) ||
+        (selection.area && !scopePermits(this.scope, { resource: "area", action: "read" }))) return []
+    const reader = boardOperationClient(this.db("read"), this.scope, { resource: "task", action: "read" })
+    const tx = await reader.transaction("read")
+    try {
+      const templates = await this.visibleRoutines(tx, undefined, selection.project)
+      const day = new Date(`${today}T00:00:00Z`)
+      const entries = templates.map(template => {
+        const body = templateObject(String(template.template_json))
+        const cadence = String(template.cadence ?? template.frequency ?? "daily")
+        return {
+          id: String(template.id), name: String(template.name), cadence,
+          period: routinePeriod(cadence, day),
+          area: body.area_id || null, project: body.project_id || null,
+          user: body.assigned_to || null,
+        }
+      }).filter(entry => !selection.search || entry.name.toLowerCase().includes(selection.search.toLowerCase()))
+      if (!entries.length) {
+        await tx.commit()
+        return []
+      }
+      // Match the writer's first ticket per period day. Historical tasks only
+      // contribute to COUNT. A changed assignee belongs to the actual ticket.
+      const { rows } = await tx.execute(scopedTaskRead(this.scope, sql`
+        periods AS (
+          SELECT key AS idx, json_extract(value,'$.id') AS template_id,
+            substr(json_extract(value,'$.period'),1,10) AS day,
+            json_extract(value,'$.project') AS project_id,
+            json_extract(value,'$.area') AS area_id
+          FROM json_each(${JSON.stringify(entries)})
+        ), occurrences AS (
+          SELECT p.idx, COALESCE(project.area_id, p.area_id) AS area_id,
+            t.status, t.ticket_ref, t.assigned_to, substr(t.due_date,1,10) = p.day AS current_period,
+            t.project_id AS task_project, COALESCE(task_project.area_id, t.area_id) AS task_area,
+            count(t.id) OVER (PARTITION BY p.idx) AS generated,
+            row_number() OVER (PARTITION BY p.idx ORDER BY
+              (substr(t.due_date,1,10) = p.day) DESC, t.created_at, t.id) AS position
+          FROM periods p
+          LEFT JOIN scoped_projects project ON project.id = p.project_id
+          LEFT JOIN scoped_tasks t ON t.source_template_id = p.template_id AND t.routine_occurrence
+          LEFT JOIN scoped_projects task_project ON task_project.id = t.project_id
+          WHERE p.project_id IS NULL OR (project.retired_at IS NULL AND project.status = 'active')
+        ) SELECT * FROM occurrences WHERE position = 1`, "with", "minimal"))
+      const preview: RoutinePreview[] = []
+      for (const row of rows) {
+        const entry = entries[Number(row.idx)]!
+        const current = row.current_period === 1
+        const assigned = current ? row.assigned_to : entry.user
+        if (selection.user && selection.user !== (assigned || "__unassigned__")) continue
+        if (selection.area && selection.area !== (row.area_id || "default")) continue
+        if (current && selection.project && selection.project !== row.task_project) continue
+        if (current && selection.area && selection.area !== (row.task_area || "default")) continue
+        const status = String(row.status)
+        const state = !current ? null : isDoneStatus(status) ? "complete" : isClosedStatus(status) ? "closed" : "open"
+        const { name, cadence, period } = entry
+        const nextDue = nextRoutineDue(cadence, period, today, Number(row.generated), state)
+        if (!nextDue && !current) continue
+        preview.push({
+          name, period, nextDue,
+          checkIn: state === "complete" || state === "closed" ? state : "pending",
+          ticket: current && row.ticket_ref ? String(row.ticket_ref) : null,
+        })
+      }
+      await tx.commit()
+      return preview.sort((a, b) => (a.nextDue ?? "z").localeCompare(b.nextDue ?? "z") || a.name.localeCompare(b.name))
+    } finally {
+      tx.close()
+    }
+  }
+
   async findHabits() {
     return this.findRoutines()
   }

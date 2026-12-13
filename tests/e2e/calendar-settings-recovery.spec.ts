@@ -191,3 +191,41 @@ test("Calendar Settings shows the export-only source in Irish and leaves inbound
   await expect(page.locator("#cal-sources")).toContainText("Easpórtáil amháin")
   await expect(page.locator("#test-cal")).toBeDisabled()
 })
+
+test("a legacy HA interval can be saved when only another preference changes", async ({ page }) => {
+  await page.route("**/api/settings", async route => {
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...await response.json(), calendar_sync_interval_ms: "30000", calendar_sync_mode: "import" } })
+  })
+  await page.route("**/api/integrations/calendar/status", route => route.fulfill({ json: { calendars: [] } }))
+  const submitted: number[] = []
+  await page.route("**/api/integrations/calendar/sync", async route => {
+    expect(route.request().postDataJSON().sync_mode).toBe("import")
+    submitted.push(route.request().postDataJSON().interval_ms)
+    await route.fulfill({ json: { ok: true } })
+  })
+  await page.goto("/settings#connections-settings")
+  await page.getByRole("button", { name: /^Calendar Sync / }).click()
+  await expect(page.locator("#cal-sync-interval")).toHaveValue("60000")
+  await expect(page.locator("#cal-sync-direction")).toHaveValue("import")
+  await page.locator("#cal-manual-push").click()
+  await page.locator("#save-cal").click()
+  await expect.poll(() => submitted).toEqual([60000])
+})
+
+test("the destination limit explains how to retry and retains the selection", async ({ page }) => {
+  await page.route("**/api/integrations/calendar/status", route => route.fulfill({ json: {
+    calendars: [{ entity_id: "calendar.school", friendly_name: "School" }],
+  } }))
+  await page.route("**/api/integrations/calendar/sync", route => route.fulfill({
+    status: 400, json: { type: "https://meitheal.local/problems/calendar-limit" },
+  }))
+  await page.goto("/settings#connections-settings")
+  await page.getByRole("button", { name: /^Calendar Sync / }).click()
+  const toggle = page.locator(".cal-entity-toggle").first()
+  await toggle.check()
+  await page.locator("#save-cal").click()
+  await expect(page.getByText(/Disable an unused destination and save again/).first()).toBeVisible()
+  await expect(toggle).toBeChecked()
+  await expect(page.locator("#save-cal")).toBeEnabled()
+})

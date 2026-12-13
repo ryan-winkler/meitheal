@@ -157,7 +157,7 @@ export function calendarIntervalOverlaps(interval: [number, number], ranges: [nu
   return ranges.some(([first, last]) => interval[0] < last && interval[1] > first)
 }
 
-function calendarStartInstant(raw: string, timezone: string): number {
+export function calendarStartInstant(raw: string, timezone: string): number {
   const wallTime = DATE_ONLY.test(raw) ? raw + "T00:00" : raw
   if (!FLOATING_DATETIME.test(wallTime)) return parseDueTime(raw, timezone)
   const wall = Date.parse(wallTime.replace(" ", "T") + "Z")
@@ -184,6 +184,11 @@ export function calendarOccurrenceStartKey(start: string, timezone: string): str
   if (DATE_ONLY.test(raw)) return raw
   const instant = calendarStartInstant(raw, timezone)
   return Number.isFinite(instant) ? String(instant) : raw
+}
+
+/** A moved instance keeps its original identity. Its visible start still controls placement. */
+export function linkedCalendarOccurrenceKey(event: { id: string, start: string, originalStart?: string }, timezone: string): string {
+  return event.id + "/" + calendarOccurrenceStartKey(event.originalStart ?? event.start, timezone)
 }
 
 export function formatCalendarEventTime(start: string, timezone: string): string | null {
@@ -264,7 +269,8 @@ export function calendarEventSpanDays(
   if (!startDay) return null
   if (task.task_kind === "calendar_event" && typeof task.end_date === "string" && task.end_date.trim()) {
     const endRaw = task.end_date.trim()
-    const boundary = task.calendar_sync_state === "synced" || !DATE_ONLY.test(endRaw) ? "exclusive-end" : "start"
+    // Imported dates are already inclusive on tickets. Only provider payloads keep exclusive dates.
+    const boundary = DATE_ONLY.test(endRaw) ? "start" : "exclusive-end"
     const parsedEnd = calendarEventDay(endRaw, timezone, boundary) ?? calendarDayFromInput(endRaw, timezone)
     const endDay = parsedEnd && parsedEnd > startDay ? parsedEnd : startDay
     return { startDay, endDay }
@@ -276,11 +282,7 @@ export function effectiveOverdueDeadline(
   task: TaskWindowInput,
 ): string | null {
   if (task.task_kind === "calendar_event" && typeof task.end_date === "string" && task.end_date.trim()) {
-    const endRaw = task.end_date.trim()
-    if (DATE_ONLY.test(endRaw) && task.calendar_sync_state === "synced") {
-      return shiftCalendarDay(endRaw, -1)
-    }
-    return endRaw
+    return task.end_date.trim()
   }
   return effectiveTaskScheduledDate(task)
 }

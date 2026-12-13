@@ -11,6 +11,7 @@ export function isPrivateWorkSetting(key: string): boolean {
   return key === WORK_DESTINATIONS_KEY
     || key === "capture-board-preferences"
     || key.startsWith("caldav:approval:")
+    || key.startsWith("calendar:series:")
     || key === "custom_fields"
     || key.startsWith("custom_fields:board:")
 }

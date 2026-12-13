@@ -8,15 +8,14 @@
  */
 
 import { browserUuid } from "@lib/browser-uuid"
-import { taskApi } from "@lib/task-api-client"
+import { sameTaskApiContext, taskApi } from "@lib/task-api-client"
 import { currentTaskApiContext, taskApiHeaders } from "@lib/task-api"
 import { defaultChildTaskType, normalizeEditableTaskType } from "@lib/task-editor-fields"
-import { CUSTOM_RECURRENCE_SENTINEL, enhanceRecurrenceSelect } from "@lib/recurrence-picker"
-import { describeRule } from "@domains/tasks/recurrence"
 import { shouldShowManualCalendarPush } from "@lib/calendar-push-policy"
 import { showToast } from "@lib/toast"
 
 export interface LabelsSubtasksDeps {
+  calendarTaskVersion: (taskId: string) => Promise<number | null>
   saveTD: (field: string, value: unknown) => Promise<unknown>
   getCurrentTaskId: () => string | null
   openTaskDetail: (id: string) => void
@@ -26,8 +25,9 @@ export interface LabelsSubtasksDeps {
 /**
  * Initialise labels chip bar + inline subtask creation form.
  */
-export function initLabelsAndSubtasks({ saveTD, getCurrentTaskId, openTaskDetail, signal }: LabelsSubtasksDeps): {
+export function initLabelsAndSubtasks({ calendarTaskVersion, saveTD, getCurrentTaskId, openTaskDetail, signal }: LabelsSubtasksDeps): {
   resetChild: () => void
+  loadCalendar: (task: Record<string, unknown>) => void
   addLabelChip: (label: string) => void
   getCurrentLabels: () => string[]
   setCurrentLabels: (labels: string[]) => void
@@ -52,6 +52,7 @@ export function initLabelsAndSubtasks({ saveTD, getCurrentTaskId, openTaskDetail
         currentLabels = currentLabels.filter((l) => l !== label)
         chip.remove()
         saveTD("labels", JSON.stringify(currentLabels))
+        syncTdPushVisibility()
       }, opts)
     chip.appendChild(removeBtn)
     labelsDiv.appendChild(chip)
@@ -72,80 +73,78 @@ export function initLabelsAndSubtasks({ saveTD, getCurrentTaskId, openTaskDetail
       addLabelChip(val)
       input.value = ""
       saveTD("labels", JSON.stringify(currentLabels))
+      syncTdPushVisibility()
     }, opts)
-
-  // Google Calendar recurrence picker + save on change
-  const tdRecurrenceSelect = document.getElementById("td-recurrence") as HTMLSelectElement | null
-  if (tdRecurrenceSelect) {
-    enhanceRecurrenceSelect(tdRecurrenceSelect, {
-      allowNone: true,
-      noneLabel: "Does not repeat",
-      getAnchorDate: () =>
-        (document.getElementById("td-due-date") as HTMLInputElement | null)?.value ||
-        (document.getElementById("td-start-date") as HTMLInputElement | null)?.value ||
-        new Date(),
-      signal,
-    })
-    tdRecurrenceSelect.addEventListener("change", (e) => {
-      const val = (e.target as HTMLSelectElement).value || null
-      if (val === CUSTOM_RECURRENCE_SENTINEL) return
-      saveTD("recurrence_rule", val)
-      const descEl = document.getElementById("td-recurrence-desc")
-      if (descEl) {
-        descEl.textContent = val ? describeRule(val) : ""
-      }
-    }, opts)
-  }
 
   // Manual "Push to Calendar" action + smart policy visibility
   const pushCalendarBtn = document.getElementById("td-push-calendar-btn") as HTMLButtonElement | null
   const pushCalendarRow = pushCalendarBtn?.closest<HTMLElement>('[data-layout-item="calendar-push"]') ?? null
+  const status = document.getElementById("td-calendar-status")
+  let preview = "", receipt = "", generation = 0
   const syncTdPushVisibility = () => {
-    const visible = shouldShowManualCalendarPush(window.mSettings)
-    if (pushCalendarRow) pushCalendarRow.hidden = !visible
+    if (!pushCalendarBtn || !pushCalendarRow || !status) return
+    const hasDate = (id: string) => document.querySelector<HTMLInputElement>("#td-" + id)?.value
+    const dated = hasDate("due-date") || (hasDate("task-kind") === "calendar_event" && hasDate("start-date"))
+    const visible = Boolean(preview && dated && !currentLabels.includes("no-sync") && shouldShowManualCalendarPush(window.mSettings))
+    pushCalendarRow.hidden = !(visible || receipt)
+    pushCalendarBtn.hidden = !visible || !!receipt
+    status.textContent = status.dataset[receipt || preview] ?? ""
   }
-  syncTdPushVisibility()
+  const setBusy = (busy: boolean) => {
+    if (!pushCalendarBtn) return
+    pushCalendarBtn.disabled = busy
+    const label = pushCalendarBtn.querySelector("span")
+    if (label) label.textContent = pushCalendarBtn.dataset[busy ? "sending" : "label"] ?? ""
+  }
+  function loadCalendar(task: Record<string, unknown>) {
+    generation++
+    preview = String(task.calendar_push ?? "")
+    receipt = String(task.calendar_export ?? "")
+    setBusy(false)
+    syncTdPushVisibility()
+  }
+  for (const id of ["td-due-date", "td-start-date", "td-task-kind"]) {
+    document.getElementById(id)?.addEventListener("change", syncTdPushVisibility, opts)
+  }
   window.addEventListener("meitheal:calendar-push-policy-changed", syncTdPushVisibility, opts)
-  if (pushCalendarBtn) {
-    pushCalendarBtn.addEventListener("click", async () => {
-      const currentTaskId = getCurrentTaskId()
-      if (!currentTaskId) return
-      pushCalendarBtn.disabled = true
-      const labelEl = pushCalendarBtn.querySelector("span")
-      const prevLabel = labelEl?.textContent ?? "Push to Calendar"
-      if (labelEl) labelEl.textContent = "Pushing…"
-      try {
-        const ctx = currentTaskApiContext()
-        const res = await fetch("/api/integrations/calendar/push", {
-          method: "POST",
-          headers: ctx
-            ? taskApiHeaders(ctx, { "content-type": "application/json" })
-            : { "content-type": "application/json" },
-          signal,
-          body: JSON.stringify({ task_id: currentTaskId }),
-        })
-        const data = await res.json().catch(() => ({}))
-        if (res.ok) {
-          const count = Number(data.pushed ?? 1)
-          showToast(
-            count > 1 ? `Pushed to ${count} calendars` : "Pushed to calendar",
-            "success",
-          )
-        } else {
-          showToast(String(data.error || "Could not push task to calendar"), "error")
-        }
-      } catch {
-        if (!signal?.aborted) {
-          showToast("Network error pushing task to calendar", "error")
-        }
-      } finally {
-        if (!signal?.aborted) {
-          pushCalendarBtn.disabled = false
-          if (labelEl) labelEl.textContent = prevLabel
-        }
+  pushCalendarBtn?.addEventListener("click", async () => {
+    const currentTaskId = getCurrentTaskId(), opened = generation
+    const current = () => !signal?.aborted && opened === generation && getCurrentTaskId() === currentTaskId
+    if (!currentTaskId || pushCalendarBtn.hidden || pushCalendarBtn.disabled) return
+    setBusy(true)
+    try {
+      const ctx = currentTaskApiContext()
+      const version = await calendarTaskVersion(currentTaskId).catch(() => null)
+      if (!current()) return
+      syncTdPushVisibility()
+      if (pushCalendarBtn.hidden) return
+      if (version === null || !ctx || !sameTaskApiContext(ctx, currentTaskApiContext())) {
+        showToast(pushCalendarBtn.dataset.unsaved ?? "", "error")
+        return
       }
-    }, opts)
-  }
+      const res = await fetch("/api/integrations/calendar/push", {
+        method: "POST",
+        headers: taskApiHeaders(ctx, { "content-type": "application/json" }),
+        signal,
+        body: JSON.stringify({ task_id: currentTaskId, task_version: version, include_details: preview === "details" }),
+      })
+      const data = await res.json()
+      if (!current()) return
+      if (["created", "existing", "reminder", "uncertain", "partial"].includes(data.status)) {
+        receipt = data.status === "existing" ? "created" : data.status
+        syncTdPushVisibility()
+      } else {
+        showToast(String(data.error || "Could not create calendar event"), "error")
+      }
+    } catch {
+      if (current()) {
+        receipt = "uncertain"
+        syncTdPushVisibility()
+      }
+    } finally {
+      if (current()) setBusy(false)
+    }
+  }, opts)
 
   // Keep the child editor bound to the task where it was opened.
   const addSubBtn = document.getElementById("td-add-subtask-btn")
@@ -246,6 +245,7 @@ export function initLabelsAndSubtasks({ saveTD, getCurrentTaskId, openTaskDetail
 
   return {
     resetChild,
+    loadCalendar,
     addLabelChip,
     getCurrentLabels: () => currentLabels,
     setCurrentLabels: (labels: string[]) => { currentLabels = labels },

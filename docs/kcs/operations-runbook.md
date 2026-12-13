@@ -10,6 +10,22 @@ description: "Diagnose and recover from operating problems."
 
 On a disposable Board, give two tasks the same title and add the title as a label on one of them. Search for the title with Labels selected. Check that the labelled task ranks first and that the other result shows only a title match. Complete each task separately and verify both records. A second update with a stale task version must return a conflict. Read the current task before retrying.
 
+## Check a Routine preview
+
+Use a disposable Board with daily, weekly, selected-day and monthly Routines. In standalone and Home Assistant ingress, open **Calendar → Routine preview** before visiting Today. Refresh and restart the app. Check that the task count, ticket numbers, check-ins, reminders and connected calendars stay unchanged. Compare the dates with the household timezone, including a clock change and a short month.
+
+Open Today to generate a due task. Return to Calendar and open its ticket. Close the inspector and check keyboard focus. Complete the Routine twice. Only one task should show the completed check-in. Edit the cadence, check the last allowed occurrence and close the Project. Check that an account outside the Routine audience sees no preview. Run `tests/e2e/calendar-routine-preview.spec.ts` with the built app and `MEITHEAL_TEST_BROWSER=1` for the local fixture checks.
+
+## Check Event dates between calendars
+
+On a test Board, import a three-day all-day event from CalDAV or Home Assistant. For 28 through 30 March the provider end is 31 March. Check that the ticket and Plan time show 30 March and that Today includes the final day. Create a separate local Event for those same dates. Check that manual and automatic exports each send 31 March as the end on separate test calendars. See the [Home Assistant event contract](https://contributors.home-assistant.io/core/entities/calendar/) and [iCalendar event definition](https://www.rfc-editor.org/rfc/rfc5545#section-3.6.1).
+
+Set the household to Europe/Dublin and use a browser in another time zone. Edit only the end of a timed Event with an explicit offset. Confirm the saved start still has that offset and its seconds. Check a floating time during each clock change. A missing or ambiguous time should block export before delivery. Check the provider payload for an Event location only when task details are explicitly enabled.
+
+On a task with a timed deadline, delay the date update and select **Create event**. The calendar request must wait for the save and use the returned task version. A failed save or invalid date must stop the request. A manual export with a stale `task_version` must return HTTP 409 without a calendar write.
+
+Run the calendar event dates, bridge delivery, calendar bridge, calendar export guard and `tests/e2e/calendar-save-before-export.spec.ts` checks. Set `MEITHEAL_TEST_BROWSER=1` for the browser checks. Run the event dates spec again with `TZ=Asia/Kolkata` to check a different server offset.
+
 ## Check a planned task
 
 Use an editable test task with a deadline. Set a block for the preceding day. Verify the planned hours in Calendar, move the block onto the deadline day, then clear the block. The task should appear once on the deadline day and keep its due date. A planning-only edit does not write to a connected calendar or to-do list.
@@ -245,7 +261,9 @@ Use this after changing the Calendar shell, `calendar-controller.ts`, or route-s
 
 ### Check calendar selection limits
 
-Use a disposable installation. Run the calendar and CalDAV sync failure specs against the local fixtures. Save ten approved Home Assistant destinations. Try an eleventh and verify HTTP 400 with the original settings intact. For an older selection above the limit, check `capacityReached` on the affected Board and reduce the selection.
+Use a disposable installation. Run the calendar and CalDAV sync failure specs against the local fixtures. Save ten approved Home Assistant destinations. Try an eleventh and verify HTTP 400 with problem type `https://meitheal.local/problems/calendar-limit`. Confirm that Settings explains the limit and retains the selection for correction. The stored settings must stay intact. For an older selection above the limit, check `capacityReached` on the affected Board and reduce the selection.
+
+Set a legacy 30-second schedule with no listed calendars and an import-only direction. Change only manual push and save. Check that the schedule now reads one minute and the direction remains import-only. For a linked comment, interrupt the first read and restore the connection. The first successful read should focus the requested comment. A later check must leave focus alone.
 
 Disable Groups and Projects. A whole-Board CalDAV destination should still appear. Check `approvedIntervalMs` on that destination even when the job has stopped. Zero means manual approval. A null value means no current approval. Discovery reports the number of skipped paths in `unsupportedCollections`. Confirm that an unsupported path and a repeated collection ID cannot become approved.
 
@@ -256,9 +274,21 @@ Use a disposable Board and a synthetic CalDAV profile. Run the [calendar setup](
 1. Save a profile with two collections. The profile alone must cause no imports. Approve only one collection for that Board and select **Manual only**. Restart the app and confirm that no tasks appear. Use **Sync now** and check the title, Board, last success and saved count.
 2. Select a positive frequency. Verify one initial import and one timer per destination. Add a third collection to the provider. Confirm the new calendar remains excluded after restart and after a manual sync.
 3. Select two approved Home Assistant calendars, save and remove one. Check the remaining source and the independent CalDAV registration. Disable all HA selections, then pause CalDAV and restart. Confirm there are no new imports and that existing tasks remain.
-4. Change the profile or Board approval during an import. Confirm a stale choice cannot resume the job or commit to a different Board. Check that the ordinary Settings export contains no CalDAV approvals or passwords. Verify the destination as a manager before choosing collections again.
-5. Add an appointment whose original start is outside the sync window. Supply one extra date twice with `RDATE` inside the window. Run **Sync now** twice. Confirm one task, one visible date and the same ticket on both runs. Exclude that date and supply a different extra date. Confirm the excluded date no longer appears in the new import.
-6. In a separate event, add an invalid period. Verify that sync reports an incomplete import while the valid appointment remains available. Repair the period and retry. A `caldav.recurrence.unsupported` warning means the provider supplied a rule the app cannot expand. Check explicitly listed starts in the source calendar.
+4. Approve collections on two Boards and retire one Board. Save the same CalDAV address, username and password again. Check that the active import keeps its schedule and last successful sync time. Restore the other Board and verify that its original approval remains valid.
+5. Repeat with a changed password, username and server address in separate runs. Each change must pause imports. Verify that restoring the retired Board leaves its destination disabled. An operator who cannot restore that Board must be unable to save even an identical profile.
+6. Change the profile or Board approval during an import. Confirm a stale choice cannot resume the job or commit to a different Board. Check that the ordinary Settings export contains no CalDAV approvals or passwords. Verify the destination as a manager before choosing collections again.
+7. Add an appointment whose original start is outside the sync window. Supply one extra date twice with `RDATE` inside the window. Run **Sync now** twice. Confirm one task, one visible date and the same ticket on both runs. Exclude that date and supply a different extra date. Confirm the excluded date no longer appears in the new import.
+8. In a separate event, add an invalid period. Verify that sync reports an incomplete import while the valid appointment remains available. Repair the period and retry.
+9. Select **Manual only**. Try `FREQ=HOURLY` and `FREQ=DAILY;BYHOUR=10,12` separately. Give each series an explicit start and two extra dates. Choose **Sync now**. Verify an incomplete response, one saved task, three explicit dates and a repeat warning beside the source. The last success time must stay unchanged. Remove the unsupported rule and sync again. Check that the warning clears without duplicating the task. Scheduled imports must continue after five repeat warnings.
+10. Import a weekly event and a single appointment. Delete both tasks. Change only the sync interval, then repeat with first-time CalDAV approval after an upgrade. Confirm the deleted dates stay absent. Advance the weekly series by one week and reschedule the appointment under its original ID. Sync twice and verify that only one new weekly task appears. Repeat after changing accounts or removing and reselecting a collection. Both old deletions must stay in place.
+
+To check a moved occurrence, create a weekly CalDAV event with two dates. Move the second onto the first. Sync and check for one ticket and two occurrences in both month and day views. Extend one past midnight and confirm only that occurrence continues on the next day. Cancel it and sync again. The original occurrence should remain. For older imports, run **Sync now** to recover the original dates from the provider. The agenda can return `originalStart` for a moved occurrence. Use `start` for its current time.
+
+### Check Plan time with a standalone calendar
+
+1. On a disposable Board without Home Assistant, approve a CalDAV collection for manual imports only. Leave a second collection unselected. Create a weekly appointment, an all-day event and a free appointment. Use **Plan time** on a local task. Verify that only busy times and the all-day reminder appear. Check that the response excludes titles, notes, locations, collection names and identifiers.
+2. Change the appointment after the check. Saving must require a new check. Save, move and clear the block. The deadline, calendar events, import history and manual frequency must stay unchanged.
+3. Add a Home Assistant calendar that returns the same busy interval. Check both calendars and verify one busy entry. Make one source unavailable or use an unsupported repeat rule. Confirm the partial warning and check count. Stall a source for more than three seconds and verify that other results remain available. Remove access during a read and verify that the late result stays hidden.
 
 For a missing source, verify the current Board, destination and permissions. Review the encrypted profile after changing the installation key. For incomplete sync, check the selected collection paths and access, then retry the affected source. Never log passwords or household event details.
 
@@ -272,14 +302,41 @@ For a missing source, verify the current Board, destination and permissions. Rev
 
 To check Calendar Settings recovery, build the web app and run `MEITHEAL_TEST_BROWSER=1 pnpm --filter @meitheal/tests test e2e/calendar-settings-recovery.spec.ts`. The browser fixtures interrupt a status read after a successful write. Confirm that **Check status again** reads the latest sources without sending a second write. Check that an approved destination still offers **Pause imports** when startup fails and that a custom frequency survives a refresh.
 
+Check eleven approved HA destinations on a disposable installation. The affected Board must show the capacity warning and ten registrations. Remove one of the first ten and save. Check that the warning clears and that the waiting source replaces it. Confirm that a legacy enable request cannot override an import-only source or resume a removed source.
+
+### Verify live calendar access
+
+1. Select an inbound Home Assistant calendar with a synthetic appointment. Approve one destination with task read access on the first of two Boards. Check the source in Calendar and Today as a member who can see every Area and Project. Verify that both requests carry the current Board ID through ingress.
+2. Switch Boards or restrict access to an Area. Confirm the source disappears from the configured list. A direct event request must return no event details and make no calendar service call. Repeat with an automation token, an export-only source and disabled sync.
+3. As an administrator, confirm that setup still lists available calendars. Verify that **Plan time** shows only busy intervals for approved sources. Remove approval while waiting for an event response and confirm that the page discards the response.
+4. Use synthetic data to check that the task prompt for Assist includes only busy times from the calendar. Force an Assist failure and check that the clipboard fallback omits the calendar context. Keep prompts and private event text out of diagnostic records.
+
+For a missing live feed, check the selected Board, source direction, destination permissions and duplicate approvals. Refresh after an access change. See [who can see live events](calendar-shell-guide.md#check-who-can-see-live-events).
+
+### Check a Home Assistant export
+
+Use a disposable Board and a synthetic calendar. Run `pnpm --filter @meitheal/tests test unit/calendar-bridge-delivery.spec.ts e2e/ordinary-calendar-scope.spec.ts`. Check [the export settings](calendar-shell-guide.md#send-a-task-to-home-assistant) before a local Home Assistant test.
+
+1. Approve one writable and one read-only calendar. Disable task details. Save a dated test task with sample notes. Check that the preview excludes notes and only the writable calendar receives a single `calendar.create_event` request. An accepted create can return no event ID.
+2. Check `POST /api/integrations/calendar/push`. The response shows the new event count, prior deliveries, skipped calendars and uncertain attempts. A partial response can have HTTP 200. Check `status` and `ok`. A local receipt always has `linked: false`.
+3. Restart Meitheal and reopen the task. Check that **Some calendars may be missing this event** remains visible and the send button stays hidden. Confirm that the task detail response omits calendar names and IDs. Send a different task to the writable calendar alone with `entity_id`. Reopen it and confirm **Event created**.
+4. Change the title and dates. Complete and delete the task. Verify that the calendar retains the original event. Check that no update, delete or second create request occurs.
+5. Simulate an interrupted acknowledgement in the fixture. Restart and check the task again. A pending attempt or legacy local reference requires a calendar check. Review the original date and title in Home Assistant. Do not remove the receipt or use its ID as a provider UID.
+6. Use two writable calendars in the fixture. Restart after the first calendar accepts the event. Confirm the task still shows a partial export. Simulate a failure to save the final result after the second calendar accepts the event. Check that the warning persists and that confirming both receipts creates no additional events.
+7. Check **Manual only**, import-only, disabled manual exports and the `no-sync` label separately. Confirm no automatic sends in manual mode and no sends at all for import-only or excluded tasks. Confirm standalone CalDAV import still works with Home Assistant disconnected.
+
 ### Calendar Sync Loop & Ticket Details Check
 
 Use this after changing `calendar-bridge.ts`, `calendar-event-identity.ts`, `due-date-reminders.ts`, or `cleanup-corrupt-titles.ts`.
 
+Repeat the duplication check with `TZ=Europe/Dublin` and `TZ=America/Los_Angeles`. Use a deadline without an offset and an Event whose start differs from its deadline. Check both send orders. Each task should produce one event in the destination calendar.
+
 1. Run `pnpm --filter @meitheal/tests test e2e/calendar-duplication-loop.spec.ts e2e/calendar-sync-failures.spec.ts e2e/caldav-sync-failures.spec.ts e2e/due-date-reminder-shutdown.spec.ts`.
 2. Confirm an imported Google Calendar or WebDAV/CalDAV event does not spawn a duplicate due-date reminder event on the same calendar and that HTML-wrapped or reminder-shaped echoes are skipped on inbound sync.
 3. Confirm bidirectional calendars expose `calendar_write_ticket_details` (default on) to append a blank line, ticket key, and direct Meitheal link while preserving `Added from Meitheal` attribution when disabled.
-4. Confirm outbound calendar syncs and due-date calendar reminders record a `calendar_sync` confirmation entry in `task_activity_log`.
+4. Confirm outbound calendar syncs and due-date calendar reminders record a `calendar_sync` confirmation entry in `task_activity_log`. Check Activity and Timeline as a task reader. Neither response should include the calendar name or the internal receipt.
+5. Set the household time zone to Europe/Dublin and use a July deadline of 09:00 without an offset. Check that the reminder uses 08:00 UTC. Send the task first, then repeat with a new task and the reminder first. Each task must create one event per destination. Restart after a reminder and check Task Details. A confirmed reminder and an uncertain delivery must have different messages. Neither should offer a duplicate send. Disable manual export and move the deadline to a later time on the same date. Confirm one reminder for the new time without restarting the scheduler. Check the external prompt dialog and clipboard. Neither should include calendar availability. Test a skipped and a repeated hour with no offset. Neither should send a reminder.
+6. Select one outbound calendar and one import-only calendar. Send a task and reload it. Confirm one event and no partial warning. Select a second outbound calendar that refuses writes. A new task should show a partial warning.
 
 For CalDAV series, run `tests/unit/caldav-series.spec.ts`. Check a range change on the first extra period, a second extra period with its own end and a normal date. Repeat with an explicit replacement duration.
 
@@ -484,6 +541,8 @@ When a recurring task is completed, the next occurrence starts with every readab
 
 Recurrence uses the date written in the due field, including dates supplied in Home Assistant timestamps. Weekday, day and month changes use that calendar date across time zones and daylight-saving transitions. A rolling recurrence or a task without a due date starts from the UTC date of completion.
 
+To check a repeat limit, create a temporary Task in a Board and Area with `FREQ=DAILY;COUNT=2`. Complete it and check that exactly one new Task appears in the same Area for the following day. It must show `COUNT=1`. Complete that Task and check that no third Task appears. For an older series, [review the remaining count](routine-scheduling-and-recurrence.md) before completing the open Task.
+
 If Meitheal cannot save the next occurrence, it rolls back the completion and any checklist edits submitted with it. Reload the task and retry the completion. If the response includes a retry interval, wait for it before trying again.
 
 If two people edit the same step differently or an older occurrence has steps without IDs, Details can ask you to **Load latest checklist**. Review your draft against the saved checklist, then reapply the changes that still belong. See [Edit a checklist in two sessions](task-lifecycle-glossary.md#edit-a-checklist-in-two-sessions).
@@ -545,6 +604,8 @@ The `perf-budgets` job and local `pnpm --filter @meitheal/web perf:budget` comma
 - Up to 224 MiB (`229,376 KiB`) of web process RSS after five warmup writes. This is a single process measurement on the CI host.
 - Up to 250 ms at p95 across 100 consecutive requests to `POST /api/tasks` against a fresh local SQLite database. Each timed sample includes reading and validating the response body. The nearest-rank p95 is observation 95 of 100 after sorting. Read it alongside p50, p99, maximum and the number of requests over the threshold. A p95 pass permits up to five requests above the threshold. The job fails on an unexpected response or readback.
 - A report-only `kanbanWarm2000` result. The check inserts 2,000 undated tasks directly into the same SQLite database, then times five warmup and 25 measured `GET /tasks` page loads. It reports the seeded and total task counts, every sample, p50, p95 and maximum. No threshold applies, but an unexpected response still fails the job. If seeding fails, the result names the reason under `skipped` instead of reporting a smaller board. Compare it with the Green 2,000-card board timings; it does not replace them.
+
+The browser build groups static helpers that the layout and sidebar already load together. The four groups are `shell`, `work`, `dialogs` and `icons` in [the Astro configuration](../../apps/web/astro.config.mjs). After changing a group, compare the emitted JavaScript imports before and after the change. Verify that optional scripts still load on demand and that CSS preloads remain intact. Open Quick Add and the Dashboard editor through ingress and check that all their assets resolve under the ingress prefix.
 
 Use the [Home Assistant publishing checklist](ha-publishing-checklist.md) for image size and actual Green qualification. Use Green route timings, raw App cgroup memory, and host coexistence observations as separate release evidence. The CI smoke measures a local production build.
 
@@ -788,6 +849,8 @@ Restart through the actual runtime startup path, including runtime table/trigger
 
 Review integrations in Board settings. A denied or retired destination pauses its job. Never retarget it to another Board as a repair. Changing a global provider profile requires management of every affected Board. Verify an old in-flight request cannot send or commit after the binding generation changes.
 
+On a disposable Board with a calendar destination, use a Board owner account without administrator rights. Try to replace the calendar with a built-in overdue action. Confirm that Meitheal refuses the change and keeps the original destination, service grant and revisions. Verify that the owner can still create a separate built-in action.
+
 Retire a disposable Board with a Calendar destination. Check that a different administrator without access cannot change the profile. As the owner, change the selected calendars, restore the Board and check that its destination stays disabled. Review the destination before you enable it again.
 
 Startup no longer deletes tasks by matching recursive ticket prefixes in their titles. Provider import normalization remains in the scoped command path. Review existing duplicates and repair them through ordinary authorized task commands.
@@ -806,6 +869,12 @@ Open a disposable task as an editor. Insert an emoji into selected text. Confirm
 
 ### Task details and scheduling
 
+Open a ticket from a Board and from its direct link. Scroll to Comments. On a wide screen, the saved title should replace the timestamps without moving Close or Mark as Done. Scroll back and check the timestamps. At a width of 320 pixels, check that a key such as `MTH-12345` stays fully visible before and after scrolling. Check all six toolbar buttons with touch input. Switch tickets and verify that the previous title clears even if the next ticket is unavailable.
+
 Open a Shopping List on a phone. Scroll to Comments and check that Close stays on screen. Under Scheduling, expand **Event details** to add a start, end or location. The section opens automatically on an event or a task with saved event information. Expanding it does not push an event to a calendar. Due and Plan time retain their usual eligibility rules.
 
 In a blank Description, select the writing area to show formatting controls. Use the Visual, Markdown and Preview tabs to change modes. If Preview is empty, choose Visual or Markdown to start typing.
+
+### Check repeat dates and recovery
+
+On a disposable Board, give an Event a start and a different deadline. Check that the weekly preset follows the start. In a 320-pixel view choose **Custom**, then **After** and two occurrences. Verify that every control fits and that **Done** remains reachable in landscape. Save and resume a last-Monday draft with **Completion date** selected. Check the choice again after publication. Reject an edit in the test fixture and confirm that the previous rule returns. A Routine and an imported series should each identify where to change the schedule.

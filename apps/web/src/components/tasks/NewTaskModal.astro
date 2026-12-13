@@ -296,6 +296,14 @@ try {
                 <option value="FREQ=MONTHLY">Monthly</option>
                 <option value="FREQ=YEARLY">Annually</option>
               </select>
+              <div id="nt-repeat-from" hidden>
+                <label for="nt-recurrence-anchor">{t("task_detail.repeat_from", locale)}</label>
+                <select id="nt-recurrence-anchor" class="form-select" aria-describedby="nt-repeat-hint">
+                  <option value="due_date">{t("task_detail.repeat_scheduled", locale)}</option>
+                  <option value="completion_date">{t("task_detail.repeat_completed", locale)}</option>
+                </select>
+                <small id="nt-repeat-hint" class="text-xs text-text-secondary">{t("task_detail.repeat_fallback", locale)}</small>
+              </div>
             </div>
           </div>
         </fieldset>
@@ -311,12 +319,13 @@ try {
                 <label for="new-task-progress">Progress (%)</label>
                 <input id="new-task-progress" name="progress" type="number" min="0" max="100" step="5" value="0" class="form-input" />
               </div>
-              <div class="nt-field nt-field--full" id="nt-push-calendar-field" data-layout-item="calendar-push">
+              <div class="nt-field nt-field--full" id="nt-push-calendar-field" data-layout-item="calendar-push" hidden>
                 <label class="inline-flex items-center gap-2 text-xs font-medium text-text-secondary cursor-pointer select-none">
                   <input id="new-task-push-calendar" type="checkbox" class="form-check-input h-4 w-4 accent-accent rounded" />
                   <Icon name="calendar-event" size={14} sprite={true} />
-                  <span>Push to calendar after creating</span>
+                  <span>{t("calendar_export.after", locale)}</span>
                 </label>
+                <small class="form-hint" data-details={t("calendar_export.details", locale)} data-minimal={t("calendar_export.minimal", locale)}></small>
               </div>
             </div>
             <div class="nt-options-content" data-layout-order="metadata">
@@ -531,6 +540,7 @@ try {
   import { copyToClipboard } from "@lib/clipboard"
   import { loadPillarPrinciplesOptions } from "@lib/task-taxonomy-client"
   import { shouldShowManualCalendarPush } from "@lib/calendar-push-policy"
+  import { effectiveTaskScheduledDate } from "@meitheal/domain-tasks"
   import { CUSTOM_RECURRENCE_SENTINEL, enhanceRecurrenceSelect } from "@lib/recurrence-picker"
   import { readWorkspacePreferences, saveWorkspacePreferences } from "@lib/workspace-preferences"
   type SortableInstance = { destroy(): void }
@@ -606,25 +616,42 @@ try {
     const pushCalendarInput = document.getElementById("new-task-push-calendar") as HTMLInputElement | null
     const pushCalendarField = document.getElementById("nt-push-calendar-field") as HTMLElement | null
     const syncNewTaskPushVisibility = () => {
-      const visible = shouldShowManualCalendarPush(window.mSettings)
+      const mode = window.mSettings?.calendar_new_export
+      const value = (name: string) => document.querySelector<HTMLInputElement>("#" + name)?.value
+      const scheduled = value("nt-contextual-due") || (value("new-task-kind") === "calendar_event" && value("nt-event-start"))
+      const visible = !!mode && !!scheduled && !value("new-task-label-picker-value")?.includes('"no-sync"') && shouldShowManualCalendarPush(window.mSettings)
+      const hint = pushCalendarField?.querySelector("small")
+      if (hint) hint.textContent = hint.dataset[String(mode)] ?? ""
       if (pushCalendarField) pushCalendarField.hidden = !visible
       if (!visible && pushCalendarInput) pushCalendarInput.checked = false
     }
     syncNewTaskPushVisibility()
+    form?.addEventListener("change", syncNewTaskPushVisibility, { signal })
+    document.getElementById("nt-options")?.addEventListener("toggle", syncNewTaskPushVisibility, { signal })
     window.addEventListener("meitheal:calendar-push-policy-changed", syncNewTaskPushVisibility, { signal })
 
     const recurrenceSelect = overlay.querySelector<HTMLSelectElement>("#new-task-recurrence")
+    const repeatAnchor = overlay.querySelector<HTMLSelectElement>("#nt-recurrence-anchor")!
+    const syncRepeatAnchor = () => {
+      repeatAnchor.parentElement!.hidden = !recurrenceSelect?.value
+    }
+    const eventDates = new Map<string, { raw: string; display: string }>()
     const recurrencePicker = enhanceRecurrenceSelect(recurrenceSelect, {
       allowNone: true,
       noneLabel: "Does not repeat",
-      getAnchorDate: () =>
-        (document.getElementById("nt-contextual-due") as HTMLInputElement | null)?.value ||
-        (document.getElementById("nt-event-start") as HTMLInputElement | null)?.value ||
-        new Date(),
+      getAnchorDate: () => effectiveTaskScheduledDate({
+        task_kind: overlay.querySelector<HTMLInputElement>("#new-task-kind")?.value ?? null,
+        due_date: overlay.querySelector<HTMLInputElement>("#nt-contextual-due")?.value ?? null,
+        start_date: eventDateValue("nt-event-start"),
+        end_date: eventDateValue("nt-event-end"),
+      }),
       signal,
     })
+    recurrenceSelect?.addEventListener("change", syncRepeatAnchor, { signal })
     document.getElementById("nt-contextual-due")?.addEventListener("change", () => recurrencePicker.refreshPresets(), { signal })
-    document.getElementById("nt-event-start")?.addEventListener("change", () => recurrencePicker.refreshPresets(), { signal })
+    for (const id of ["nt-event-start", "nt-event-end"]) {
+      document.getElementById(id)?.addEventListener("change", recurrencePicker.refreshPresets, { signal })
+    }
     const colorEnabledInput = document.getElementById("new-task-color-enabled") as HTMLInputElement | null
     const colorInput = document.getElementById("new-task-color") as HTMLInputElement | null
     const boardCustomList = document.getElementById("nt-board-custom-fields-list") as HTMLElement | null
@@ -893,6 +920,7 @@ try {
 
     function selectKind(kind: string) {
       if (kindInput) kindInput.value = kind
+      recurrencePicker.refreshPresets()
       kindTabs.forEach(tab => {
         const selected = (tab as HTMLElement).dataset.kind === kind
         tab.classList.toggle("active", selected)
@@ -1766,7 +1794,6 @@ try {
     }
 
     // Preserve saved ISO offsets and precision while native event controls show local wall time.
-    const eventDates = new Map<string, { raw: string; display: string }>()
     function formatLocalDateTimeInput(date: Date, minutesOnly = false): string {
       return new Date(date.valueOf() - date.getTimezoneOffset() * 60_000)
         .toISOString()
@@ -1778,6 +1805,7 @@ try {
       const date = displayedDate(raw)
       control.value = date ? formatLocalDateTimeInput(date) : ""
       eventDates.set(id, { raw, display: control.value })
+      recurrencePicker.refreshPresets()
     }
     function eventDateValue(id: string): string {
       const control = document.getElementById(id) as HTMLInputElement | null
@@ -2088,6 +2116,7 @@ try {
         assignedTo: assignee?.value ?? "",
         goal: goalSelect?.value ?? "",
         recurrence: value("new-task-recurrence"),
+        ...(recurrenceSelect?.value && repeatAnchor.value === "completion_date" ? { recurrenceAnchor: "completion_date" as const } : {}),
         isRoutine: retainedRoutine,
         checklist: { items: orderedChecklistItems(), input: builderInput?.value ?? "" },
         shopping: { items: orderedShoppingItems(), input: shoppingItemInput?.value ?? "", quantity: qtyEl?.value ?? "1",
@@ -2135,6 +2164,8 @@ try {
         }
         if (recurrence) {
           recurrencePicker.syncValue(snapshot.recurrence ?? "", snapshot.due || undefined)
+          repeatAnchor.value = snapshot.recurrenceAnchor ?? "due_date"
+          syncRepeatAnchor()
         }
         if (urgencySelect) urgencySelect.value = String(snapshot.urgency ?? 0)
         if (importanceSelect) importanceSelect.value = String(snapshot.importance ?? 0)
@@ -2582,6 +2613,8 @@ try {
           const newLabels: string[] = JSON.parse(labelValue?.dataset.newLabels || "[]")
           const assignedTo = assignee?.value
           const explicitDue = dueInput?.value
+          const calendarExport = pushCalendarInput?.checked && !allLabels.includes("no-sync") &&
+            (explicitDue || (kindInput?.value === "calendar_event" && startRaw)) && window.mSettings?.calendar_new_export
 
           descEditor?.flushToTextarea()
           const taskKind = kindInput?.value || "standard_action"
@@ -2625,7 +2658,10 @@ try {
           if (location?.value) body.home_assistant_area_id = location.value
 
           const recurrenceVal = value("new-task-recurrence");
-          if (recurrenceVal && recurrenceVal !== CUSTOM_RECURRENCE_SENTINEL) body.recurrence_rule = recurrenceVal;
+          if (recurrenceVal && recurrenceVal !== CUSTOM_RECURRENCE_SENTINEL) {
+            body.recurrence_rule = recurrenceVal
+            if (repeatAnchor.value === "completion_date") body.recurrence_anchor = repeatAnchor.value
+          }
 
           if (body.task_kind === "checklist") {
             const validItems = [...orderedChecklistItems(), ...currentChecklistDraft()]
@@ -2726,24 +2762,19 @@ try {
           pendingContext = null
           captureNeedsRefresh = true
           const created = outcome.task
-          const shouldPushCalendar = Boolean(pushCalendarInput?.checked && created?.id)
           if (pushCalendarInput) pushCalendarInput.checked = false
-          if (shouldPushCalendar && created?.id) {
+          if (calendarExport && created?.id) {
             const pushCtx = captureContext ?? currentTaskApiContext()
             void fetch("/api/integrations/calendar/push", {
               method: "POST",
               headers: pushCtx
                 ? taskApiHeaders(pushCtx, { "content-type": "application/json" })
                 : { "content-type": "application/json" },
-              body: JSON.stringify({ task_id: created.id }),
+              body: JSON.stringify({ task_id: created.id, include_details: calendarExport === "details" }),
             })
               .then(async (res) => {
                 const data = await res.json().catch(() => ({}))
-                if (res.ok) {
-                  showToast("Pushed task to calendar", "success")
-                } else {
-                  showToast(String(data.error || "Could not push task to calendar"), "warning")
-                }
+                showToast(String(data.message || data.error || "Check the calendar in Home Assistant."), res.ok && data.ok ? "success" : "warning")
               })
               .catch(() => {
                 showToast("Could not push task to calendar", "warning")

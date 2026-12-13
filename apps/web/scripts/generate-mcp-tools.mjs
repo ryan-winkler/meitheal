@@ -29,6 +29,7 @@ export const EXCLUDED_OPS = new Set([
   "updateLabel", "deleteLabel",
   "taskInactivity",
   "readCalendarAgenda", "checkTaskWorkBlock",
+  "getHACalendars", "getHAEvents", "getCalendarSyncStatus", // Live calendars require a human Board session
   "mcpEndpoint",
   "getA2AAgentCard", "sendA2AMessage", "getA2ATask",
   "healthPing",

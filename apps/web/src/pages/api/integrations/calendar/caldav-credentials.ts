@@ -18,13 +18,13 @@ import { currentSettingsAccess } from "@lib/current-settings-access"
  * @domain calendar
  * @bounded-context integration
  */
-import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from "node:crypto"
+import { createCipheriv, createDecipheriv, createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto"
 import { closeSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import path from "node:path"
 import type { APIRoute } from "astro"
 import { readCalDAVProfile, stopCalDAVSync, testConnection, validateCalDAVUrl } from "@domains/calendar"
-import { ensureSchema, getLocalDataDirectory, getPersistenceClient, SettingsRepository, saveWorkIntegrationSettings } from "@domains/tasks"
+import { ensureSchema, getLocalDataDirectory, getPersistenceClient, prepareWorkIntegrationSettings, SettingsRepository, saveWorkIntegrationSettings } from "@domains/tasks"
 import { logApiError, logApiWarn } from "../../../../lib/api-logger"
 import { requireSystemSettingsAdmin } from "../../../../lib/settings-security"
 
@@ -81,7 +81,7 @@ function fsyncDirectoryBestEffort(directory: string): void {
  * temporary file + hard link so concurrent callers and interrupted writes
  * never overwrite or expose a partial key.
  */
-function installKey(): Buffer {
+function installKey(readOnly = false): Buffer {
   const directory = resolveCredentialKeyDirectory()
   if (!directory) {
     throw new Error("CalDAV credentials need SUPERVISOR_TOKEN, HA_TOKEN or a local database directory for their encryption key")
@@ -90,7 +90,7 @@ function installKey(): Buffer {
   try {
     return parseKeyHex(readFileSync(file, "utf8"), file)
   } catch (err) {
-    if (!isErrnoCode(err, "ENOENT")) throw err
+    if (readOnly || !isErrnoCode(err, "ENOENT")) throw err
   }
 
   mkdirSync(directory, { recursive: true })
@@ -126,9 +126,9 @@ function hasHaToken(): boolean {
 }
 
 /** The 32-byte AES key for CalDAV passwords. */
-function deriveKey(): Buffer {
+function deriveKey(readOnly = false): Buffer {
   const token = process.env.SUPERVISOR_TOKEN || process.env.HA_TOKEN
-  return token ? scryptSync(token, "meitheal-caldav-salt", 32) : installKey()
+  return token ? scryptSync(token, "meitheal-caldav-salt", 32) : installKey(readOnly)
 }
 
 function deriveLegacyMigrationKey(): Buffer {
@@ -142,10 +142,6 @@ function encryptWithKey(plaintext: string, key: Buffer): string {
   const tag = cipher.getAuthTag()
   // Format: base64(iv + tag + ciphertext)
   return Buffer.concat([iv, tag, encrypted]).toString("base64")
-}
-
-function encrypt(plaintext: string): string {
-  return encryptWithKey(plaintext, deriveKey())
 }
 
 function decryptWithKey(encoded: string, key: Buffer): string {
@@ -179,23 +175,36 @@ function migrateLegacyStoredPassword(legacyEncoded: string, reencrypted: string)
   }
 }
 
-/** @internal — exported for bridge sync use only */
-export function decryptCalDAVPassword(encoded: string): string {
-  const primaryKey = deriveKey()
+function readPassword(encoded: string, primaryKey: Buffer, migrateLegacy: boolean): string {
   try {
     return decryptWithKey(encoded, primaryKey)
   } catch {
     if (!hasHaToken()) {
       try {
         const plaintext = decryptWithKey(encoded, deriveLegacyMigrationKey())
-        const upgraded = encryptWithKey(plaintext, primaryKey)
-        migrateLegacyStoredPassword(encoded, upgraded)
+        if (migrateLegacy) migrateLegacyStoredPassword(encoded, encryptWithKey(plaintext, primaryKey))
         return plaintext
       } catch {
         // Fall through to actionable error below.
       }
     }
     throw new Error("The saved CalDAV password cannot be decrypted with this install's key; enter it again in Settings → Integrations")
+  }
+}
+
+/** @internal — Plan time must never create a key or migrate saved credentials. */
+export function decryptCalDAVPassword(encoded: string, options: { readOnly?: boolean } = {}): string {
+  return readPassword(encoded, deriveKey(options.readOnly), !options.readOnly)
+}
+
+// Comparing a save must never migrate or write credentials outside the approved transaction.
+function matchesPassword(encoded: string, password: string, key: Buffer): boolean {
+  const digest = (value: string) => createHash("sha256").update(value, "utf8").digest()
+  try {
+    return timingSafeEqual(digest(readPassword(encoded, key, false)), digest(password))
+  } catch {
+    // A replacement password can recover a profile encrypted with a lost key.
+    return false
   }
 }
 
@@ -277,20 +286,29 @@ export const POST: APIRoute = async ({ locals, request }) => {
       })
     }
 
-    // Save: encrypt password and store atomically
     await ensureSchema()
-    const repo = new SettingsRepository(getPersistenceClient())
-    await repo.ensureSettingsTable()
-    const encryptedPassword = encrypt(password)
-
+    const db = getPersistenceClient()
+    await new SettingsRepository(db).ensureSettingsTable()
+    const deniedSave = () => Response.json({
+      ok: false, error: "Review management access for every CalDAV destination Board before changing this profile.",
+    }, { status: 409, headers: { "Cache-Control": "private, no-store" } })
     const principal = await verifiedBoardRequestPrincipal({ request, locals }, true)
-    if (!principal || !await saveWorkIntegrationSettings(getPersistenceClient(), principal, [
+    if (!principal) return deniedSave()
+    const approval = await prepareWorkIntegrationSettings(db, principal, CALDAV_KEYS)
+    if (!approval) return deniedSave()
+
+    // A fresh IV changes ciphertext even for an identical password. Preserve the exact bytes
+    // only after verification. The writer rechecks the approved profile and all Board grants.
+    const saved = await readCalDAVProfile()
+    const key = deriveKey()
+    const unchanged = saved?.url === url && saved.username === username && matchesPassword(saved.encrypted, password, key)
+    if (!await saveWorkIntegrationSettings(db, principal, [
       { key: "caldav_url", value: url },
       { key: "caldav_username", value: username },
-      { key: "caldav_password_enc", value: encryptedPassword },
-    ])) return Response.json({ ok: false, error: "Review management access for every CalDAV destination Board before changing this profile." }, { status: 409 })
+      { key: "caldav_password_enc", value: unchanged ? saved.encrypted : encryptWithKey(password, key) },
+    ], approval)) return deniedSave()
 
-    stopCalDAVSync()
+    if (!unchanged) stopCalDAVSync()
     return new Response(JSON.stringify({
       ok: true, message: "CalDAV credentials saved securely",
     }), { status: 200, headers: { "Content-Type": "application/json", "Cache-Control": "private, no-store" } })

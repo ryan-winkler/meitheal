@@ -32,11 +32,10 @@ export async function pushToActiveSyncs(eventType: string, payload: Record<strin
         if (deletion) await removeTaskFromTodoList(taskId, resolved.value, deletion)
         else await pushTaskToTodoList(taskId, "", "", binding.sourceId, undefined, undefined, undefined, resolved.value)
       } else if (binding.purpose === "calendar.sync") {
-        const { pushTaskToCalendar, removeTaskCalendarEvent, isImportedCalendarTask } = await import("@domains/calendar")
-        if (deletion) await removeTaskCalendarEvent(resolved.value, deletion)
-        else if (!await isImportedCalendarTask(taskId, resolved.value)) {
-          await pushTaskToCalendar(resolved.value, taskId, "", "")
-        }
+        // Core accepts a create without returning a provider UID. Only the calendar owner can change or remove it.
+        if (deletion || binding.integration !== "calendar") continue
+        const { pushTaskToCalendar } = await import("@domains/calendar")
+        await pushTaskToCalendar(resolved.value, taskId, "", "")
       } else if (!deletion && payload.status === "complete") {
         const { pushCompletionToGrocy } = await import("@domains/grocy")
         await pushCompletionToGrocy(taskId, resolved.value)

@@ -1,7 +1,9 @@
 import {
-  BoardOperationError, getPersistenceClient, readCalDAVApproval, readWorkDestinations, SettingsRepository, validCalendarInterval,
+  BoardOperationError, getPersistenceClient, readCalDAVApproval, readWorkDestinations, SettingsRepository,
 } from "@domains/tasks"
 import { getHAConnectionStatus } from "@domains/ha"
+import { savedCalendarInterval } from "../../lib/calendar-interval"
+import { calendarModeForEntity } from "./calendar-policy"
 import { readCalDAVProfile } from "./caldav-collections"
 import {
   startCalDAVSync, stopRemovedCalDAVSyncs, startMultiCalendarSync, type CalendarSyncMode,
@@ -48,38 +50,34 @@ export function isCalendarMode(mode: unknown): mode is CalendarSyncMode {
   return mode === "import" || mode === "export" || mode === "bidirectional"
 }
 
-export const refreshHACalendars = queueRegistration(async () => {
+export async function readHACalendarPlan() {
   const db = getPersistenceClient()
   const settings = await new SettingsRepository(db).getByKeys([
     ...CALENDAR_ENTITY_SETTINGS, "calendar_sync_enabled", "calendar_write_back", "calendar_write_ticket_details",
     "calendar_sync_interval_ms", "calendar_sync_mode", "calendar_sync_modes",
   ])
-  const raw = settings.calendar_sync_interval_ms ?? 300000
-  const saved = typeof raw === "string" && /^\d+$/.test(raw) ? Number(raw) : raw
-  // Older releases allowed positive intervals below the current one-minute minimum.
-  const interval = validCalendarInterval(saved) ? saved :
-    typeof saved === "number" && Number.isFinite(saved) && saved > 0
-      ? Math.min(2_147_483_647, Math.max(60_000, Math.trunc(saved)))
-      : 300_000
+  const interval = savedCalendarInterval(settings.calendar_sync_interval_ms)
   const enabled = settings.calendar_sync_enabled !== false && settings.calendar_sync_enabled !== "false"
   const selected = enabled && getHAConnectionStatus().connected ? configuredCalendarEntityIds(settings) : []
   const writeBack = settings.calendar_write_back === true || settings.calendar_write_back === "true"
   const details = settings.calendar_write_ticket_details !== false && settings.calendar_write_ticket_details !== "false"
-  let modes = settings.calendar_sync_modes
-  if (typeof modes === "string") {
-    try { modes = JSON.parse(modes) } catch { modes = null }
-  }
   const bindings = (await readWorkDestinations(db))?.bindings ?? []
   const configs = bindings.filter(binding => binding.enabled && binding.integration === "calendar" &&
-    binding.purpose === "calendar.sync" && selected.includes(binding.sourceId)).map(binding => {
-    const entityMode = modes && typeof modes === "object" ? (modes as Record<string, unknown>)[binding.sourceId] : undefined
-    const mode = entityMode ?? settings.calendar_sync_mode ?? "bidirectional"
-    const syncMode: CalendarSyncMode = isCalendarMode(mode) ? mode : "import"
-    return {
+    binding.purpose === "calendar.sync" && selected.includes(binding.sourceId)).flatMap(binding => {
+    const syncMode = calendarModeForEntity(settings, binding.sourceId)
+    if (!syncMode) return []
+    return [{
       bindingId: binding.id, generation: binding.generation, entityId: binding.sourceId, syncEnabled: true,
       syncMode, writeBack: syncMode !== "import" && writeBack, writeTicketDetails: syncMode !== "import" && details,
       syncIntervalMs: interval,
-    }
+    }]
   })
+  const configured = [...CALENDAR_ENTITY_SETTINGS, "calendar_sync_enabled", "calendar_sync_modes", "calendar_sync_mode"]
+    .some(key => Object.hasOwn(settings, key))
+  return { configured, configs }
+}
+
+export const refreshHACalendars = queueRegistration(async () => {
+  const { configs } = await readHACalendarPlan()
   await startMultiCalendarSync(configs, { background: true })
 })

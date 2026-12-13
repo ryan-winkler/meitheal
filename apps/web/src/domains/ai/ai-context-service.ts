@@ -11,6 +11,10 @@
 
 import { getTask, type OfflineTask } from "../offline/offline-store";
 import { createClientLogger } from "@lib/client-logger";
+import { calendarContextCurrent, loadCalendarDay } from "@lib/calendar-feed-client"
+import { parseCalendarDay } from "@lib/calendar-day"
+import { calendarEventInterval, calendarToday, resolveTimezone } from "@lib/date"
+import { currentTaskApiContext, type TaskApiContext } from "@lib/task-api"
 import { showToast } from "@lib/toast"
 import { parseAiHandoffUrl } from "@lib/ai-handoff-url"
 import { confirmDialog } from "@lib/confirm-dialog"
@@ -98,10 +102,14 @@ async function resolveTask(taskId: string, signal?: AbortSignal): Promise<TaskWi
  */
 async function callAssist(
   prompt: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  schedule?: { context: TaskApiContext | null, busy: string | null },
 ): Promise<{ speech: string; conversationId?: string } | null> {
   const agentId = await getAgentId(signal)
 
+  if (schedule?.busy && calendarContextCurrent(schedule.context)) {
+    prompt += "\n\nBusy times today:\n" + schedule.busy
+  }
   const body: Record<string, string> = { text: prompt };
   if (agentId) body.agent_id = agentId;
 
@@ -214,45 +222,23 @@ async function fallbackToClipboard(url: URL, prompt: string, signal?: AbortSigna
   return { source: "none" }
 }
 
-/**
- * Fetch today's calendar events for AI context.
- * Best-effort — returns null if unavailable.
- */
+/** Only HA Assist receives busy intervals. Exclude all provider text and identifiers. */
 async function fetchCalendarContext(signal?: AbortSignal): Promise<string | null> {
   try {
-    // Get configured calendar entities
-    const settingsRes = await fetch("/api/settings?key=calendar-entities", { signal: signal ?? null })
-    if (!settingsRes.ok) return null;
-    const settingsData = await settingsRes.json();
-    const entities: string[] = settingsData?.value
-      ? (typeof settingsData.value === "string" ? JSON.parse(settingsData.value) : settingsData.value)
-      : [];
-    if (entities.length === 0) return null;
-
-    const today = new Date();
-    const start = today.toISOString().split("T")[0] + "T00:00:00";
-    const tomorrow = new Date(today);
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    const end = tomorrow.toISOString().split("T")[0] + "T00:00:00";
-
-    const allEvents: Array<{ summary: string; start: string; end: string }> = [];
-    for (const entityId of entities.slice(0, 3)) { // Cap at 3 calendars
-      const res = await fetch(
-        `/api/ha/events?entity_id=${encodeURIComponent(entityId)}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`,
-        { signal: signal ?? null },
-      )
-      if (res.ok) {
-        const data = await res.json();
-        if (data?.events) allEvents.push(...data.events);
+    const timezone = resolveTimezone(window.mSettings?.timezone)
+    const { events } = await loadCalendarDay(calendarToday(timezone), timezone, 3,
+      AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(10_000)]))
+    const busy = new Set<string>()
+    for (const { start, end } of events) {
+      if (parseCalendarDay(start)) busy.add("All day")
+      else if (typeof end === "string") {
+        const interval = calendarEventInterval(start, end, timezone)
+        if (interval) busy.add(interval.map(time => new Date(time).toISOString()).join(" to "))
       }
     }
-
-    if (allEvents.length === 0) return null;
-    return allEvents
-      .map((e) => `- ${e.summary} (${e.start} → ${e.end})`)
-      .join("\n");
+    return busy.size ? [...busy].join("\n") : null
   } catch {
-    return null;
+    return null
   }
 }
 
@@ -343,6 +329,7 @@ async function fetchHabitContext(signal?: AbortSignal): Promise<string | null> {
  * Falls back to clipboard + external if HA is disconnected.
  */
 export async function askAIForTask(taskId: string, signal?: AbortSignal): Promise<AIResult> {
+  const context = currentTaskApiContext()
   let target = await resolveAiHandoffTarget(signal)
   if (!target || signal?.aborted) return { source: "none" }
   if (target.provider === "ha_llm" && !target.canUseAssist) {
@@ -354,7 +341,7 @@ export async function askAIForTask(taskId: string, signal?: AbortSignal): Promis
 
   // Fetch contextual data in parallel (best-effort, non-blocking)
   const [calendarContext, habitContext, pillarContext] = await Promise.all([
-    fetchCalendarContext(signal),
+    target.canUseAssist && calendarContextCurrent(context) ? fetchCalendarContext(signal) : null,
     fetchHabitContext(signal),
     fetchPillarContext(signal),
   ]);
@@ -370,9 +357,6 @@ Due Date: ${task.dueDate ?? "No due date"}
 Description:
 ${task.description || "No description provided."}`;
 
-  if (calendarContext) {
-    prompt += `\n\nToday's Schedule:\n${calendarContext}`;
-  }
   if (habitContext) {
     prompt += `\n\nActive Habits:\n${habitContext}`;
   }
@@ -384,7 +368,7 @@ ${task.description || "No description provided."}`;
 
   if (target.canUseAssist) {
     try {
-      const result = await callAssist(prompt, signal)
+      const result = await callAssist(prompt, signal, { context, busy: calendarContext })
       if (result && !signal?.aborted) {
         return { response: result.speech, source: "ha-assist", conversationId: result.conversationId }
       }

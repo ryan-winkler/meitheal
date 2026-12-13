@@ -6,6 +6,7 @@
  * All HA-ingress-aware via window.__ingress_path.
  */
 import { withAsyncButton } from "@lib/async-button"
+import { savedCalendarInterval } from "@lib/calendar-interval"
 import { describeManualCalendarPushState, shouldShowManualCalendarPush } from "@lib/calendar-push-policy"
 import { pageLifecycle } from "@lib/page-lifecycle"
 import { showToast } from "@lib/toast"
@@ -224,6 +225,8 @@ export function initCalendarTodoSettings(): void {
       })
       settingsStore.invalidate()
       const policy = {
+        calendar_new_export: enabledEntities.some(id => (syncModes[id] ?? globalMode) !== "import")
+          ? writeTicketDetails ? "details" : "minimal" : null,
         calendar_manual_push_enabled: manualPushEnabled,
         calendar_sync_enabled: syncEnabledStr,
         calendar_sync_mode: globalMode,
@@ -251,7 +254,10 @@ export function initCalendarTodoSettings(): void {
     else if (savedHA !== haEdits || savedProfile !== profileEdits) showToast("settings.cal_edits_pending", "warning")
     else showToast("settings.calendar_saved")
     await refreshCalendars()
-    }, { loadingText: "Saving…", onError: showSettingsSaveError }))
+    }, { loadingText: "Saving…", onError: error => {
+      if (error instanceof CalendarLimitError) showToast("settings.cal_limit", "error")
+      else showSettingsSaveError(error)
+    } }))
   }
 
   const sync = byId<HTMLButtonElement>("test-cal")
@@ -354,12 +360,14 @@ function updateTodoCount() {
 
 // ───── Calendar hydration (complete function) ─────
 type Source = { bindingId: string, generation: number, entityId: string, source: string, syncMode: string,
-  syncIntervalMs: number, lastSuccessAt: number | null, committed: number | null, lastSyncError: string | null }
+  syncIntervalMs: number, lastSuccessAt: number | null, committed: number | null, lastSyncError: string | null, unsupportedRule?: boolean }
 type CalendarStatus = {
   calendars: { entity_id: string, friendly_name: string, state?: string }[]
   destinations?: { id: string, generation: number, label: string, approvedIntervalMs?: number | null }[]
-  sync?: { entities: Source[] }
+  sync?: { entities: Source[], capacityReached?: boolean }
 }
+
+class CalendarLimitError extends Error {}
 
 async function calendarRequest(action: string, fields: Record<string, unknown> = {}) {
   const response = await fetch("/api/integrations/calendar/sync", {
@@ -367,6 +375,7 @@ async function calendarRequest(action: string, fields: Record<string, unknown> =
     body: JSON.stringify({ action, ...fields }), signal: pageLifecycle.signal,
   })
   const result = await response.json()
+  if (response.status === 400 && result.type === "https://meitheal.local/problems/calendar-limit") throw new CalendarLimitError()
   if (!response.ok) throw new Error(result.message || result.detail || result.error || "Calendar unavailable")
   return result
 }
@@ -440,6 +449,7 @@ function renderCalendarStatus(data: CalendarStatus, list: HTMLElement, sync: HTM
     row.append(domEl("strong", "", name), domEl("small", "", [
       frequency, source.lastSuccessAt && labels.latest + " " + new Date(source.lastSuccessAt).toLocaleString(),
       source.committed != null && `${source.committed} ${labels.committed}`, source.lastSyncError && labels.failed,
+      source.unsupportedRule && labels.ruleWarning,
     ].filter(Boolean).join(" · ")))
     if (source.syncMode !== "export") {
       const button = domEl("button", "btn btn-ghost btn-sm", labels.sync)
@@ -450,6 +460,7 @@ function renderCalendarStatus(data: CalendarStatus, list: HTMLElement, sync: HTM
     }
     return row
   }))
+  if (data.sync?.capacityReached) list.append(domEl("p", "form-hint", labels.capacity))
   // Keep the live controls and their drafts until this destination's approval changes.
   const prior = new Map(Array.from(imports.querySelectorAll("fieldset"), field => [field.dataset.key, field]))
   for (const [index, { id, generation, label, approvedIntervalMs }] of destinations.entries()) {
@@ -533,16 +544,13 @@ function hydrateCalendarStatus(s: Record<string, unknown>, calendars: CalendarSt
   for (const id of savedEntities) {
     if (!calendars.some(item => item.entity_id === id)) calendars.push({ entity_id: id, friendly_name: id })
   }
+  const savedGlobalMode = typeof s.calendar_sync_mode === "string" ? s.calendar_sync_mode : "bidirectional"
+  const globalDirSel = byId<HTMLSelectElement>("cal-sync-direction")
+  if (globalDirSel) globalDirSel.value = savedGlobalMode
   if (calendars.length > 0 && entitiesList && entitiesContainer) {
     entitiesList.style.display = "block"
     let savedSyncModes: Record<string, string> = {}
-    let savedGlobalMode = "bidirectional"
     if (s.calendar_sync_modes) { try { const parsed = typeof s.calendar_sync_modes === "string" ? JSON.parse(s.calendar_sync_modes as string) : s.calendar_sync_modes; if (parsed && typeof parsed === "object") savedSyncModes = parsed as Record<string, string> } catch { /* invalid */ } }
-    if (typeof s.calendar_sync_mode === "string") savedGlobalMode = s.calendar_sync_mode
-
-    const dirSelect = byId<HTMLSelectElement>("cal-sync-direction")
-    if (dirSelect && savedGlobalMode) dirSelect.value = savedGlobalMode
-
     entitiesContainer.replaceChildren(
       ...calendars.map((c) => {
         const isEnabled = s.calendar_sync_enabled !== false && s.calendar_sync_enabled !== "false" && savedEntities.includes(c.entity_id)
@@ -558,7 +566,6 @@ function hydrateCalendarStatus(s: Record<string, unknown>, calendars: CalendarSt
     )
 
     // Global direction cascade
-    const globalDirSel = byId<HTMLSelectElement>("cal-sync-direction")
     if (globalDirSel) {
       let previousGlobal = globalDirSel.value
       pageLifecycle.on(globalDirSel, "change", () => {
@@ -689,7 +696,7 @@ export function restoreCalendarTodoSettings(s: Record<string, unknown>): void {
   }
   if (s.calendar_sync_interval_ms !== undefined && s.calendar_sync_interval_ms !== null) {
     const intervalSel = byId<HTMLSelectElement>("cal-sync-interval")
-    if (intervalSel) setCalendarInterval(intervalSel, Number(s.calendar_sync_interval_ms))
+    if (intervalSel) setCalendarInterval(intervalSel, savedCalendarInterval(s.calendar_sync_interval_ms))
   }
   const manualPushEl = byId<HTMLInputElement>("cal-manual-push")
   const manualPushHint = byId("cal-manual-push-hint")

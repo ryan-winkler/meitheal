@@ -459,7 +459,7 @@ export function describeRule(ruleOrString: RecurrenceRule | string): string {
   if (rule.byHour !== undefined) {
     desc += ` at ${formatRecurrenceTime(rule.byHour, rule.byMinute ?? 0)}`
   }
-  if (rule.count) desc += `, ${rule.count} times`
+  if (rule.count) desc += rule.count === 1 ? ", last occurrence" : `, ${rule.count} times`
   if (rule.until) desc += `, until ${rule.until}`
 
   return desc

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, test } from "@playwright/test"
 import { ensureSchema, getPersistenceClient, resetPersistenceForTests } from "../helpers/persistence-fixture"
-import { startHAWebSocketFixture } from "../scripts/ha-websocket-fixture"
+import { fixtureCalendar, startHAWebSocketFixture } from "../scripts/ha-websocket-fixture"
 import { getHAConnection, closeHAConnection } from "../../apps/web/src/domains/ha/ha-connection"
 import { stopEntitySubscription } from "../../apps/web/src/domains/ha/ha-entities"
 import { registerVerifiedPrincipal } from "../../apps/web/src/domains/tasks/board-scope"
@@ -66,7 +66,7 @@ test.beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), "ordinary-reminder-"))
   process.env.MEITHEAL_DB_URL = `file:${join(directory, "tasks.db")}`
   await ensureSchema()
-  ha = await startHAWebSocketFixture({ holdServices: [{ domain: "calendar", service: "create_event" }] })
+  ha = await startHAWebSocketFixture({ states: [fixtureCalendar("calendar.home")], holdServices: [{ domain: "calendar", service: "create_event" }] })
   delete process.env.SUPERVISOR_TOKEN
   process.env.HA_BASE_URL = ha.url
   process.env.HA_TOKEN = "ordinary-reminder-source-fixture"

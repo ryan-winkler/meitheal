@@ -1,5 +1,5 @@
 import { calendarToday, shiftCalendarDay } from "../../lib/date"
-import { cadenceToRRule, parseRRule } from "./recurrence"
+import { cadenceToRRule, getNextOccurrence, parseRRule } from "./recurrence"
 
 const CODE_BY_UTC_DAY = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"] as const
 
@@ -121,6 +121,25 @@ export function isRoutineActiveForPeriod(
   if (rule.until && period.slice(0, 10) > rule.until.slice(0, 10)) return false
   if (rule.count !== undefined && existingTaskCount >= rule.count) return false
   return true
+}
+
+/**
+ * Project one due date from the same household period the check-in writer uses.
+ * COUNT consumes generated occurrences, including an open task for this period.
+ * Keep floating times on their household day across clock changes.
+ */
+export function nextRoutineDue(
+  cadence: string, period: string, today: string, generated: number, current: "open" | "complete" | "closed" | null,
+): string | null {
+  const day = period.slice(0, 10)
+  const previous = current === "open" ? Math.max(0, generated - 1) : generated
+  if (day >= today && (!current || current === "open") &&
+    isRoutineActiveForPeriod(cadence, period, previous)) return period
+
+  const rule = parseRRule(cadenceToRRule(cadence) ?? "")
+  if (!rule) return null
+  const next = getNextOccurrence(rule, new Date(`${day}T00:00:00Z`), generated)
+  return next ? routinePeriod(cadence, next, "UTC") : null
 }
 
 /**

@@ -20,23 +20,6 @@ import {
 export const CUSTOM_RECURRENCE_SENTINEL = "__custom__"
 
 const CODE_BY_DAY = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"] as const
-const DAY_NAMES: Record<string, string> = {
-  SU: "Sunday",
-  MO: "Monday",
-  TU: "Tuesday",
-  WE: "Wednesday",
-  TH: "Thursday",
-  FR: "Friday",
-  SA: "Saturday",
-}
-const ORDINAL_WORDS: Record<number, string> = {
-  1: "first",
-  2: "second",
-  3: "third",
-  4: "fourth",
-  5: "fifth",
-  [-1]: "last",
-}
 
 export interface RecurrenceSelectOptions {
   allowNone?: boolean
@@ -59,15 +42,13 @@ function resolveAnchorDate(raw?: string | Date | null): Date {
 function anchorMeta(date: Date) {
   const dow = date.getUTCDay()
   const dayCode = CODE_BY_DAY[dow] ?? "MO"
-  const dayName = DAY_NAMES[dayCode] ?? "Monday"
   const dayOfMonth = date.getUTCDate()
   const monthIndex = date.getUTCMonth()
   const monthNumber = monthIndex + 1
   const nth = Math.floor((dayOfMonth - 1) / 7) + 1
   const daysInMonth = new Date(Date.UTC(date.getUTCFullYear(), monthIndex + 1, 0)).getUTCDate()
   const ordinalValue = dayOfMonth + 7 > daysInMonth && nth >= 5 ? -1 : nth
-  const ordinalWord = ORDINAL_WORDS[ordinalValue] ?? `${nth}th`
-  return { dayCode, dayName, dayOfMonth, monthNumber, ordinalValue, ordinalWord }
+  return { dayCode, dayOfMonth, monthNumber, ordinalValue }
 }
 
 /** Normalize a legacy cadence ("daily", "weekly") or RRULE string into its canonical RRULE (or ""). */
@@ -157,11 +138,15 @@ export function openCustomRecurrenceModal(
   const meta = anchorMeta(anchor)
   const parsed = parseRRule(normalizeRecurrenceInput(initialValue))
 
-  // Update monthly option labels for the anchor date
+  // A shorter month can move the displayed date away from the saved schedule.
+  const monthly = parsed?.freq === "MONTHLY" ? parsed : null
+  const monthDays = monthly?.byMonthDay ?? [meta.dayOfMonth]
+  const ordinal = monthly?.byDayEntries?.find(entry => entry.ordinal !== null)
+    ?? { ordinal: meta.ordinalValue, day: meta.dayCode }
   if (monthlyModeEl) {
     monthlyModeEl.replaceChildren(
-      new Option(`Monthly on day ${meta.dayOfMonth}`, "day"),
-      new Option(`Monthly on the ${meta.ordinalWord} ${meta.dayName}`, "ordinal"),
+      new Option(describeRule({ freq: "MONTHLY", interval: 1, byMonthDay: monthDays }), "day"),
+      new Option(describeRule({ freq: "MONTHLY", interval: 1, byDayEntries: [ordinal] }), "ordinal"),
     )
   }
 
@@ -180,7 +165,7 @@ export function openCustomRecurrenceModal(
   }
 
   if (monthlyModeEl) {
-    const hasOrdinal = Boolean(parsed?.byDayEntries?.some((entry) => entry.ordinal !== null))
+    const hasOrdinal = Boolean(monthly?.byDayEntries?.some((entry) => entry.ordinal !== null))
     monthlyModeEl.value = hasOrdinal ? "ordinal" : "day"
   }
 
@@ -239,14 +224,19 @@ export function openCustomRecurrenceModal(
       rule.byDay = pickedDays.length > 0 ? pickedDays : [meta.dayCode]
     } else if (freq === "MONTHLY") {
       if (monthlyModeEl?.value === "ordinal") {
-        rule.byDayEntries = [{ ordinal: meta.ordinalValue, day: meta.dayCode }]
-        rule.byDay = [meta.dayCode]
+        rule.byDayEntries = [ordinal]
+        rule.byDay = [ordinal.day]
       } else {
-        rule.byMonthDay = [meta.dayOfMonth]
+        rule.byMonthDay = monthDays
       }
     } else if (freq === "YEARLY") {
-      rule.byMonth = [meta.monthNumber]
-      rule.byMonthDay = [meta.dayOfMonth]
+      if (parsed?.freq === "YEARLY") {
+        if (parsed.byMonth) rule.byMonth = parsed.byMonth
+        if (parsed.byMonthDay) rule.byMonthDay = parsed.byMonthDay
+      } else {
+        rule.byMonth = [meta.monthNumber]
+        rule.byMonthDay = [meta.dayOfMonth]
+      }
     }
 
     if (timeInput?.value) {
@@ -264,7 +254,7 @@ export function openCustomRecurrenceModal(
     if (endsOn?.checked && untilInput?.value && /^\d{4}-\d{2}-\d{2}$/.test(untilInput.value)) {
       rule.until = untilInput.value
     } else if (endsAfter?.checked) {
-      const count = Math.min(999, Math.max(1, Number.parseInt(countInput?.value || "1", 10) || 1))
+      const count = Math.min(9999, Math.max(1, Number.parseInt(countInput?.value || "1", 10) || 1))
       rule.count = count
     }
     return rule

@@ -122,6 +122,14 @@ export function registerVerifiedPrincipal(
   return value
 }
 
+/** Expose the deadline for administrator-only reads without sharing credentials. */
+export function boardAdministratorExpiry(scope: BoardScope): number | undefined {
+  const { principal } = scope
+  if (principal.kind !== "ha_user" && principal.kind !== "local_operator") return
+  const proof = principalProof(principal)
+  return proof?.administrator ? proof.expiresAt : undefined
+}
+
 export function principalProof(principal: VerifiedPrincipal): PrincipalProof | undefined {
   const proof = principals.get(principal)
   return proof &&

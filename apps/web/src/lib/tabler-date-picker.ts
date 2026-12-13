@@ -107,6 +107,7 @@ export function attachTablerDatePicker(
     onChange: (date, meta) => {
       if (input.disabled) return
       syncingFromPicker = true
+      if (input.dataset.enableTime === "true") input.type = meta?.hasTime ? "datetime-local" : "date"
       const nextVal = input.type === "datetime-local"
         ? formatIsoDateTimeLocal(date)
         : (isDateTime && meta?.hasTime ? formatIsoDateTimeLocal(date) : formatIsoDateLocal(date))

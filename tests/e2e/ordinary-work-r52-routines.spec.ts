@@ -127,6 +127,33 @@ for (const encoding of ["legacy", "scoped"] as const) {
       expect((await repo.findAll({})).tasks).toHaveLength(4)
     })
   })
+  test(`counted tasks keep the remaining occurrences on the same Board and Area: ${encoding}`, async () => {
+    const db = getPersistenceClient()
+    const owner = fixturePrincipal()
+    const scope = await currentBoardScope(db, await board(encoding, owner), owner)
+    const repo = new TaskRepository(db, scope)
+    const area = crypto.randomUUID()
+    await new HierarchyRepository(db, scope).createArea({ id: area, name: "Study" })
+    const rule = "FREQ=WEEKLY;BYDAY=MO,WE;BYHOUR=8;BYMINUTE=15;COUNT="
+    const first = await add(repo, {
+      title: "Check library returns", due_date: "2031-02-17", area_id: area, recurrence_rule: rule + "3",
+    })
+    let current = first.id
+    for (const [dueDate, remaining] of [["2031-02-19T08:15", 2], ["2031-02-24T08:15", 1]] as const) {
+      const completed = await repo.updateTask(current, { status: "complete" })
+      expect(completed).toMatchObject({ ok: true, successor: { dueDate, rule: rule + remaining } })
+      if (!completed.ok || !completed.successor) throw new Error("Missing next task")
+      current = completed.successor.id
+      expect(await repo.findById(current)).toMatchObject({
+        due_date: dueDate, area_id: area, recurrence_rule: rule + remaining, status: "pending",
+      })
+    }
+    const last = await repo.updateTask(current, { status: "complete" })
+    expect(last).toMatchObject({ ok: true, task: { status: "complete" } })
+    expect(last).not.toHaveProperty("successor")
+    expect((await repo.findAll({})).tasks).toHaveLength(3)
+    expect((await repo.findById(first.id))?.recurrence_rule).toBe(rule + "3")
+  })
   test(`Routine check-in preserves child completion denial and Project lifecycle eligibility: ${encoding}`, async () => {
     const db = getPersistenceClient(), owner = fixturePrincipal(), boardId = await board(encoding, owner), boards = new NamedBoardRepository(db)
     expect(await boards.updateMember(owner, boardId, "child", { role: "member", denyCompletion: true, denyDeletion: true }, ["child"])).toMatchObject({ result: "saved" })

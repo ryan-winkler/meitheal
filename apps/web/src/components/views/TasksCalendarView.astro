@@ -13,12 +13,13 @@ import {
   type CalendarNavTarget,
   type CalendarViewMode,
 } from "../../lib/calendar-view-range"
-import { calendarOccurrenceStartKey, calendarToday, householdDayRanges } from "../../lib/date"
+import { linkedCalendarOccurrenceKey, calendarToday, householdDayRanges } from "../../lib/date"
 import { sanitizeCssColor } from "../../lib/safe-html"
 import { taskViewUrl } from "../../lib/task-view-route"
 import SignalBar from "../layout/SignalBar.astro"
 import FilterToolbar from "../ui/FilterToolbar.astro"
 import Icon from "../ui/Icon.astro"
+import CalendarRoutinePreview from "./CalendarRoutinePreview.astro"
 
 interface Props {
   scope: BoardScope
@@ -93,7 +94,7 @@ try {
   const syncedOccurrences = new Set<string>()
   for (const [dateStr, events] of Object.entries(haData)) {
     if (!events?.length) continue
-    for (const event of events) syncedOccurrences.add(event.id + "/" + calendarOccurrenceStartKey(event.start, tz))
+    for (const event of events) syncedOccurrences.add(linkedCalendarOccurrenceKey(event, tz))
     if (tasksByDay[dateStr]) {
       tasksByDay[dateStr].haEvents = events.length
     } else {
@@ -210,6 +211,8 @@ const hourlySlots = Array.from({ length: 24 }, (_, hour) => {
           {filter.showConnectedEvents && <> · <strong>{rangeHAEvents}</strong> {haEventWord}</>}
         </span>
       </SignalBar>}
+
+      {calendarAvailable && <CalendarRoutinePreview {scope} today={todayStr} />}
 
       <section class="card calendar-card" aria-labelledby="calendar-month-heading">
         <div class="card-header calendar-controls">
@@ -634,6 +637,47 @@ const hourlySlots = Array.from({ length: 24 }, (_, hour) => {
   [data-calendar-retry][aria-disabled="true"] {
     opacity: .65;
     cursor: wait;
+  }
+
+  .routine-preview {
+    min-width: 0;
+    border-block: 1px solid var(--border);
+    font-size: 13px;
+  }
+  .routine-preview summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding-inline: 8px;
+    cursor: pointer;
+    font-weight: 600;
+  }
+  .routine-preview summary::-webkit-details-marker { display: none; }
+  .routine-preview span { color: var(--text-muted); }
+  .routine-preview summary span { margin-inline-end: auto; }
+  .routine-preview summary svg:last-child { transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+  .routine-preview[open] summary svg:last-child { transform: rotate(180deg); }
+  .routine-preview summary:active svg:first-child { transform: scale(0.97); }
+  .routine-preview ul { padding: 0; margin: 0; list-style: none; max-height: 40vh; overflow-y: auto; }
+  .routine-preview li {
+    display: grid;
+    grid-template-columns: minmax(0, 1.5fr) 1fr 1.5fr 1fr;
+    align-items: center;
+    gap: 8px 16px;
+    padding: 12px 8px;
+    border-top: 1px solid var(--border);
+    overflow-wrap: anywhere;
+  }
+  .routine-preview li span { display: block; font-size: 12px; }
+  .routine-preview a { display: inline-flex; align-items: center; min-height: 44px; margin-block: -10px; color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+  @media (max-width: 760px) {
+    .routine-preview li { grid-template-columns: 1fr 1fr; }
+    .routine-preview li > div:last-child { grid-column: 2; grid-row: 1; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .routine-preview summary svg:last-child { transition: none; }
+    .routine-preview summary:active svg:first-child { transform: none; }
   }
   .calendar-card {
     position: relative;
@@ -1734,5 +1778,18 @@ const hourlySlots = Array.from({ length: 24 }, (_, hour) => {
   import { initCalendarPage } from "../../lib/calendar-controller"
   import { pageLifecycle } from "../../lib/page-lifecycle"
 
-  pageLifecycle.onPageLoad(initCalendarPage)
+  import { openTaskDetailHandoff } from "../../lib/task-detail-handoff"
+
+  pageLifecycle.onPageLoad(signal => {
+    initCalendarPage(signal)
+    // The shell survives month replacements. Leave modified links to the browser.
+    document.getElementById("calendar-shell")?.addEventListener("click", event => {
+      if (event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+      const link = event.target instanceof Element && event.target.closest<HTMLAnchorElement>("[data-routine-ticket]")
+      if (!link || !link.dataset.routineTicket) return
+      event.preventDefault()
+      link.focus({ preventScroll: true })
+      openTaskDetailHandoff(link.dataset.routineTicket)
+    }, { signal })
+  })
 </script>

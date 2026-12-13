@@ -1,3 +1,4 @@
+import { fetchCalendarEntities, loadCalendarRange, type CalendarEventRecord } from "./calendar-feed-client"
 import { currentTaskApiContext, taskApiHeaders, type TaskApiContext } from "./task-api"
 import { sameTaskApiContext } from "./task-api-client"
 import type { TaskKind } from "@meitheal/domain-tasks"
@@ -6,7 +7,7 @@ import { CALENDAR_FILTER_STATE_EVENT, readCalendarTaskFilters } from "@lib/calen
 import { createClientLogger } from "@lib/client-logger"
 import type { TaskWorkBlock } from "@domains/tasks"
 import { formatTaskWorkBlock } from "./work-block-display"
-import { calendarDayFromInput, calendarEventDay, calendarEventInterval, calendarIntervalOverlaps, calendarOccurrenceStartKey, compareCalendarStarts, formatCalendarEventTime, formatTimeInZone, normalizeCalendarEventSummary, shiftCalendarDay } from "@lib/date"
+import { calendarDayFromInput, calendarEventDay, calendarOccurrenceStartKey, linkedCalendarOccurrenceKey, compareCalendarStarts, formatCalendarEventTime, formatTimeInZone, normalizeCalendarEventSummary, shiftCalendarDay } from "@lib/date"
 import { containTabFocus } from "@lib/focus-trap"
 import { updateKanbanFilters, type KanbanFilters } from "@lib/kanban-query"
 import { createTablerSvgElement, mapEntityEmojiToTabler, type TablerIconName } from "@lib/tabler-svg"
@@ -15,15 +16,8 @@ import { replaceTaskBackgroundUrl, taskBackgroundUrl } from "@lib/task-page-url"
 import { getStatusDef } from "@lib/status-config"
 import { showToast } from "@lib/toast"
 
-interface CalendarEventRecord {
-  summary: string
-  start: string
-  entity: string
-  end?: string
-  uid?: string
-}
-
 interface LinkedCalendarEvent {
+  originalStart?: string
   id: string
   title: string
   start: string
@@ -86,7 +80,7 @@ export function initCalendarPage(signal: AbortSignal): void {
   let rejectedFilterChange = ""
   let calendarSources: Promise<string[]> | undefined
   const readCalendarSources = () => calendarSources ??= fetchCalendarEntities(
-    AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+    AbortSignal.any([signal, AbortSignal.timeout(10_000)]), calendarContext,
   ).finally(() => {
     calendarSources = undefined
   })
@@ -141,14 +135,14 @@ export function initCalendarPage(signal: AbortSignal): void {
     function render() {
       const active = schedule.contains(document.activeElement) ? document.activeElement as HTMLElement : null
       const events: DayScheduleItem[] = []
-      const addEvent = (title: string, start: string, id?: string) => {
+      const addEvent = (title: string, start: string, savedEvent?: LinkedCalendarEvent) => {
         const { time, label } = connectedDayTiming(start, date!, timezone)
-        const row = agendaItem("calendar-event", title, label, id)
-        if (id) row.dataset.occurrenceKey = id + "/" + calendarOccurrenceStartKey(start, timezone)
+        const row = agendaItem("calendar-event", title, label, savedEvent?.id)
+        if (savedEvent) row.dataset.occurrenceKey = linkedCalendarOccurrenceKey(savedEvent, timezone)
         events.push({ time, row })
       }
       if (eventsStatus) {
-        for (const event of saved ?? []) addEvent(event.title, event.start, event.id)
+        for (const event of saved ?? []) addEvent(event.title, event.start, event)
         for (const event of distinctLiveCalendarEvents(live?.events ?? [], saved ?? [], timezone)) addEvent(event.summary, event.start)
         eventsStatus.textContent = [
           saved === null ? "Saved calendar links couldn’t load." : "",
@@ -475,7 +469,7 @@ export function initCalendarPage(signal: AbortSignal): void {
         ? (document.activeElement as HTMLElement).dataset.occurrenceKey : undefined
       const items = (persisted ?? []).map(event => {
         const row = agendaItem("calendar-event", event.title, connectedDayTiming(event.start, date, timezone).label, event.id)
-        row.dataset.occurrenceKey = event.id + "/" + calendarOccurrenceStartKey(event.start, timezone)
+        row.dataset.occurrenceKey = linkedCalendarOccurrenceKey(event, timezone)
         return { start: event.start, row }
       })
       for (const event of distinctLiveCalendarEvents(live?.events ?? [], persisted ?? [], timezone)) {
@@ -892,52 +886,6 @@ function writeCalendarTaskFilters(url: URL, filters: KanbanFilters, rawRules: st
   url.searchParams.delete("area_id")
   if (filters.task_type) url.searchParams.set("task_type", filters.task_type)
   else url.searchParams.delete("task_type")
-}
-
-async function fetchCalendarEntities(signal: AbortSignal): Promise<string[]> {
-  const response = await fetch("/api/ha/calendars?configured=1", { signal })
-  if (!response.ok) throw new Error("Calendar source configuration unavailable")
-  const { entities } = await response.json() as { entities?: string[] }
-  if (!Array.isArray(entities)) throw new Error("Invalid calendar source configuration")
-  return entities
-}
-
-async function loadCalendarRange(
-  start: string, end: string, timezone: string, limit: number, readSources: () => Promise<string[]>, signal: AbortSignal,
-  dayRanges?: [number, number][],
-) {
-  const entities = await readSources()
-  signal.throwIfAborted()
-  // Use explicit UTC bounds with room for the Core and household time zones.
-  const from = shiftCalendarDay(start, -1) + "T00:00:00Z"
-  const through = shiftCalendarDay(end, 1) + "T00:00:00Z"
-  const results = await Promise.allSettled(entities.slice(0, limit).map(async entity => {
-    const feed = new URL("/api/ha/events", location.origin)
-    feed.search = new URLSearchParams({ entity_id: entity, start: from, end: through }).toString()
-    const response = await fetch(new Request(feed), { signal, mode: "same-origin", redirect: "error" })
-    if (!response.ok) throw new Error("Calendar feed unavailable")
-    const data = await response.json() as { events?: Array<Omit<CalendarEventRecord, "entity">> }
-    if (!Array.isArray(data.events)) throw new Error("Invalid calendar feed")
-    return data.events.filter(event => {
-      if (!event || typeof event.start !== "string" || typeof event.summary !== "string") return false
-      if (dayRanges && typeof event.end === "string") {
-        const interval = calendarEventInterval(event.start, event.end, timezone)
-        if (interval) return calendarIntervalOverlaps(interval, dayRanges)
-      }
-      const firstDay = calendarEventDay(event.start, timezone)
-      if (!firstDay || firstDay >= end) return false
-      if (firstDay >= start) return true
-      const lastDay = typeof event.end === "string" ? calendarEventDay(event.end, timezone, "exclusive-end") : null
-      return lastDay !== null && lastDay >= start
-    }).map(event => ({ ...event, entity }))
-  }))
-  const events = results.flatMap(result => result.status === "fulfilled" ? result.value : [])
-  events.sort((a, b) => compareCalendarStarts(a.start, b.start, timezone))
-  return {
-    events,
-    partial: results.some(result => result.status === "rejected"),
-    available: results.length === 0 || results.some(result => result.status === "fulfilled"),
-  }
 }
 
 function distinctLiveCalendarEvents(events: CalendarEventRecord[], linked: LinkedCalendarEvent[], timezone: string): CalendarEventRecord[] {

@@ -453,7 +453,8 @@ for (const due of ["2026-12-13T15:26:32.456+05:30", "2026-12-13"]) {
       const snapshot: TaskDraftSnapshot = {
         version: 1, title: "Legacy title\nSecond line", description: "Original description", taskKind: "calendar_event",
         status: "active", priority: 5, due, labels: [], newLabels: [], assignedTo: "", goal: "",
-        recurrence: "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE", isRoutine: false,
+        recurrence: due.includes("T") ? "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE" : "FREQ=MONTHLY;BYDAY=-1MO",
+        ...(!due.includes("T") ? { recurrenceAnchor: "completion_date" as const } : {}), isRoutine: false,
         checklist: { items: [], input: "" }, shopping: { items: [], input: "", quantity: "1", category: "" },
         event: { start: "2026-12-12T14:25:31.123+05:30", end: "2026-12-12T15:25:31.987+05:30", location: "", allDay: false, calendar: "" },
         fields: [],
@@ -520,7 +521,7 @@ for (const due of ["2026-12-13T15:26:32.456+05:30", "2026-12-13"]) {
       })
       const task = await page.evaluate(async prefix => await (await fetch(prefix + "/api/tasks/MTH-1")).json(), prefix)
       expect(task).toMatchObject({ title: snapshot.title, description: edited.description, priority: 5,
-        recurrence_rule: snapshot.recurrence, due_date: due, start_date: snapshot.event.start, end_date: snapshot.event.end })
+        recurrence_rule: snapshot.recurrence, recurrence_anchor: snapshot.recurrenceAnchor ?? "due_date", due_date: due, start_date: snapshot.event.start, end_date: snapshot.event.end })
     })
   })
 }

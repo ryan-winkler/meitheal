@@ -169,6 +169,7 @@ test("Calendar Settings imports only checked CalDAV collections and keeps HA set
   await page.setViewportSize({ width: 390, height: 844 })
   const commands: Record<string, unknown>[] = []
   let active = false
+  let unsupportedRule = false
   let generation = 1
   const destination = "family-test"
   await page.route("**/api/integrations/calendar/status", async route => {
@@ -178,13 +179,20 @@ test("Calendar Settings imports only checked CalDAV collections and keeps HA set
       destinations: [{ id: destination, generation, label: "Family" }],
       sync: { entities: active ? [{
         source: "caldav", bindingId: destination, generation, syncIntervalMs: 0, syncMode: "import",
-        lastSuccessAt: null, committed: null, lastSyncError: null,
+        lastSuccessAt: null, committed: unsupportedRule ? 1 : null, unsupportedRule,
+        lastSyncError: unsupportedRule ? "Unsupported calendar rule" : null,
       }] : [] },
     } })
   })
   await page.route("**/api/integrations/calendar/sync", async route => {
     const command = route.request().postDataJSON()
     commands.push(command)
+    if (command.action === "sync") {
+      unsupportedRule = !unsupportedRule
+      return unsupportedRule
+        ? route.fulfill({ status: 502, json: { ok: false, partial: true, message: "Calendar sync incomplete" } })
+        : route.fulfill({ json: { ok: true, message: "Calendar sync complete" } })
+    }
     if (command.action === "enable" || command.action === "disable") {
       active = command.action === "enable"
       generation++
@@ -204,6 +212,16 @@ test("Calendar Settings imports only checked CalDAV collections and keeps HA set
     { action: "discover", binding_id: destination, generation: 1 },
     { action: "enable", binding_id: destination, generation: 1, interval_ms: 0, collections: ["shared"] },
   ])
+  const sources = page.locator("#cal-sources")
+  const sync = sources.getByRole("button", { name: /Sync now/i })
+  await sync.click()
+  await expect(sources).toContainText("Manual only · 1 saved · Incomplete")
+  await expect(sources).toContainText("Only explicit dates are available")
+  await expect(page.locator("#cal-sync-result")).toContainText("Calendar sync incomplete")
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  await sync.click()
+  await expect(sources).not.toContainText("Only explicit dates are available")
+  await expect(page.locator("#cal-sync-result")).toHaveText("Calendar sync complete")
   const beforeHA = commands.length
   const profiles: string[] = []
   page.on("request", r => {

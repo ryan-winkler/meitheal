@@ -17,6 +17,11 @@ export interface FixtureStateEntry {
   last_updated: string
 }
 
+export function fixtureCalendar(entity_id: string, supported_features = 1): FixtureStateEntry {
+  return { entity_id, state: "off", attributes: { supported_features },
+    last_changed: "2031-07-08T00:00:00Z", last_updated: "2031-07-08T00:00:00Z" }
+}
+
 /** Actual loopback HA protocol (WebSocket + `/api/states/<id>` REST), with optional held auth and mutable registry/states. */
 export async function startHAWebSocketFixture(options: {
   holdTokens?: string[]
@@ -99,12 +104,19 @@ export async function startHAWebSocketFixture(options: {
       } else {
         if (message.type === "call_service") {
           serviceCalls.push({ domain: message.domain, service: message.service, service_data: message.service_data })
+          if (message.domain === "calendar" && !["get_events", "create_event"].includes(message.service)) {
+            send({ id: message.id, type: "result", success: false,
+              error: { code: "service_not_found", message: "Unsupported calendar service" } })
+            return
+          }
           if (options.holdServices?.some(rule => rule.domain === message.domain && rule.service === message.service)) {
             heldServices.push({
               domain: message.domain,
               service: message.service,
               release(success) {
-                send({ id: message.id, type: "result", success, result: null,
+                const result = success && message.domain === "calendar" && message.service === "get_events"
+                  ? { response: { [message.target.entity_id]: { events } } } : null
+                send({ id: message.id, type: "result", success, result,
                   ...(!success ? { error: { code: "not_supported", message: "Fixture update unsupported" } } : {}) })
               },
             })

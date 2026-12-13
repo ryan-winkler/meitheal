@@ -1,6 +1,9 @@
 import { selectableCollectionId, readCalDAVProfile } from "./caldav-collections"
+import { CALDAV_RULE_WARNING } from "./calendar-sync-result"
 import { serializeCalendarDelivery } from "./calendar-delivery"
-import { hasCalendarSyncOptOut, ticketDetailsEnabled } from "./calendar-policy"
+import { CALENDAR_ENTITY_SETTINGS, configuredCalendarEntityIds } from "./resolve-calendar-entities"
+import { calendarModeForEntity, decodeCalendarSetting, hasCalendarSyncOptOut, ticketDetailsEnabled } from "./calendar-policy"
+import { calendarExportWindow } from "./calendar-event-dates"
 import { createHash } from "node:crypto"
 import { homeAssistantWorkLink } from "@lib/ha-app-link"
 import {
@@ -17,18 +20,17 @@ import {
   readWorkDestinations,
   validateBoardScope,
   BoardOperationError,
-  sql,
   type BoardScope,
   type WorkOperation,
   type IntegrationScope,
-  type TaskDeletionReceipt
+  type WorkBinding,
 } from "@domains/tasks"
 /**
  * Calendar Bridge — Multi-Calendar Bi-Directional Sync
  *
  * Syncs Meitheal tasks with multiple HA calendar entities simultaneously:
  *   - HA calendar → Meitheal: entity state changes trigger event fetch
- *   - Meitheal → HA: task due dates create/update HA calendar events
+ *   - Meitheal → HA: task due dates can create a single unmanaged event
  *
  * Supports:
  *   - Multiple calendar entities syncing concurrently
@@ -43,8 +45,7 @@ import {
   onEntityChange,
   listCalendarEvents,
   createCalendarEvent,
-  updateCalendarEvent,
-  deleteCalendarEvent,
+  calendarCreationAvailable,
   emitCalendarSynced,
   type CalendarEvent
 } from "../ha"
@@ -55,9 +56,10 @@ import { isClosedStatus, isDoneStatus, STATUS } from "../../lib/status-config"
 import {
   calendarDayFromInput,
   calendarToday,
+  calendarEventDay,
+  compareCalendarStarts,
   formatTimeInZone,
-  normalizeCalendarEventSummary,
-  shiftCalendarDay
+  normalizeCalendarEventSummary
 } from "../../lib/date"
 import { expandRRuleOccurrences, inferRRuleFromDates, normalizeRRule } from "./recurrence"
 
@@ -102,6 +104,7 @@ export interface CalendarSyncCounts {
   total: number
   skipped?: string
   failed?: string
+  unsupportedRule?: boolean
 }
 
 export interface CalendarSyncConfig {
@@ -129,6 +132,7 @@ export interface CalendarSyncStatusEntity {
   lastSyncAt: number | null
   lastSyncEventCount: number | null
   lastSyncError: string | null
+  unsupportedRule?: boolean
 }
 
 /** Per-entity sync state — tracks timer, unsubscribers, and metadata */
@@ -177,6 +181,7 @@ const SYNC_TIMEOUT_MS = 30_000
 
 /** Map of entityId → sync state for multi-calendar support */
 const activeSyncs = new Map<string, EntitySyncState>()
+// Retain only the binding and generation of approved jobs that did not fit.
 const waitingForCapacity = new Map<string, number>()
 
 // Cached persistence refs — avoids repeated dynamic imports in hot sync path
@@ -682,6 +687,7 @@ interface PreviousSyncedFields {
   start?: string | undefined
   end?: string | null | undefined
   rrule?: string | null | undefined
+  location?: string | null | undefined
   inferredRrule?: string | undefined
   series?: boolean | undefined
 }
@@ -693,6 +699,7 @@ function readPreviousSyncedFields(payload: string | null): PreviousSyncedFields 
     const text = (value: unknown) => (typeof value === "string" ? value : undefined)
     return {
       title: text(parsed.summary),
+      location: text(parsed.location) ?? null,
       start: text(parsed.start) ?? text(parsed.dtstart),
       end: text(parsed.effective_end) ?? text(parsed.end) ?? text(parsed.dtend) ?? null,
       rrule: "rrule" in parsed ? (text(parsed.rrule) ?? null) : undefined,
@@ -752,6 +759,7 @@ export function planInboundCalendarUpdate(
     title: string
     start: string
     end: string | null
+    location?: string | undefined
     recurrenceRule: string | null
     repeats: boolean
     /** Starts of every occurrence of the series in the sync window. */
@@ -836,6 +844,10 @@ export function planInboundCalendarUpdate(
     delete plan.replaceRecurrenceRule
     delete plan.taskKind
   }
+  if (importedBySync && calendarOwned && (!closed || plan.status) && previous &&
+      previous.location !== (incoming.location ?? null)) {
+    plan.eventLocation = { previous: previous.location ?? null, next: incoming.location ?? null }
+  }
   // The commit writes each planned field only while it still holds the value read here.
   const snapshot = (value: unknown) =>
     value === undefined ? null : (value as string | number | bigint | null)
@@ -879,29 +891,13 @@ async function readSourceTimezone(
   return "Europe/Dublin"
 }
 
-function resolveEffectiveEndDay(
-  start: string,
-  end: string | undefined,
-  timezone: string
-): string | null {
-  const startDay = calendarDayFromInput(start, timezone)
-  if (!startDay) return null
-  if (!end) return startDay
-
-  if (DATE_ONLY_PATTERN.test(end.trim())) {
-    const exclusiveEnd = end.trim()
-    return exclusiveEnd > startDay ? shiftCalendarDay(exclusiveEnd, -1) : startDay
-  }
-
-  const endDay = calendarDayFromInput(end, timezone)
-  if (!endDay) return startDay
-  if (endDay > startDay && formatTimeInZone(end, timezone) === "00:00") {
-    return shiftCalendarDay(endDay, -1)
-  }
-  return endDay >= startDay ? endDay : startDay
+/** Imported ticket dates include their last day. A timed event can have no end. */
+function ticketEnd(start: string, end: string | undefined, lastDay: string): string | null {
+  return DATE_ONLY_PATTERN.test(start.trim()) ? lastDay : end || null
 }
 
 export interface SeriesOccurrenceEntry {
+  originalStart?: string | undefined
   start: string
   end?: string | undefined
   effectiveEndDay: string
@@ -925,13 +921,6 @@ export interface GroupedCalendarSeries<T> {
   occurrences: SeriesOccurrenceEntry[]
 }
 
-function compareTimestampAsc(a: string, b: string): number {
-  const aMs = Date.parse(a)
-  const bMs = Date.parse(b)
-  if (!Number.isNaN(aMs) && !Number.isNaN(bMs) && aMs !== bMs) return aMs - bMs
-  return a.localeCompare(b)
-}
-
 /**
  * Select the single active representative occurrence for a series in priority order:
  * 1. Ongoing or starting today (startDay <= todayStr && effectiveEndDay >= todayStr)
@@ -939,7 +928,7 @@ function compareTimestampAsc(a: string, b: string): number {
  * 3. Most recent past occurrence
  */
 export function selectRepresentativeOccurrence<
-  T extends { start: string; end?: string | undefined }
+  T extends { start: string; end?: string | undefined; originalStart?: string | undefined }
 >(
   items: T[],
   todayStr: string,
@@ -951,8 +940,9 @@ export function selectRepresentativeOccurrence<
   occurrences: SeriesOccurrenceEntry[]
 } {
   const enriched = items.map((item) => {
-    const startDay = calendarDayFromInput(item.start, timezone) ?? item.start.slice(0, 10)
-    const effectiveEndDay = resolveEffectiveEndDay(item.start, item.end, timezone) ?? startDay
+    const startDay = calendarEventDay(item.start, timezone) ?? item.start.slice(0, 10)
+    const last = item.end && calendarEventDay(item.end, timezone, "exclusive-end")
+    const effectiveEndDay = last && last > startDay ? last : startDay
     return { item, startDay, effectiveEndDay }
   })
 
@@ -962,26 +952,28 @@ export function selectRepresentativeOccurrence<
       const aStartsToday = a.startDay === todayStr ? 0 : 1
       const bStartsToday = b.startDay === todayStr ? 0 : 1
       if (aStartsToday !== bStartsToday) return aStartsToday - bStartsToday
-      return compareTimestampAsc(a.item.start, b.item.start)
+      return compareCalendarStarts(a.item.start, b.item.start, timezone)
     })
 
   const upcoming = enriched
     .filter((e) => e.startDay > todayStr)
-    .sort((a, b) => compareTimestampAsc(a.item.start, b.item.start))
+    .sort((a, b) => compareCalendarStarts(a.item.start, b.item.start, timezone))
 
   const past = enriched
     .filter((e) => e.effectiveEndDay < todayStr)
-    .sort((a, b) => compareTimestampAsc(b.item.start, a.item.start))
+    .sort((a, b) => compareCalendarStarts(b.item.start, a.item.start, timezone))
 
   const chosen = activeToday[0] ?? upcoming[0] ?? past[0] ?? enriched[0]!
 
   const dedupedOccurrences = new Map<string, SeriesOccurrenceEntry>()
-  for (const entry of enriched.sort((a, b) => compareTimestampAsc(a.item.start, b.item.start))) {
-    const key = `${entry.item.start}::${entry.item.end ?? ""}`
+  for (const entry of enriched.sort((a, b) => compareCalendarStarts(a.item.start, b.item.start, timezone))) {
+    const { originalStart, start, end } = entry.item
+    const key = originalStart ?? `${start}::${end ?? ""}`
     if (!dedupedOccurrences.has(key)) {
       dedupedOccurrences.set(key, {
-        start: entry.item.start,
-        end: entry.item.end,
+        ...(originalStart && originalStart !== start ? { originalStart } : {}),
+        start,
+        end,
         effectiveEndDay: entry.effectiveEndDay
       })
     }
@@ -1129,9 +1121,7 @@ function groupHAEventsIntoSeries(
             timezone
           )
         : null
-    const repEnd = DATE_ONLY_PATTERN.test(selected.representative.start.trim())
-      ? selected.effectiveEndDay
-      : selected.representative.end || selected.effectiveEndDay
+    const repEnd = ticketEnd(selected.representative.start, selected.representative.end, selected.effectiveEndDay)
 
     seriesList.push({
       seriesUid,
@@ -1358,14 +1348,6 @@ async function _syncEntityFromHAInner(
         .filter((reference) => !reference.taskDeleted && !reference.suppressed)
         .map((reference) => reference.taskId)
     )
-    const writtenBackTaskIds = new Set(
-      references
-        .filter(
-          (reference) =>
-            reference.source === "ha.write_back" && !reference.taskDeleted && !reference.suppressed
-        )
-        .map((reference) => reference.taskId)
-    )
     const seriesKeys = new Set(
       seriesList.flatMap((series) => [series.seriesUid, ...series.legacyCandidateUids])
     )
@@ -1388,7 +1370,7 @@ async function _syncEntityFromHAInner(
           stillLinked.has(id)
         )
           continue
-        if (!importedCalendarFields(task, context.binding.id) && !writtenBackTaskIds.has(id))
+        if (!importedCalendarFields(task, context.binding.id))
           continue
         openTitleToTaskId.set(summary, id)
         claimedTaskIds.add(id)
@@ -1421,8 +1403,7 @@ async function _syncEntityFromHAInner(
     // A household task that an earlier release linked by title is let go: the event gets a
     // task of its own and the household task keeps its own repeats.
     const syncMayKeep = (taskId: string) =>
-      importedCalendarFields(currentTasks.get(taskId), context.binding.id) ||
-      writtenBackTaskIds.has(taskId)
+      importedCalendarFields(currentTasks.get(taskId), context.binding.id)
 
     type SyncSeries = (typeof seriesList)[number]
     const preferredSeriesTask = new Map<SyncSeries, string>()
@@ -1557,6 +1538,7 @@ async function _syncEntityFromHAInner(
         Boolean(previousSeries?.series || previousSeries?.rrule || previousSeries?.inferredRrule)
       const confirmationPayload = JSON.stringify({
         summary: evt.summary,
+        location: evt.location,
         start: evt.start,
         end: evt.end,
         effective_end: series.representativeEndDate,
@@ -1599,11 +1581,7 @@ async function _syncEntityFromHAInner(
 
       if (existingTaskId) {
         touchedTaskIds.add(existingTaskId)
-        const descParts: string[] = []
-        if (evt.location) descParts.push(`📍 ${evt.location}`)
-        const stripped = stripMeithealAttribution(evt.description)
-        if (stripped) descParts.push(stripped)
-        const inboundDesc = descParts.length > 0 ? descParts.join("\n\n") : null
+        const inboundDesc = stripMeithealAttribution(evt.description)
 
         const currentTask = currentTasks.get(existingTaskId)
         const plan = planInboundCalendarUpdate(
@@ -1613,6 +1591,7 @@ async function _syncEntityFromHAInner(
             : (titleMatchedPayloads.get(existingTaskId) ?? null),
           {
             title: evt.summary,
+            location: evt.location,
             start: evt.start,
             end: series.representativeEndDate,
             recurrenceRule: series.recurrenceRule,
@@ -1649,11 +1628,7 @@ async function _syncEntityFromHAInner(
         // Each new event gets its own task. Two events that share a title in one sync
         // (two dentist appointments) are not merged into one task.
         const taskId = crypto.randomUUID()
-        const newDescParts: string[] = []
-        if (evt.location) newDescParts.push(`📍 ${evt.location}`)
-        const strippedNewDesc = stripMeithealAttribution(evt.description)
-        if (strippedNewDesc) newDescParts.push(strippedNewDesc)
-        const newDesc = newDescParts.length > 0 ? newDescParts.join("\n\n") : ""
+        const newDesc = stripMeithealAttribution(evt.description) ?? ""
 
         mutations.push({
           kind: "create",
@@ -1662,6 +1637,7 @@ async function _syncEntityFromHAInner(
           idempotencyKey: `cal-sync-${entityId}:${uid}:incarnation:${creationIncarnation}`,
           title: evt.summary,
           description: newDesc,
+          eventLocation: evt.location,
           status: "pending",
           priority: 3,
           dueDate: evt.start,
@@ -1695,7 +1671,6 @@ async function _syncEntityFromHAInner(
           task &&
           !keptTaskIds.has(link.taskId) &&
           syncMayKeep(link.taskId) &&
-          !writtenBackTaskIds.has(link.taskId) &&
           !isClosedStatus(String(task.status ?? ""))
         ) {
           link.completeIfStatus = String(task.status ?? "")
@@ -1906,7 +1881,7 @@ export function buildCalendarDescription(
   const bodyParts: string[] = []
 
   // Task description
-  if (description?.trim()) {
+  if (includeDetails && description?.trim()) {
     bodyParts.push(description.trim())
   }
 
@@ -1954,14 +1929,7 @@ export function buildCalendarDescription(
   return detailParts.join("\n")
 }
 
-/**
- * True when a calendar sent this task to Meitheal (imported by Home Assistant or CalDAV
- * sync, or a Meitheal task that sync matched to an existing event by title) and
- * Meitheal never sent it out. Writing such a task back would duplicate its event.
- * Whether the task repeats on its own is a separate question: only a task that sync
- * created leaves its repeats to the calendar (see the recurrence query in the task
- * repository).
- */
+/** An import from any calendar prevents an export, even after a binding change. */
 export async function isImportedCalendarTask(
   taskId: string,
   context: IntegrationScope
@@ -1970,32 +1938,14 @@ export async function isImportedCalendarTask(
   const db = mod.getPersistenceClient()
   const repo = new TaskRepository(db, context.scope)
   const task = await repo.findById(taskId).catch(() => null)
-  if (task) {
-    const idemKey = String((task as unknown as { idempotency_key?: unknown }).idempotency_key ?? "")
-    if (/^(cal-sync-|caldav-sync-)/.test(idemKey)) return true
-  }
-  const references = await repo.listCalendarSyncReferences(context, context.binding.sourceId)
-  const own = references.filter(
-    (reference) => reference.taskId === taskId && !reference.taskDeleted && !reference.suppressed
-  )
-  if (
-    own.some((reference) => ["ha.calendar_sync", "caldav"].includes(reference.source)) &&
-    !own.some((reference) => reference.source === "ha.write_back")
-  ) {
-    return true
-  }
-  // Guard across binding re-saves or multi-calendar imports: if this task was imported
-  // from ANY calendar confirmation and never created by write-back, do not push a duplicate.
-  const anyImported = await db.execute({
-    sql: `SELECT
-            MAX(CASE WHEN source IN ('ha.calendar_sync', 'caldav') THEN 1 ELSE 0 END) AS has_import,
-            MAX(CASE WHEN source = 'ha.write_back' THEN 1 ELSE 0 END) AS has_writeback
-          FROM calendar_confirmations
-          WHERE task_id = ?`,
+  if (!task) return false
+  if (/^(cal-sync-|caldav-sync-)/.test(task.idempotency_key)) return true
+  // Imported tasks are never eligible, even if an old write-back receipt also exists.
+  const imported = await db.execute({
+    sql: "SELECT 1 FROM calendar_confirmations WHERE task_id = ? AND source IN ('ha.calendar_sync','caldav') LIMIT 1",
     args: [taskId],
   })
-  const row = anyImported.rows[0] as { has_import?: unknown; has_writeback?: unknown } | undefined
-  return Number(row?.has_import ?? 0) === 1 && Number(row?.has_writeback ?? 0) === 0
+  return imported.rows.length > 0
 }
 
 /** Publish only the current authorized task to its exact approved Calendar binding. */
@@ -2008,42 +1958,95 @@ export async function pushTaskToCalendar(
   _meta?: TaskCalendarMeta,
   manual = false
 ): Promise<boolean> {
-  return serializeCalendarDelivery(taskId, context.binding.sourceId, waited =>
-    pushCurrentTaskToCalendar(context, taskId, waited, manual))
+  return await deliverTaskToCalendar(context, taskId, manual) === "created"
 }
 
-async function pushCurrentTaskToCalendar(context: IntegrationScope, taskId: string, waited: boolean, manual = false): Promise<boolean> {
+const exportKeys = [...CALENDAR_ENTITY_SETTINGS, "timezone", "calendar_sync_enabled", "calendar_sync_mode", "calendar_sync_modes",
+  "calendar_manual_push_enabled", "calendar_sync_interval_ms", "calendar_write_back", "calendar_write_ticket_details"]
+
+function exportPolicy(settings: Record<string, string>, entity: string, manual: boolean, config?: CalendarSyncConfig) {
+  const decoded = Object.fromEntries(Object.entries(settings).map(([key, value]) => [key, decodeCalendarSetting(value)]))
+  const mode = calendarModeForEntity(decoded, entity)
+  const enabled = (key: string) => decoded[key] === undefined || decoded[key] === true || decoded[key] === "true"
+  if (!mode || mode === "import" || config?.syncMode === "import" || !enabled("calendar_sync_enabled") ||
+      (CALENDAR_ENTITY_SETTINGS.some(key => Object.hasOwn(settings, key)) && !configuredCalendarEntityIds(decoded).includes(entity)) ||
+      (manual ? !enabled("calendar_manual_push_enabled") :
+        !enabled("calendar_write_back") || !(Number(decoded.calendar_sync_interval_ms ?? config?.syncIntervalMs) > 0))) return null
+  return config?.writeTicketDetails !== false && ticketDetailsEnabled(settings.calendar_write_ticket_details) ? "details" : "minimal"
+}
+
+/** Count only selected outbound bindings. A selected provider that cannot
+ * create events still counts, so the caller can report a partial delivery. */
+export async function manualCalendarTargets(scope: BoardScope, entity?: string, configured?: readonly WorkBinding[]) {
+  const db = (await getStoreModule()).getPersistenceClient()
+  const bindings = (configured ?? (await readWorkDestinations(db))?.bindings)?.filter(binding => binding.enabled && !binding.retired &&
+    binding.destination.boardId === scope.boardId && binding.integration === "calendar" &&
+    (!entity || binding.sourceId === entity) && binding.purpose === "calendar.sync" &&
+    binding.allowedOperations.some(op => op.resource === "task" && op.action === "read"))
+  if (!bindings?.length) return null
+  const settings = await new TaskRepository(db, scope).getSettings(exportKeys)
+  return bindings.flatMap(binding => {
+    const config = activeSyncs.get(binding.id)?.config
+    if (config && (config.generation !== binding.generation || config.entityId !== binding.sourceId)) return []
+    const policy = exportPolicy(settings, binding.sourceId, true, config)
+    return policy ? [{ binding, policy }] : []
+  })
+}
+
+/** Return only the outbound fields. Never expose a calendar name or read a provider to draw a task. */
+export async function calendarPushPreview(scope: BoardScope, taskId: string, receipt?: string | null) {
+  const db = (await getStoreModule()).getPersistenceClient()
+  const configured = (await readWorkDestinations(db))?.bindings ?? []
+  const reminders = configured.filter(binding => binding.enabled && !binding.retired &&
+    binding.destination.boardId === scope.boardId && binding.integration === "calendar_reminder" &&
+    binding.purpose === "calendar.reminder")
+  const targets = receipt ? [] : await manualCalendarTargets(scope, undefined, configured) ?? []
+  if ((!targets.length && !reminders.length) ||
+      !await validateTaskOperation(db, scope, taskId, { resource: "task", action: "edit" })) return null
+  let preview: "details" | "minimal" | null = null
+  const allowed = async (binding: WorkBinding) => {
+    const read = { resource: "task", action: "read" } as const
+    const resolved = await resolveIntegrationScope(db, binding.id, binding.generation, read,
+      scope, { resource: "task", action: "edit" })
+    return resolved.ok && await validateTaskOperation(db, resolved.value.scope, taskId, read)
+  }
+  const manual = new Set<string>()
+  for (const { binding, policy } of targets) {
+    if (!await allowed(binding)) continue
+    manual.add(binding.sourceId)
+    if (calendarCreationAvailable(binding.sourceId)) {
+      if (policy === "details") preview = "details"
+      else preview ??= "minimal"
+    }
+  }
+  const entities = new Set(manual)
+  for (const binding of reminders) {
+    if (!entities.has(binding.sourceId) && await allowed(binding)) entities.add(binding.sourceId)
+  }
+  const coverage = await new TaskRepository(db, scope).calendarReminderCoverage(taskId, [...entities], [...manual])
+  if (coverage === "uncertain") return coverage
+  return receipt ? null : coverage ?? preview
+}
+
+type Delivery = "invalid_dates" | "created" | "existing" | "reminder" | "uncertain" | "blocked" | "unavailable"
+
+export async function deliverTaskToCalendar(context: IntegrationScope, taskId: string, manual: boolean, includeDetails = true, coverage: "single" | "multiple" = "single", requestedVersion?: number): Promise<Delivery> {
+  return serializeCalendarDelivery(taskId, context.binding.sourceId, () =>
+    pushCurrentTaskToCalendar(context, taskId, manual, includeDetails, coverage === "multiple", requestedVersion))
+}
+
+async function pushCurrentTaskToCalendar(context: IntegrationScope, taskId: string, manual: boolean, includeDetails: boolean, multiple: boolean, requestedVersion?: number): Promise<Delivery> {
   await ensureSchemaOnce()
   const mod = await getStoreModule(),
     client = guardWorkPersistence(mod.getPersistenceClient()),
     repo = new TaskRepository(client, context.scope)
-  const activeConfig = activeSyncs.get(context.binding.id)?.config
-  const config =
-    activeConfig ??
-    (manual
-      ? {
-          bindingId: context.binding.id,
-          generation: context.binding.generation,
-          entityId: context.binding.sourceId,
-          syncEnabled: true,
-          syncMode: "export" as CalendarSyncMode,
-          writeBack: true,
-          writeTicketDetails: ticketDetailsEnabled(
-            (await repo.getSettings(["calendar_write_ticket_details"])).calendar_write_ticket_details,
-          ),
-          syncIntervalMs: 0,
-        }
-      : undefined)
-  if (
-    context.binding.integration !== "calendar" ||
-    context.binding.purpose !== "calendar.sync" ||
-    !config ||
-    config.generation !== context.binding.generation ||
-    config.entityId !== context.binding.sourceId ||
-    (!manual && (config.syncMode === "import" || !config.writeBack))
-  )
-    return false
-  let expectedTaskVersion: number | undefined
+  const { binding } = context
+  const config = activeSyncs.get(binding.id)?.config
+  const entity = binding.sourceId
+  if (binding.integration !== "calendar" || binding.purpose !== "calendar.sync" ||
+      !/^calendar\.[a-z0-9_]+$/.test(entity) ||
+      (config && (config.generation !== binding.generation || config.entityId !== entity || config.syncMode === "import")) ||
+      (!manual && (!config?.writeBack || config.syncIntervalMs <= 0))) return "blocked"
   const operationAllowed = async () => {
     if (!(await validateIntegrationScope(context, client, { resource: "task", action: "read" })).ok)
       return false
@@ -2052,11 +2055,6 @@ async function pushCurrentTaskToCalendar(context: IntegrationScope, taskId: stri
         resource: "task",
         action: "read"
       }))
-    )
-      return false
-    if (
-      expectedTaskVersion !== undefined &&
-      (await repo.findSyncConfirmation(taskId, context))?.taskVersion !== expectedTaskVersion
     )
       return false
     return (
@@ -2071,40 +2069,29 @@ async function pushCurrentTaskToCalendar(context: IntegrationScope, taskId: stri
       ))
     )
   }
-  if (!(await operationAllowed()) || (await isImportedCalendarTask(taskId, context))) return false
+  if (!(await operationAllowed()) || (await isImportedCalendarTask(taskId, context))) return "blocked"
   const task = await repo.findById(taskId)
-  if (!task || hasCalendarSyncOptOut(task.labels)) return false
+  if (!task || hasCalendarSyncOptOut(task.labels)) return "blocked"
+  if (requestedVersion !== undefined && requestedVersion !== Number(task.task_version)) return "blocked"
   const scheduledStart = task.task_kind === "calendar_event" ? task.start_date?.trim() || task.due_date : task.due_date
-  if (typeof scheduledStart !== "string" || !scheduledStart.trim()) return false
+  if (typeof scheduledStart !== "string" || !scheduledStart.trim()) return "blocked"
   if (
     isMeithealOriginatedEvent(
       task.title,
       typeof task.description === "string" ? task.description : null
     )
   ) {
-    return false
+    return "blocked"
   }
-  const dueDate = scheduledStart.trim(),
-    title = task.title
-  const start = dueDate
-  let end: string
-  const explicitEnd = task.task_kind === "calendar_event" && typeof task.end_date === "string" && task.end_date.trim()
-    ? task.end_date.trim()
-    : null
-  if (DATE_ONLY_PATTERN.test(dueDate)) {
-    if (explicitEnd && DATE_ONLY_PATTERN.test(explicitEnd) && explicitEnd > dueDate) {
-      end = explicitEnd
-    } else {
-      end = shiftCalendarDay(dueDate, 1)
-    }
-  } else {
-    const startInstant = Date.parse(dueDate)
-    if (!Number.isFinite(startInstant)) return false
-    const endInstant = explicitEnd ? Date.parse(explicitEnd) : NaN
-    end = Number.isFinite(endInstant) && endInstant > startInstant
-      ? explicitEnd!
-      : new Date(startInstant + 3600000).toISOString()
-  }
+  const title = task.title
+  const settings = await repo.getSettings(exportKeys)
+  const policy = exportPolicy(settings, entity, manual, config)
+  if (!policy) return "blocked"
+  const timezone = decodeCalendarSetting(settings.timezone) ?? "Europe/Dublin"
+  const window = calendarExportWindow(scheduledStart, task.task_kind === "calendar_event" ? task.end_date : null,
+    typeof timezone === "string" ? timezone.trim() : "")
+  if (!window) return "invalid_dates"
+  const { start, end } = window
   const array = (value: unknown): unknown[] => {
     try {
       const parsed = typeof value === "string" ? JSON.parse(value) : value
@@ -2113,7 +2100,7 @@ async function pushCurrentTaskToCalendar(context: IntegrationScope, taskId: stri
       return []
     }
   }
-  const writeTicketDetails = config.writeTicketDetails !== false
+  const writeTicketDetails = policy === "details" && includeDetails
   let ticketUrl: string | undefined
   if (writeTicketDetails) {
     const workPath = await homeAssistantWorkLink(context.scope.boardId, taskId).catch(() => null)
@@ -2146,142 +2133,39 @@ async function pushCurrentTaskToCalendar(context: IntegrationScope, taskId: stri
     meta,
     { writeTicketDetails }
   )
-  const snapshot = await repo.findSyncConfirmation(taskId, context)
-  if (
-    !snapshot ||
-    Number((task as unknown as { task_version: unknown }).task_version) !== snapshot.taskVersion
-  )
-    return false
-  expectedTaskVersion = snapshot.taskVersion
-  if (!(await operationAllowed())) return false
-  if (waited && !snapshot.confirmation) {
-    const reminderMs = Date.parse(dueDate)
-    const reminder = await mod.getPersistenceClient().execute({
-      sql: "SELECT 1 FROM calendar_reminder_deliveries WHERE task_id=? AND entity_id=? AND due_ms=?",
-      args: [taskId, config.entityId, Number.isFinite(reminderMs) ? reminderMs : 0],
-    })
-    if (reminder.rows.length) return false
+  const expectedTaskVersion = Number(task.task_version)
+  if (!Number.isSafeInteger(expectedTaskVersion) || !(await operationAllowed())) return "blocked"
+  const receiptId = crypto.randomUUID()
+  let outcome: Delivery = "unavailable"
+  let location: string | undefined
+  if (writeTicketDetails && task.task_kind === "calendar_event" && settings.calendar_write_ticket_details !== undefined) {
+    try {
+      const field = JSON.parse(String(task.custom_fields || "{}"))?.location
+      if (typeof field === "string" && field.trim()) location = field.trim()
+    } catch { /* Older tasks may have no structured fields. */ }
   }
-  const externalId = snapshot.confirmation?.externalId ?? `writeback-${taskId}`
-  const event = { summary: title, start, end, description }
-  const success = snapshot.confirmation
-    ? await updateCalendarEvent(
-        config.entityId,
-        { ...event, uid: externalId },
-        { operationAllowed }
-      )
-    : await createCalendarEvent(config.entityId, event, { operationAllowed })
-  if (!success || !(await operationAllowed())) return false
-  const saved = await repo.saveSyncConfirmationForTask(
-    taskId,
-    {
-      source: "calendar",
-      entityId: config.entityId,
-      externalId,
-      confirmationSource: "ha.write_back",
-      ...(snapshot.confirmation ? { confirmationId: snapshot.confirmation.confirmationId } : {}),
-      payload: JSON.stringify({ entity_id: config.entityId, title, start, end })
+  const created = await createCalendarEvent(entity, { summary: title, start, end, description, location }, {
+    operationAllowed: async () => {
+      if (activeSyncs.get(binding.id)?.config !== config || !calendarCreationAvailable(entity)) return false
+      const result = await repo.recordCalendarExport(context, taskId, expectedTaskVersion, receiptId,
+        { kind: "reserve", start, end, settings, keys: exportKeys, multiple })
+      outcome = result === "reserved" ? "uncertain" : result
+      return result === "reserved"
     },
-    context,
-    snapshot.taskVersion
-  )
-  if (saved) {
-    await mod.getPersistenceClient().execute({
-      sql: `INSERT INTO task_activity_log
-              (task_id, field, old_value, new_value, actor, actor_type, event_type, summary, correlation_id, created_at)
-            VALUES (?, 'calendar_sync', NULL, ?, 'calendar-sync', 'calendar_sync', 'calendar_sync', ?, ?, ?)`,
-      args: [
-        taskId,
-        externalId,
-        snapshot.confirmation
-          ? `Updated calendar event on ${config.entityId}`
-          : `Synced to calendar ${config.entityId}`,
-        externalId,
-        Date.now(),
-      ],
-    }).catch(() => {})
-  }
-  return saved
-}
-
-/** Only durable matching deletion evidence may authorize a provider delete after the task is gone. */
-export async function removeTaskCalendarEvent(
-  context: IntegrationScope,
-  receipt: TaskDeletionReceipt
-): Promise<boolean> {
-  await ensureSchemaOnce()
-  const mod = await getStoreModule(),
-    client = guardWorkPersistence(mod.getPersistenceClient())
-  const config = activeSyncs.get(context.binding.id)?.config
-  if (
-    !config ||
-    config.generation !== context.binding.generation ||
-    config.entityId !== context.binding.sourceId ||
-    config.syncMode === "import" ||
-    !config.writeBack ||
-    context.binding.integration !== "calendar" ||
-    context.binding.purpose !== "calendar.sync" ||
-    !context.originatingActor ||
-    context.originatingOperation?.action !== "delete"
-  )
-    return false
-  const operationAllowed = async () => {
-    if (!(await validateIntegrationScope(context, client, { resource: "task", action: "read" })).ok)
-      return false
-    const actual = await mod.readTaskDeletionReceipt(
-      client,
-      context.originatingActor!,
-      receipt.eventId,
-      receipt.id
-    )
-    return Boolean(
-      actual &&
-        actual.bindingRefs.some(
-          (reference) =>
-            reference.id === context.binding.id &&
-            reference.generation === context.binding.generation
-        )
-    )
-  }
-  if (!(await operationAllowed())) return false
-  const { rows } = await client.execute(
-    sql`SELECT confirmation_id,provider_event_id,payload FROM calendar_confirmations WHERE binding_id=${context.binding.id} AND task_id=${receipt.id} AND source='ha.write_back'`
-  )
-  let removed = false
-  for (const reference of rows) {
-    let payload: Record<string, unknown>
-    try {
-      payload = JSON.parse(String(reference.payload ?? "{}"))
-    } catch {
-      continue
-    }
-    if (
-      payload.entity_id !== context.binding.sourceId ||
-      typeof reference.provider_event_id !== "string" ||
-      !(await operationAllowed())
-    )
-      continue
-    if (
-      !(await deleteCalendarEvent(context.binding.sourceId, reference.provider_event_id, {
-        operationAllowed
-      }))
-    )
-      continue
-    if (!(await operationAllowed())) continue
-    const tx = await client.transaction("write")
-    try {
-      if (!(await validateIntegrationScope(context, tx, { resource: "task", action: "read" })).ok)
-        continue
-      await tx.execute(
-        sql`DELETE FROM calendar_confirmations WHERE binding_id=${context.binding.id} AND task_id=${receipt.id} AND confirmation_id=${String(reference.confirmation_id)} AND provider_event_id=${reference.provider_event_id} AND source='ha.write_back'`
-      )
-      await tx.commit()
-      removed = true
-    } finally {
-      tx.close()
-    }
-  }
-  return removed
+  })
+  if (!created) return outcome
+  // Core returns no provider UID. If access, work or storage changes after dispatch,
+  // keep the pending receipt and direct the user to the provider for reconciliation.
+  const recorded = await repo.recordCalendarExport(context, taskId, expectedTaskVersion, receiptId,
+    { kind: "acknowledge" }).catch(() => "uncertain")
+  if (recorded !== "created") return "uncertain"
+  await mod.getPersistenceClient().execute({
+    sql: `INSERT INTO task_activity_log
+            (task_id, field, old_value, new_value, actor, actor_type, event_type, summary, correlation_id, created_at)
+          VALUES (?, 'calendar_sync', NULL, 'created', 'calendar-sync', 'calendar_sync', 'calendar_sync', ?, ?, ?)`,
+    args: [taskId, `Created event on ${entity}. Manage changes in Home Assistant.`, receiptId, Date.now()],
+  }).catch(() => {})
+  return "created"
 }
 
 /** Stop sync for a single entity */
@@ -2395,7 +2279,8 @@ export async function getCalendarSyncStatus(scope?: BoardScope) {
         caldavSyncState.generation,
         caldavSyncState.lastSyncEventCount
       ),
-      lastSyncError: caldavSyncState.lastSyncError
+      lastSyncError: caldavSyncState.lastSyncError,
+      ...(caldavSyncState.unsupportedRule && { unsupportedRule: true })
     })
   }
 
@@ -2467,6 +2352,7 @@ interface CalDAVSyncState {
   lastSyncAt: number | null
   lastSyncEventCount: number | null
   lastSyncError: string | null
+  unsupportedRule: boolean
   consecutiveFailures: number
 }
 
@@ -2503,6 +2389,7 @@ export async function startCalDAVSync(
     lastSyncAt: null,
     lastSyncEventCount: null,
     lastSyncError: null,
+    unsupportedRule: false,
     consecutiveFailures: 0
   }
 
@@ -2594,17 +2481,20 @@ async function syncCalDAVFromServer(
     const result = await importCalDAVEvents(state, context)
     if (result.skipped) return result
     state.lastSyncAt = Date.now()
-    if (!result.failed) state.lastSuccessAt = state.lastSyncAt
+    state.unsupportedRule = Boolean(result.unsupportedRule)
+    if (!result.failed && !state.unsupportedRule) state.lastSuccessAt = state.lastSyncAt
     state.committed = result.created + result.updated
     state.lastSyncEventCount = result.total
     state.lastSyncError = result.failed
       ? "CalDAV sync incomplete; check binding, provider access and database health"
-      : null
+      : state.unsupportedRule ? CALDAV_RULE_WARNING : null
+    // An unsupported repeat rule must not pause imports from working collections.
     state.consecutiveFailures = result.failed ? state.consecutiveFailures + 1 : 0
     return result
   } catch {
     state.lastSyncAt = Date.now()
     state.committed = null
+    state.unsupportedRule = false
     state.lastSyncError = "CalDAV sync unavailable. Check your Board destination."
     state.consecutiveFailures++
     return { created: 0, updated: 0, total: 0, failed: state.lastSyncError }
@@ -2669,6 +2559,7 @@ async function importCalDAVEvents(
     const todayStr = calendarToday(timezone, now)
 
     let failures = 0
+    let unsupportedRule = false
     const calendarNames = new Map<string, number>()
     for (const calendar of calendars) {
       calendarNames.set(calendar.displayName, (calendarNames.get(calendar.displayName) ?? 0) + 1)
@@ -2681,13 +2572,14 @@ async function importCalDAVEvents(
       try {
         const calendarKey = normalizeCalDAVCalendarKey(config.url, cal.href)
         const legacyCalendarName = calendarNames.get(cal.displayName) === 1 ? cal.displayName : null
-        const { events: listed, skippedSeries } = await listCalDAVEvents(
+        const { events: listed, skippedSeries, unsupportedRules } = await listCalDAVEvents(
           config,
           cal.href,
           start,
           end,
           { operationAllowed: providerAllowed }
         )
+        unsupportedRule ||= unsupportedRules > 0
         // Events Meitheal itself wrote or reminded to a calendar are never imported back as new tasks.
         const events = listed.filter(
           (evt) => !isMeithealOriginatedEvent(evt.summary, evt.description)
@@ -2737,6 +2629,7 @@ async function importCalDAVEvents(
           const replacedCalendarLinks: NonNullable<SyncTaskMutation["replacedCalendarLinks"]> = []
           const wrapped = group.map((evt) => ({
             evt,
+            originalStart: evt.recurrenceId,
             start: evt.dtstart,
             end: evt.dtend
           }))
@@ -2746,28 +2639,25 @@ async function importCalDAVEvents(
             group.map((evt) => normalizeRRule(evt.rrule)).find((r): r is string => r !== null) ??
             null
           const recurrenceRule = explicitRRule
+          // Explicit dates are not evidence of a replacement pattern for an unsupported rule.
+          const unsupportedSeries = group.some(event => event.unsupportedRule)
           const inferredRecurrenceRule =
-            explicitRRule === null && selected.occurrences.length >= 2
+            explicitRRule === null && !unsupportedSeries && selected.occurrences.length >= 2
               ? inferRRuleFromDates(
                   selected.occurrences.map((o) => o.start),
                   timezone
                 )
               : null
-          const repEnd = DATE_ONLY_PATTERN.test(repEvt.dtstart.trim())
-            ? selected.effectiveEndDay
-            : repEvt.dtend || selected.effectiveEndDay
+          const repEnd = ticketEnd(repEvt.dtstart, repEvt.dtend, selected.effectiveEndDay)
 
-          const calDescParts: string[] = []
-          if (repEvt.location) calDescParts.push(`📍 ${repEvt.location}`)
-          const strippedCalDesc = stripMeithealAttribution(repEvt.description)
-          if (strippedCalDesc) calDescParts.push(strippedCalDesc)
-          const inboundCalDesc = calDescParts.length > 0 ? calDescParts.join("\n\n") : null
+          const inboundCalDesc = stripMeithealAttribution(repEvt.description)
 
           const existingLink = existingCalLinks.get(uid)
           if (existingLink?.suppressed) continue
           const calPreviousPayload = existingLink?.payload ?? null
           const previousCalSeries = readPreviousSyncedFields(calPreviousPayload)
           const repeats =
+            unsupportedSeries ||
             recurrenceRule !== null ||
             inferredRecurrenceRule !== null ||
             group.some((event) => event.recurrenceId !== undefined) ||
@@ -2778,6 +2668,7 @@ async function importCalDAVEvents(
             )
           const payload = JSON.stringify({
             summary: repEvt.summary,
+            location: repEvt.location,
             dtstart: repEvt.dtstart,
             dtend: repEvt.dtend,
             effective_end: repEnd,
@@ -2788,6 +2679,7 @@ async function importCalDAVEvents(
             inferred_rrule: inferredRecurrenceRule,
             series: repeats,
             occurrences: selected.occurrences.map((o) => ({
+              original_start: o.originalStart,
               start: o.start,
               end: o.end,
               effective_end: o.effectiveEndDay
@@ -2817,6 +2709,7 @@ async function importCalDAVEvents(
               calPreviousPayload,
               {
                 title: repEvt.summary,
+                location: repEvt.location,
                 start: repEvt.dtstart,
                 end: repEnd,
                 recurrenceRule,
@@ -2848,6 +2741,7 @@ async function importCalDAVEvents(
               idempotencyKey: `caldav-sync-${calendarKey}:${uid}`,
               title: repEvt.summary,
               description: inboundCalDesc ?? `📡 CalDAV event from ${cal.displayName}`,
+              eventLocation: repEvt.location,
               status: "backlog",
               priority: 3,
               dueDate: repEvt.dtstart,
@@ -2912,12 +2806,13 @@ async function importCalDAVEvents(
     }
 
     failures += remaining.size
-    if (failures > 0) {
+    if (failures > 0 || unsupportedRule) {
       return {
         created: totalCreated,
         updated: totalUpdated,
         total: totalEvents,
-        failed: `${failures} CalDAV calendar(s) failed to fetch or import`
+        ...(unsupportedRule && { unsupportedRule: true }),
+        ...(failures > 0 && { failed: `${failures} CalDAV calendar(s) failed to fetch or import` })
       }
     }
 

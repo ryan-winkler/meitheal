@@ -45,6 +45,7 @@ const PROBLEM_BASE = "https://meitheal.local/problems"
 
 /** Well-known problem types for consistent agent parsing. */
 export const ProblemTypes = {
+  CALENDAR_LIMIT: `${PROBLEM_BASE}/calendar-limit`,
   VALIDATION: `${PROBLEM_BASE}/validation-error`,
   NOT_FOUND: `${PROBLEM_BASE}/not-found`,
   RATE_LIMITED: `${PROBLEM_BASE}/rate-limited`,
