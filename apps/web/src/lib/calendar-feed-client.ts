@@ -42,9 +42,8 @@ export async function loadCalendarRange(
   const from = shiftCalendarDay(start, -1) + "T00:00:00Z"
   const through = shiftCalendarDay(end, 1) + "T00:00:00Z"
   const results = await Promise.allSettled(entities.slice(0, limit).map(async entity => {
-    const feed = new URL("/api/ha/events", location.origin)
-    feed.search = new URLSearchParams({ entity_id: entity, start: from, end: through }).toString()
-    const response = await fetch(new Request(feed), { signal, mode: "same-origin", redirect: "error" })
+    const query = new URLSearchParams({ entity_id: entity, start: from, end: through })
+    const response = await fetch(`/api/ha/events?${query}`, { signal, mode: "same-origin", redirect: "error" })
     if (!response.ok) throw new Error("Calendar feed unavailable")
     const data = await response.json() as { events?: Array<Omit<CalendarEventRecord, "entity">> }
     if (!Array.isArray(data.events)) throw new Error("Invalid calendar feed")

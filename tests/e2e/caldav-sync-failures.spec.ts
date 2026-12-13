@@ -582,7 +582,7 @@ for (const change of ["password", "username", "url"] as const) {
     expect(await getCalendarSyncStatus(active)).toEqual(before)
     expect(dav.reports).toBe(1)
 
-    const changed = await saveProfile({ [change]: change === "url" ? origin + "/new/" : "replacement" })
+    const changed = await saveProfile({ [change]: change === "url" ? origin + "/new/" : "fixture-pass" })
     expect(changed.status).toBe(200)
     const savedResponse = await unchanged.json()
     expect(savedResponse).toEqual({ ok: true, message: "CalDAV credentials saved securely" })

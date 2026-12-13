@@ -18,7 +18,7 @@ import { currentSettingsAccess } from "@lib/current-settings-access"
  * @domain calendar
  * @bounded-context integration
  */
-import { createCipheriv, createDecipheriv, createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto"
+import { createCipheriv, createDecipheriv, randomBytes, scryptSync, timingSafeEqual } from "node:crypto"
 import { closeSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import path from "node:path"
@@ -199,9 +199,13 @@ export function decryptCalDAVPassword(encoded: string, options: { readOnly?: boo
 
 // Comparing a save must never migrate or write credentials outside the approved transaction.
 function matchesPassword(encoded: string, password: string, key: Buffer): boolean {
-  const digest = (value: string) => createHash("sha256").update(value, "utf8").digest()
   try {
-    return timingSafeEqual(digest(readPassword(encoded, key, false)), digest(password))
+    const saved = Buffer.from(readPassword(encoded, key, false), "utf8")
+    const submitted = Buffer.from(password, "utf8")
+    // Compare the full submitted length even when the saved password is shorter.
+    const expected = Buffer.alloc(submitted.length)
+    saved.copy(expected)
+    return timingSafeEqual(expected, submitted) && saved.length === submitted.length
   } catch {
     // A replacement password can recover a profile encrypted with a lost key.
     return false
