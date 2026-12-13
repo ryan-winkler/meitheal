@@ -1,8 +1,25 @@
-import { expect, test } from "@playwright/test"
+import { expect, test, type Page } from "@playwright/test"
 import { currentBoardWriteHeaders } from "../helpers/current-board-http"
 
 test.skip(!process.env.E2E_BASE_URL, "Requires a disposable App server")
 test.use({ reducedMotion: "reduce", serviceWorkers: "block" })
+
+async function submitTask(page: Page) {
+  // Today can reload as soon as the form receives the reply. Read it first.
+  let task: { id: string, ticket_key: string } | undefined
+  await page.route("**/api/tasks", async route => {
+    if (route.request().method() !== "POST") return route.continue()
+    const response = await route.fetch()
+    if (response.status() === 201) task = await response.json()
+    await route.fulfill({ response })
+  })
+  const response = page.waitForResponse(r => r.url().endsWith("/api/tasks") && r.request().method() === "POST")
+  await page.locator("#submit-new-task-btn").click()
+  expect((await response).status()).toBe(201)
+  await page.unroute("**/api/tasks")
+  expect(task).toMatchObject({ id: expect.any(String), ticket_key: expect.any(String) })
+  return task!
+}
 
 test("choose the repeat date at creation and change it on the ticket", async ({ page }) => {
   await page.goto("/today")
@@ -13,11 +30,7 @@ test("choose the repeat date at creation and change it on the ticket", async ({ 
   await page.locator("#new-task-recurrence").selectOption("FREQ=DAILY")
   await expect(basis).toHaveValue("due_date")
   await basis.selectOption("completion_date")
-  const response = page.waitForResponse(r => r.url().endsWith("/api/tasks") && r.request().method() === "POST")
-  await page.locator("#submit-new-task-btn").click()
-  const created = await response
-  expect(created.status()).toBe(201)
-  const { ticket_key, id } = await created.json()
+  const { ticket_key, id } = await submitTask(page)
   await page.goto("/tickets/" + ticket_key)
   const anchor = page.locator("#td-recurrence-anchor")
   await expect(anchor).toBeEnabled()
@@ -66,11 +79,7 @@ test("failed repeat changes retain the saved schedule and never offer an unsaved
   await page.goto("/today")
   await page.getByRole("button", { name: "New Task", exact: true }).click()
   await page.locator("#new-task-title-input").fill("Wash the windows")
-  const response = page.waitForResponse(r => r.url().endsWith("/api/tasks") && r.request().method() === "POST")
-  await page.locator("#submit-new-task-btn").click()
-  const created = await response
-  expect(created.status()).toBe(201)
-  const { ticket_key, id } = await created.json()
+  const { ticket_key, id } = await submitTask(page)
   const ticket = "/tickets/" + ticket_key
   const path = "/api/tasks/" + id
   const repeat = page.locator("#td-recurrence")
