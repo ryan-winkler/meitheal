@@ -36,6 +36,36 @@ test("Today shows a replayed task without replacing the next draft", async ({ ho
   await expect(input).toBeFocused()
 })
 
+test("Today refreshes a partially synced batch once after Board access returns", async ({ household, request, page }) => {
+  const headers = await currentBoardWriteHeaders(request, "household", { origin: household.origin })
+  await page.goto("/today")
+  await expect(page.locator("#new-task-overlay")).toHaveAttribute("data-new-task-controller", "ready")
+  const input = page.locator("#quick-add-input")
+  await input.fill("Keep the next draft")
+  const due = await page.locator("#page-shell").getAttribute("data-today-day")
+  const saved = await request.post("/api/tasks", { headers, data: { title: "Repair the shelf", due_date: due } })
+  expect(saved.status()).toBe(201)
+  const { id } = await saved.json()
+  let reads = 0
+  let writes = 0
+  page.on("request", req => {
+    if (new URL(req.url()).searchParams.has("todayRefresh")) reads++
+    if (req.method() === "POST" && req.url().endsWith("/api/tasks")) writes++
+  })
+  await page.evaluate(() => window.dispatchEvent(new Event("meitheal:ingress-session-expired")))
+  const retry = page.getByRole("button", { name: "Retry verification" })
+  await expect(retry).toBeVisible()
+  await page.evaluate(() => {
+    for (let i = 0; i < 2; i++) document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", { detail: { dataOnly: true } }))
+  })
+  expect(reads).toBe(0)
+  await retry.click()
+  await expect(page.locator(`#today-due-list .tli[data-id="${id}"]`)).toBeVisible()
+  await expect(input).toHaveValue("Keep the next draft")
+  expect(reads).toBe(1)
+  expect(writes).toBe(0)
+})
+
 test("Evening Review counts replayed tasks and snoozes only the ones still open", async ({ household, request, page }) => {
   const headers = await currentBoardWriteHeaders(request, "household", { origin: household.origin })
   await page.clock.setFixedTime(await page.evaluate(() => new Date().setHours(19, 0, 0, 0)))

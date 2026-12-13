@@ -127,14 +127,23 @@ export function initTodayPage(options?: Partial<TodayControllerOptions>) {
   setupFilters(container, refreshUnscheduled)
   const restoreFocusCard = setupFocusStack(container, lm) // PRA-02
   const refreshReopened = setupReopenedTodayTasks(container, restoreFocusCard, enableDragReorder, mountList)
-  lm.on(document, "meitheal:tasks-changed", event => {
-    const change = (event as CustomEvent).detail
-    // Offline replay reports a batch without individual task IDs.
-    if (!change?.dataOnly || change.action || document.body.dataset.workPaused) return
+  let pendingReplay = false
+  const refreshReplay = () => {
+    if (!pendingReplay || document.body.dataset.workPaused) return
+    pendingReplay = false
     refreshReopened()
     refreshUnscheduled(true)
     void refreshCounts?.()
+  }
+  lm.on(document, "meitheal:tasks-changed", event => {
+    const change = (event as CustomEvent).detail
+    // A verified write can precede a later interruption in the same batch.
+    if (!change?.dataOnly || change.action) return
+    pendingReplay = true
+    refreshReplay()
   })
+  lm.on(document, "meitheal:board-verified", refreshReplay)
+  lm.on(document, "meitheal:board-revoked", () => { pendingReplay = false })
   setupQuickAdd(container, refreshReopened)
   setupEventDelegation(container, refreshReopened)
   lm.on(document, "meitheal:task-status-saved", event => {

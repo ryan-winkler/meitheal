@@ -58,7 +58,7 @@ When a saved offline task syncs, Today updates the list and counts in place. You
 
 ### Evening Review
 
-After offline tasks sync, check the open task count again. **Snooze All** uses the tasks still open when you choose it. A completed task stays complete even when an earlier refresh finishes later.
+If access pauses partway through an offline sync, Today shows the tasks already saved after you verify access again. Your next draft stays in the editor. **Snooze All** uses the tasks still open when you choose it. A completed task stays complete even when an earlier refresh finishes later.
 
 ### Review due work across Boards
 
