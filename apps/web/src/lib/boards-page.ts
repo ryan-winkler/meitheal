@@ -295,7 +295,7 @@ export function bindBoardPage(signal: AbortSignal, host?: HTMLElement) {
     void recheck()
   }, { signal })
   window.addEventListener("meitheal:work-access-stale", () => {
-    if (shortcut || document.querySelector("#new-task-overlay.active, #workspace-quick-add.show")) pauseSession()
+    if (shortcut || document.querySelector("#new-task-overlay.active, #workspace-quick-add")) pauseSession()
   }, { signal })
   if (document.documentElement.dataset.ingressDenied) pauseSession()
   if (boardId && boardId === original?.boardId && boardAuthority) {
@@ -327,7 +327,7 @@ export function bindBoardPage(signal: AbortSignal, host?: HTMLElement) {
     }
   }, { signal })
   window.addEventListener("focus", () => {
-    if (!fallback || labelProof || placeholder.isConnected || document.querySelector("#new-task-overlay.active, #workspace-quick-add.show")) void recheck()
+    if (!fallback || labelProof || placeholder.isConnected || document.querySelector("#new-task-overlay.active, #workspace-quick-add")) void recheck()
   }, { signal })
   window.addEventListener("offline", () => {
     cancelCheck()

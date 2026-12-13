@@ -115,7 +115,7 @@ export const GET: APIRoute = withBoardScope({ resource: "task", action: "read" }
     status: 200,
     headers,
   })
-})
+}, { bindBrowserSession: true })
 
 function parseFrameworkPayload(raw: unknown): Record<string, unknown> {
   if (typeof raw !== "string" || !raw.trim()) return {}

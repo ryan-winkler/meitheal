@@ -62,7 +62,13 @@ test("Board task context clears across access checks, ticket switches and denied
     await page.goto("/boards/household?view=kanban")
     await page.locator(`.kanban-card[data-id="${first.id}"] .card-open-btn`).press("Enter")
     const caption = page.locator("#td-toolbar-title")
-    const scrollDown = () => page.locator("#td-loaded-content").evaluate(el => el.scrollTop = el.scrollHeight)
+    const body = page.locator("#td-loaded-content")
+    const scrollDown = async () => {
+      // The title gets its value before the inspector replaces the skeleton.
+      await expect(body).toBeVisible()
+      await body.evaluate(el => el.scrollTop = el.scrollHeight)
+      await expect(page.locator("#td-title")).not.toBeInViewport()
+    }
     await expect(page.locator("#td-title")).toHaveValue(first.title)
     await scrollDown()
     await expect(caption).toHaveText(first.title)
@@ -82,7 +88,7 @@ test("Board task context clears across access checks, ticket switches and denied
     await expect(page.locator("#td-toggle-done")).toBeHidden()
 
     await page.evaluate(id => { void window.openTaskDetail?.(id) }, second.id)
-    await expect(page.locator("#td-loaded-content")).toBeVisible()
+    await expect(page.locator("#td-title")).toHaveValue(second.title)
     await scrollDown()
     await expect(caption).toHaveText(second.title)
     const previous = await caption.evaluate(node => {
