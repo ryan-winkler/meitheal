@@ -84,10 +84,13 @@ export async function searchMeithealCatalog(
   const taskRepo = new TaskRepository(client, scope)
   // Search-only credentials use the existing title lookup, never the rich catalog
   // or planning/settings sources. Task read remains a separate capability.
-  if (!scopePermits(scope, { resource: "task", action: "read" })) {
+  // Quick Add also needs only open titles on this Board. A ticket prefix
+  // must never expand a draft lookup to another Board.
+  const boardOnly = options.scope === "board_tasks"
+  if (boardOnly || !scopePermits(scope, { resource: "task", action: "read" })) {
     const rows =
-      options.scope === "all" || options.scope === "tasks"
-        ? await taskRepo.searchTaskTitles({ query: options.query, limit: options.limit })
+      boardOnly || options.scope === "all" || options.scope === "tasks"
+        ? await taskRepo.searchTaskTitles({ query: options.query, limit: options.limit, openOnly: boardOnly })
         : []
     return {
       query: options.query,
@@ -108,7 +111,8 @@ export async function searchMeithealCatalog(
           ]
         : [],
       meta: {
-        scope: "tasks",
+        scope: boardOnly ? "board_tasks" : "tasks",
+        ...(boardOnly ? { board_id: scope.boardId } : {}),
         limit: options.limit,
         include_completed: false,
         include_archived: false,

@@ -64,9 +64,11 @@ pageLifecycle.onPageLoad((signal) => {
   ) => {
     await ensureTaskDetailController()
     if (signal.aborted) return
+    if (search?.signal?.aborted) return search.onDismiss("unavailable")
     if (typeof window.openTaskDetail === "function" && window.openTaskDetail !== lazyOpenTaskDetail) {
-      window.openTaskDetail(taskId, commentTarget, search, updateLocation, opener)
+      return window.openTaskDetail(taskId, commentTarget, search, updateLocation, opener)
     }
+    search?.onDismiss(search.signal ? "unavailable" : "history")
   }
 
   const lazyOpenPinnedTaskDetail = async (taskId: string, reconcile: () => void) => {

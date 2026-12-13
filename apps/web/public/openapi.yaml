@@ -1435,6 +1435,9 @@ components:
               type: boolean
             include_archived:
               type: boolean
+            board_id:
+              type: string
+              description: Resolved Board for a board_tasks lookup.
             task_fields:
               type: array
               items:
@@ -5810,10 +5813,13 @@ paths:
             enum:
               - all
               - tasks
+              - board_tasks
               - views
               - settings
               - actions
             default: all
+          description: board_tasks searches open task titles and identifiers on the current Board only. It uses relevance and
+            ignores other filters except limit.
         - name: limit
           in: query
           schema:

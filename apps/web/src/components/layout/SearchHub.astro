@@ -131,7 +131,12 @@ const staticConfigJson = serializeForScript(staticConfig)
   aria-labelledby="search-hub-title"
 >
   <div class="search-hub-shell">
-    <div class="search-hub-panel">
+    <div class="search-hub-panel"
+      data-hint={t("setup.quick_find_hint", locale)}
+      data-empty={t("setup.quick_find_empty", locale)}
+      data-busy={t("setup.quick_find_busy", locale)}
+      data-offline={t("setup.quick_find_offline", locale)}
+      data-retry={t("setup.quick_find_retry", locale)}>
       <div class="search-hub-header">
         <div class="search-hub-input-wrap">
           <span class="search-hub-input-icon" aria-hidden="true"><Icon name="search" size={16} sprite={true} /></span>
@@ -149,7 +154,7 @@ const staticConfigJson = serializeForScript(staticConfig)
           />
           <button
             id="search-hub-close"
-            class="search-hub-close"
+            class="search-hub-close hub-global"
             type="button"
             aria-label="Close search"
           >
@@ -157,12 +162,19 @@ const staticConfigJson = serializeForScript(staticConfig)
           </button>
         </div>
         <div class="search-hub-heading">
-          <h2 id="search-hub-title">Universal Search</h2>
-          <p>Tasks, views, settings, and Home Assistant-aware actions in one place.</p>
+          <button type="button" class="hub-board search-draft-back">
+            <Icon name="arrow-back-up" size={16} sprite />
+            {t("setup.quick_find_back", locale)}
+          </button>
+          <h2 id="search-hub-title">
+            <span class="hub-global">Universal Search</span>
+            <span class="hub-board"><span class="sr-only">{t("setup.quick_find_title", locale)} </span><bdi data-search-board></bdi></span>
+          </h2>
+          <p class="hub-global">Tasks, views, settings, and Home Assistant-aware actions in one place.</p>
         </div>
       </div>
 
-      <div class="search-hub-toolbar">
+      <div class="search-hub-toolbar hub-global">
         <div class="search-hub-scopes" role="tablist" aria-label="Search scope">
           <button class="search-hub-scope is-active" type="button" role="tab" aria-selected="true" data-scope="all">All</button>
           <button class="search-hub-scope" type="button" role="tab" aria-selected="false" data-scope="tasks">{organization("task", true)}</button>

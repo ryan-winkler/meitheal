@@ -5,10 +5,11 @@ import { taskDetailPath, type TaskLocator } from "@lib/task-page-url"
 
 const log = createClientLogger("tasks", "detail-handoff")
 
-export type SearchDetailDismissal = "dismiss" | "discard" | "history"
+export type SearchDetailDismissal = "dismiss" | "discard" | "history" | "unavailable"
 
 export interface SearchDetailHandoff {
-  onDismiss(reason: SearchDetailDismissal): void
+  signal?: AbortSignal
+  onDismiss(reason: SearchDetailDismissal, changed?: boolean): void
 }
 
 function matchingKanbanControl(scope: Element | null | undefined, previous: Element): HTMLElement | null {

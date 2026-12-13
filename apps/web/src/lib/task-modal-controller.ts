@@ -85,6 +85,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
           tdOverlay.inert = true
           _modalAbortController?.abort()
           closeTaskReferences()
+          if (searchSession?.handoff.signal && !taskLoaded) closeTD("unavailable")
         }, { signal: __signal })
         document.addEventListener("meitheal:board-revoked", event => {
           const boardId = (event as CustomEvent<{ boardId?: string }>).detail?.boardId
@@ -628,7 +629,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
 
         function closeTD(reason: SearchDetailDismissal = "dismiss", updateLocation = true) {
           const search = searchSession
-          const immediate = reason === "history" && Boolean(search)
+          const immediate = (reason === "history" || reason === "unavailable") && Boolean(search)
           if (!tdOverlay?.classList.contains("active") || (!immediate && tdOverlay.classList.contains("closing"))) return
           if (!immediate && waitForDetailWrites(() => closeTD(reason, updateLocation))) return
           if (waitForDescriptionWrite(() => closeTD(reason, updateLocation))) return
@@ -692,7 +693,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
             const deferralChanged = deferral.closed(Boolean(closed), Boolean(search))
             if (closed && (closed.dirty || deferralChanged)) closed.reconcile()
             if (search?.dirty && !search.pending && !deferralChanged) deferral.reconcileSearch()
-            search?.handoff.onDismiss(reason)
+            search?.handoff.onDismiss(reason, search.dirty || deferralChanged)
             reconcileAreaGrouping()
             reconcileEpicGrouping()
             document.dispatchEvent(new Event("meitheal:task-detail-closed"))
@@ -837,8 +838,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
         }, { signal: __signal })
 
         async function openTaskDetail(taskId: string, commentTarget: string | null = null, search?: SearchDetailHandoff, updateLocation: boolean | "resolve" = true, opener?: HTMLAnchorElement) {
-          if (boardWithheld) return
-          if (!tdOverlay?.isConnected || __signal.aborted) return
+          if (boardWithheld || !tdOverlay?.isConnected || __signal.aborted || search?.signal?.aborted) return search?.onDismiss("history")
           // A close's Back traversal can arrive after this open was requested.
           if (ticketClose) {
             queueTicketReopen(ticketClose, () => { void openTaskDetail(taskId, commentTarget, search, updateLocation, opener) },
@@ -945,6 +945,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
            copyFallback?.setAttribute("hidden", "")
 
           function showTaskError(unavailable: boolean) {
+            if (searchSession?.handoff.signal) return closeTD("unavailable")
             currentTaskId = null
             _isPopulating = false
             if (tdSkeleton) tdSkeleton.style.display = "none"
@@ -975,6 +976,12 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
             })
             if (modalSignal.aborted) return
             if (!res.ok) {
+              if (searchSession?.handoff.signal && [401, 403, 404, 409].includes(res.status)) {
+                // A missing ticket and a Board that is no longer visible can
+                // both return 404. Recheck before exposing the draft again.
+                window.dispatchEvent(new Event("meitheal:verify-capture"))
+                if (modalSignal.aborted) return
+              }
               showTaskError([401, 403, 404].includes(res.status))
               return
             }

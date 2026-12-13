@@ -207,6 +207,8 @@ Use a disposable Board with an Area and Project. Check both a renamed Household 
 
 Run the repeat capture cases in `board-workspace-navigation.spec.ts` against the built App. They check interrupted replies, connection recovery, a nested editor, and a copied template in an App frame. For an unknown result, use **Check save** before any retry. Verify the original receipt on the same Board as the same user. Do not copy session paths or template contents into support tickets.
 
+To check **Find existing** in [Quick Add](quick-add.md), open a named Board with two open tasks of the same name. Search for the title. Confirm distinct ticket numbers. Search for a ticket on another Board and confirm it stays out of the results. Close a matching task and check the draft selection and placement. If search is unavailable, verify that `GET /api/search?scope=board_tasks` returns the current Board in `meta.board_id` and uses `private, no-store`. Use the same build for the page and server. Check the service worker update if search remains unavailable. Do not copy private queries into logs.
+
 For [Quick Add](quick-add.md), Today and Dashboard, drop the first reply in a disposable signed-in session. Confirm one creation request and an automatic receipt check. Change the Board or account before the check returns. Verify that no link appears for the original task. See `tests/e2e/today-capture.spec.ts`.
 
 ## Task Link Verification
@@ -604,6 +606,8 @@ The first source release serves the native task and label APIs. An installation 
 The `schema-drift` CI job validates migration SQL against runtime schema expectations.
 
 The `perf-budgets` job and local `pnpm --filter @meitheal/web perf:budget` command read [the same thresholds](../../apps/web/scripts/perf-budget-baseline.json). Run the web build first. The check starts its own production web process on an available loopback port assigned by the operating system. The check measures:
+
+Layout groups its static shell, filters and dialog dependencies to reduce repeated imports. Keep optional editors on demand. Check Quick Add, search, setup and ticket entry when changing these groups.
 
 - Up to 2,000,000 bytes for all generated Astro build assets and the service worker. Within that aggregate, common assets are capped at 1,950,000 bytes and the optional Setup, Quick Add and Dashboard customization assets at 50,000 bytes. The full public directory, including install screenshots and API specifications, is reported separately.
 - Up to 224 MiB (`229,376 KiB`) of web process RSS after five warmup writes. This is a single process measurement on the CI host.

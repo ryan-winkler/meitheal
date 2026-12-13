@@ -592,6 +592,7 @@ const schemas = {
       meta: { type: "object", properties: {
         scope: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 12 },
         sort: { type: "string" }, include_completed: { type: "boolean" }, include_archived: { type: "boolean" },
+        board_id: { type: "string", description: "Resolved Board for a board_tasks lookup." },
         task_fields: { type: "array", items: { type: "string" } },
       } },
     },
@@ -2011,7 +2012,7 @@ const paths = {
       description: "The primary search endpoint for all Meitheal content. Supports scoped search (tasks, views, settings, actions), field selection, and sorting. Use scope=tasks for task-specific searches, or scope=all for universal discovery.",
       parameters: [
         { name: "q", in: "query", schema: { type: "string" }, description: "Search text. Omit for recent tasks." },
-        { name: "scope", in: "query", schema: { type: "string", enum: ["all", "tasks", "views", "settings", "actions"], default: "all" } },
+        { name: "scope", in: "query", schema: { type: "string", enum: ["all", "tasks", "board_tasks", "views", "settings", "actions"], default: "all" }, description: "board_tasks searches open task titles and identifiers on the current Board only. It uses relevance and ignores other filters except limit." },
         { name: "limit", in: "query", schema: { type: "integer", default: 8, minimum: 1, maximum: Number.MAX_SAFE_INTEGER }, description: "Positive decimal integer. The effective per-section limit is capped at 12." },
         { name: "sort", in: "query", schema: { type: "string", enum: ["relevance", "updated"], default: "relevance" } },
         { name: "include_completed", in: "query", schema: { type: "boolean" } },
