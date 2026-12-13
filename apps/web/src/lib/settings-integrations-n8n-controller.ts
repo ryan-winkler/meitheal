@@ -23,6 +23,57 @@ function showN8nMode(mode: "auto" | "standalone"): void {
   }
 }
 
+interface IntegrationResult {
+  success: boolean
+  hint?: string
+  error?: string
+  message?: string
+  nodeCount?: number
+  status_code?: number
+  latency_ms?: number
+  timestamp?: string
+}
+
+function bindIntegrationAction(options: {
+  buttonId: string
+  resultId: string
+  endpoint: string
+  label: string
+  busyLabel: string
+  describe: (data: IntegrationResult) => string
+  confirm?: () => Promise<boolean>
+  onResult?: (data: IntegrationResult, displayed: boolean) => void
+}): void {
+  const button = byId<HTMLButtonElement>(options.buttonId)
+  if (!button) return
+  pageLifecycle.on(button, "click", async () => {
+    const result = byId(`${options.resultId}-result`)
+    const message = byId(`${options.resultId}-message`)
+    const show = (success: boolean, text: string) => {
+      if (!result || !message) return
+      result.style.display = "block"
+      result.className = `integration-callout integration-callout--${success ? "success" : "warning"}`
+      message.textContent = text
+    }
+    if (options.confirm && !(await options.confirm())) return
+    button.textContent = options.busyLabel
+    button.disabled = true
+    try {
+      const res = await fetch(options.endpoint, {
+        method: "POST", headers: { "content-type": "application/json" }, signal: pageLifecycle.signal,
+      })
+      const data: IntegrationResult = await res.json()
+      show(data.success, options.describe(data))
+      options.onResult?.(data, Boolean(result && message))
+    } catch (err) {
+      show(false, `❌ Network error: ${err instanceof Error ? err.message : "unknown"}`)
+    } finally {
+      button.textContent = options.label
+      button.disabled = false
+    }
+  })
+}
+
 export function initN8nSettings(): void {
   for (const mode of ["auto", "standalone"] as const) {
     const button = byId(`n8n-mode-${mode}`)
@@ -54,41 +105,16 @@ export function initN8nSettings(): void {
   }
 
   // ───── Test Event Bus ─────
-  const testEventBtn = byId("test-event-bus")
-  if (testEventBtn) {
-    pageLifecycle.on(testEventBtn, "click", async () => {
-    const btn = byId("test-event-bus") as HTMLButtonElement
-    const resultDiv = byId("test-event-result")
-    const msgSpan = byId("test-event-message")
-    if (!btn) return
-    btn.textContent = "🔌 Sending..."
-    btn.disabled = true
-    try {
-      const res = await fetch("/api/integrations/test-event", {
-        method: "POST", headers: { "content-type": "application/json" }, signal: pageLifecycle.signal,
-      })
-      const data = await res.json()
-      if (resultDiv && msgSpan) {
-        resultDiv.style.display = "block"
-        if (data.success) {
-          resultDiv.className = "integration-callout integration-callout--success"
-          msgSpan.textContent = `✅ ${data.hint}`
-        } else {
-          resultDiv.className = "integration-callout integration-callout--warning"
-          msgSpan.textContent = `⚠ ${data.error || data.hint || "Failed to send test event"}`
-        }
-      }
-    } catch (err) {
-      if (resultDiv && msgSpan) {
-        resultDiv.style.display = "block"
-        resultDiv.className = "integration-callout integration-callout--warning"
-        msgSpan.textContent = `❌ Network error: ${err instanceof Error ? err.message : "unknown"}`
-      }
-    }
-    btn.textContent = "🧪 Test Event Bus"
-    btn.disabled = false
-    })
-  }
+  bindIntegrationAction({
+    buttonId: "test-event-bus",
+    resultId: "test-event",
+    endpoint: "/api/integrations/test-event",
+    label: "🧪 Test Event Bus",
+    busyLabel: "🔌 Sending...",
+    describe: data => data.success
+      ? `✅ ${data.hint}`
+      : `⚠ ${data.error || data.hint || "Failed to send test event"}`,
+  })
 
   // ───── Event Count Updaters ─────
   function updateEventCount(selectorClass: string, countId: string) {
@@ -129,47 +155,23 @@ export function initN8nSettings(): void {
   }
 
   // ───── Deploy Node-RED flows ─────
-  const deployNodeRedBtn = byId("deploy-nodered-flows")
-  if (deployNodeRedBtn) {
-    pageLifecycle.on(deployNodeRedBtn, "click", async () => {
-    const btn = byId("deploy-nodered-flows") as HTMLButtonElement
-    const resultDiv = byId("nodered-deploy-result")
-    const msgSpan = byId("nodered-deploy-message")
-    const badge = byId("nodered-deploy-badge")
-    if (!btn) return
-    if (badge && badge.classList.contains("badge-success")) {
-      const confirmed = await confirmDialog({ message: "This will replace existing Meitheal flows in Node-RED. Continue?", variant: "warning", confirmText: "Replace" })
-      if (!confirmed) return
-    }
-    btn.textContent = "🔄 Deploying..."
-    btn.disabled = true
-    try {
-      const res = await fetch("/api/integrations/nodered/deploy", {
-        method: "POST", headers: { "content-type": "application/json" }, signal: pageLifecycle.signal,
-      })
-      const data = await res.json() as { success: boolean; message?: string; error?: string; nodeCount?: number }
-      if (resultDiv && msgSpan) {
-        resultDiv.style.display = "block"
-        if (data.success) {
-          resultDiv.className = "integration-callout integration-callout--success"
-          msgSpan.textContent = `✅ ${data.message || "Flows deployed"} (${data.nodeCount || "?"} nodes)`
-          initNodeRedDeployStatus()
-        } else {
-          resultDiv.className = "integration-callout integration-callout--warning"
-          msgSpan.textContent = `⚠ ${data.message || data.error || "Deploy failed"}`
-        }
-      }
-    } catch (err) {
-      if (resultDiv && msgSpan) {
-        resultDiv.style.display = "block"
-        resultDiv.className = "integration-callout integration-callout--warning"
-        msgSpan.textContent = `❌ Network error: ${err instanceof Error ? err.message : "unknown"}`
-      }
-    }
-    btn.textContent = "🚀 Deploy to Node-RED"
-    btn.disabled = false
-    })
-  }
+  bindIntegrationAction({
+    buttonId: "deploy-nodered-flows",
+    resultId: "nodered-deploy",
+    endpoint: "/api/integrations/nodered/deploy",
+    label: "🚀 Deploy to Node-RED",
+    busyLabel: "🔄 Deploying...",
+    confirm: async () => {
+      if (!byId("nodered-deploy-badge")?.classList.contains("badge-success")) return true
+      return confirmDialog({ message: "This will replace existing Meitheal flows in Node-RED. Continue?", variant: "warning", confirmText: "Replace" })
+    },
+    describe: data => data.success
+      ? `✅ ${data.message || "Flows deployed"} (${data.nodeCount || "?"} nodes)`
+      : `⚠ ${data.message || data.error || "Deploy failed"}`,
+    onResult: (data, displayed) => {
+      if (displayed && data.success) initNodeRedDeployStatus()
+    },
+  })
 
   // ───── Node-RED Deploy Status ─────
   initNodeRedDeployStatus()
@@ -200,30 +202,16 @@ export function initN8nSettings(): void {
   }
 
   // ───── Test Webhook (Standalone) ─────
-  const testWebhookStandaloneBtn = byId("test-webhook-standalone")
-  if (testWebhookStandaloneBtn) {
-    pageLifecycle.on(testWebhookStandaloneBtn, "click", async () => {
-    const btn = byId("test-webhook-standalone") as HTMLButtonElement
-    const resultDiv = byId("test-webhook-result")
-    const msgSpan = byId("test-webhook-message")
-    if (!btn) return
-    btn.textContent = "🔌 Sending..."
-    btn.disabled = true
-    try {
-      const res = await fetch("/api/integrations/test-webhook", {
-        method: "POST", headers: { "content-type": "application/json" }, signal: pageLifecycle.signal,
-      })
-      const data = await res.json()
-      if (resultDiv && msgSpan) {
-        resultDiv.style.display = "block"
-        if (data.success) {
-          resultDiv.className = "integration-callout integration-callout--success"
-          msgSpan.textContent = data.hint || `✅ Delivered (${data.status_code}) in ${data.latency_ms}ms`
-        } else {
-          resultDiv.className = "integration-callout integration-callout--warning"
-          msgSpan.textContent = data.hint || data.error || "Failed to send test webhook"
-        }
-      }
+  bindIntegrationAction({
+    buttonId: "test-webhook-standalone",
+    resultId: "test-webhook",
+    endpoint: "/api/integrations/test-webhook",
+    label: "🔌 Test Webhook",
+    busyLabel: "🔌 Sending...",
+    describe: data => data.success
+      ? data.hint || `✅ Delivered (${data.status_code}) in ${data.latency_ms}ms`
+      : data.hint || data.error || "Failed to send test webhook",
+    onResult: data => {
       // Live-update the last delivery indicator
       const lastDeliveryEl = byId("n8n-last-delivery")
       if (lastDeliveryEl) {
@@ -243,17 +231,8 @@ export function initN8nSettings(): void {
         }
         lastDeliveryEl.replaceChildren(statusSpan, domEl("br"), metaSpan)
       }
-    } catch (err) {
-      if (resultDiv && msgSpan) {
-        resultDiv.style.display = "block"
-        resultDiv.className = "integration-callout integration-callout--warning"
-        msgSpan.textContent = `❌ Network error: ${err instanceof Error ? err.message : "unknown"}`
-      }
-    }
-    btn.textContent = "🔌 Test Webhook"
-    btn.disabled = false
-    })
-  }
+    },
+  })
 
   // ───── n8n Diagnostics ─────
   async function initN8nDiagnostics() {
@@ -262,14 +241,14 @@ export function initN8nSettings(): void {
     const urlInput = byId<HTMLInputElement>("n8n-webhook-url")?.value
     if (!urlInput) return
     if (healthDetail) healthDetail.textContent = "Checking..."
-    if (workflowsList) {
-      const box = domEl("div")
-      box.className = "cal-empty-state"
-      const txt = domEl("span")
-      txt.textContent = "Fetching workflows…"
-      box.appendChild(txt)
-      workflowsList.replaceChildren(box)
+    function setEmptyState(icon: string, text: string) {
+      if (!workflowsList) return
+      const empty = domEl("div", "cal-empty-state")
+      if (icon) empty.append(domEl("span", "cal-empty-icon", icon))
+      empty.append(domEl("span", undefined, text))
+      workflowsList.replaceChildren(empty)
     }
+    setEmptyState("", "Fetching workflows…")
     try {
       const res = await fetch("/api/integrations/n8n/health", { signal: pageLifecycle.signal })
       const data = await res.json()
@@ -303,17 +282,6 @@ export function initN8nSettings(): void {
       const res = await fetch("/api/integrations/n8n/workflows", { signal: pageLifecycle.signal })
       const data = await res.json()
       if (workflowsList) {
-        const setEmptyState = (icon: string, text: string) => {
-          const empty = domEl("div")
-          empty.className = "cal-empty-state"
-          const iconEl = domEl("span")
-          iconEl.className = "cal-empty-icon"
-          iconEl.textContent = icon
-          const msgEl = domEl("span")
-          msgEl.textContent = text
-          empty.append(iconEl, msgEl)
-          workflowsList.replaceChildren(empty)
-        }
         if (data.success && Array.isArray(data.workflows)) {
           if (data.workflows.length === 0) {
             setEmptyState("📭", "No workflows found.")
@@ -352,29 +320,17 @@ export function initN8nSettings(): void {
         }
       }
     } catch {
-      if (workflowsList) {
-        const empty = domEl("div")
-        empty.className = "cal-empty-state"
-        const iconEl = domEl("span")
-        iconEl.className = "cal-empty-icon"
-        iconEl.textContent = "❌"
-        const msgEl = domEl("span")
-        msgEl.textContent = "Network error fetching workflows."
-        empty.append(iconEl, msgEl)
-        workflowsList.replaceChildren(empty)
-      }
+      setEmptyState("❌", "Network error fetching workflows.")
     }
   }
 
   // Expose for restore flow
   window.__initN8nDiagnostics = initN8nDiagnostics
 
-  const refreshStandalone = byId("refresh-n8n-standalone")
-  if (refreshStandalone) pageLifecycle.on(refreshStandalone, "click", () => initN8nDiagnostics())
-  const refreshStatus = byId("refresh-n8n-status")
-  if (refreshStatus) pageLifecycle.on(refreshStatus, "click", () => initN8nDiagnostics())
-  const refreshWorkflows = byId("refresh-n8n-workflows")
-  if (refreshWorkflows) pageLifecycle.on(refreshWorkflows, "click", () => initN8nDiagnostics())
+  for (const id of ["refresh-n8n-standalone", "refresh-n8n-status", "refresh-n8n-workflows"]) {
+    const button = byId(id)
+    if (button) pageLifecycle.on(button, "click", initN8nDiagnostics)
+  }
 
   // ───── HA Bus Status ─────
   async function initHABusStatus() {
