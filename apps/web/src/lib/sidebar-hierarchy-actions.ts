@@ -71,7 +71,10 @@ export function bindSidebarHierarchyActions(nav: HTMLElement, pageSignal: AbortS
         return response
       } finally { pending.delete(request) }
     }
+    let menuRevision = 0
+    const abandonMenu = () => { menuRevision++ }
     const abortPending = () => {
+      abandonMenu()
       for (const request of pending.keys()) request.abort()
       ctrl.hideAll()
       activeEntityId = null; activeEntityName = null; activeProjectIdForTask = null; activeEntityOwner = null
@@ -560,7 +563,18 @@ export function bindSidebarHierarchyActions(nav: HTMLElement, pageSignal: AbortS
 
     // The sidebar element persists across Astro page swaps.
     nav.addEventListener("click", onAreaClick, options)
-    window.addEventListener("resize", () => closeTreePopup(), options)
+    const capture = { ...options, capture: true }
+    document.addEventListener("click", abandonMenu, capture)
+    document.addEventListener("keydown", event => {
+      if (event.key === "Escape" || event.key === "Tab") abandonMenu()
+    }, capture)
+    // An editor can request a layout pass without changing the viewport.
+    window.addEventListener("resize", event => {
+      if (event.isTrusted) {
+        abandonMenu()
+        closeTreePopup()
+      }
+    }, options)
     for (const popup of [areaMenuDropdown, projectMenuDropdown, taskKindDropdown, colorIconPopover]) {
       popup?.addEventListener("keydown", dismissTreePopup, options)
     }
@@ -629,14 +643,19 @@ export function bindSidebarHierarchyActions(nav: HTMLElement, pageSignal: AbortS
       const menu = area ? areaMenuDropdown : projectMenuDropdown
       if (!menu) return
       const menuKey = area ? "areaMenu" : "projectMenu"
+      const revision = menuRevision
+      const current = () => revision === menuRevision && live(btn)
       try {
         const response = await entityCommand(kind, btn.dataset[menuKey] ?? "")
         if (!response.ok) throw new Error("Unavailable")
         const record = await response.json() as { icon?: string; color?: string }
-        if (!btn.isConnected || areaActions.signal.aborted) return
+        if (!current()) return
         btn.dataset[area ? "areaIcon" : "projectIconValue"] = record.icon ?? "📋"
         btn.dataset[area ? "areaColor" : "projectColor"] = record.color ?? "#146C4E"
-      } catch { showToast("This work is unavailable. Refresh the Board to try again.", "error"); return }
+      } catch {
+        if (current()) showToast("This work is unavailable. Refresh the Board to try again.", "error")
+        return
+      }
 
       const isVisible = ctrl.isShowing(menu) && activeEntityId === btn.dataset[menuKey] && activeEntityType === kind
       ctrl.hideAll()

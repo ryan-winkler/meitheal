@@ -83,10 +83,52 @@ test.describe("Responsive Navigation", () => {
       const name = "Renamed fixture area"
       await expect(row.getByText("Sidebar rename fixture", { exact: true })).toBeVisible()
       const initiallyExpanded = await toggle.getAttribute("aria-expanded") === "true"
+      const rename = page.locator('#area-menu-dropdown [data-action="rename"]')
       await row.hover()
       await menu.click()
-      const rename = page.locator('#area-menu-dropdown [data-action="rename"]')
       await expect(rename).toBeVisible()
+      // The rich text editor announces its layout without resizing the viewport.
+      await page.evaluate(() => window.dispatchEvent(new Event("resize")))
+      await expect(rename).toBeVisible()
+      await menu.press("Escape")
+      await expect(rename).toBeHidden()
+
+      // Pause after the server authorizes access but before the menu reads the record.
+      for (const change of ["Escape", "another control", "access paused"]) {
+        await page.evaluate(id => {
+          const original = Response.prototype.json
+          Response.prototype.json = async function () {
+            const value = await original.call(this)
+            if (new URL(this.url).pathname.endsWith("/api/areas/" + id)) {
+              Response.prototype.json = original
+              await new Promise<void>(resolve => {
+                document.addEventListener("release-area", () => resolve(), { once: true })
+                document.body.dataset.waitingForArea = "true"
+              })
+            }
+            return value
+          }
+        }, areaId)
+        await menu.press("Enter")
+        await expect(page.locator("body")).toHaveAttribute("data-waiting-for-area", "true")
+        if (change === "Escape") await page.keyboard.press("Escape")
+        else if (change === "another control") await toggle.click()
+        else await page.evaluate(() => {
+          document.dispatchEvent(new Event("meitheal:board-hidden"))
+          document.dispatchEvent(new Event("meitheal:board-verified"))
+        })
+        await page.evaluate(async () => {
+          delete document.body.dataset.waitingForArea
+          document.dispatchEvent(new Event("release-area"))
+          await new Promise(resolve => requestAnimationFrame(resolve))
+        })
+        await expect(rename).toBeHidden()
+        if (change === "another control") await toggle.click()
+      }
+
+      await menu.press("Enter")
+      await expect(rename).toBeVisible()
+      await expect(page.locator('#area-menu-dropdown [data-action="manage"]')).toBeFocused()
       await rename.click()
       const input = row.locator(".stree__inline-input")
       await expect(input).toBeFocused()

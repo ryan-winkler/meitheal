@@ -12,6 +12,8 @@ Open **Boards** to choose or create a workspace. All your Boards appear together
 
 An Area name opens the Area. Its adjacent **Projects** disclosure expands the Project list. On phones, selecting Rename or Delete keeps the drawer open so you can edit, confirm or cancel in place. Opening a pinned capture type also keeps the drawer open and closing the form returns focus to the same shortcut. Use **All Areas** in the Board header to filter the current view. The picker stays within the viewport when the header wraps on a narrow screen. In the **Tasks** submenu, pin a view to add it to navigation. Each pinned view has one unpin button.
 
+To rename an Area or Project, open its actions menu and choose **Rename**. The menu checks your access first. Press **Escape** while waiting to cancel. If you move to another control or the Board loses its connection, open the menu again after access returns.
+
 To create a task in a Project, use **+** beside the Project in the sidebar or top navigation. Choose a type and enter the title. Choose **Add** or press Enter to save. Tab moves between controls without saving. **Cancel** or Escape discards the entry. **Event** opens the full form with date controls in the selected Project, even when you start on another Board.
 
 If a save fails, the title stays in the field. Check the Project before retrying an unconfirmed save. Retrying the same title in the open form uses the original request. Editing the title starts a new request.
