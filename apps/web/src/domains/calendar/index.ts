@@ -4,6 +4,7 @@
  * @bounded-context integration
  */
 export {
+  MAX_HA_CALENDAR_BINDINGS,
   startMultiCalendarSync,
   startCalendarSync,
   stopCalendarSync,
@@ -35,4 +36,4 @@ export {
   stripCalendarReminderWrappers,
 } from "./calendar-event-identity"
 export { refreshCalDAV, refreshHACalendars, isCalendarMode } from "./calendar-startup"
-export { listApprovedProfile } from "./caldav-collections"
+export { listApprovedProfile, readCalDAVProfile } from "./caldav-collections"

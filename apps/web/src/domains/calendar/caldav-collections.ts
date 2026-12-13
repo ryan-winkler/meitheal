@@ -10,6 +10,16 @@ export function collectionId(url: string, href: string): string {
   return createHash("sha256").update(target.href.replace(/\/+$/, "")).digest("hex")
 }
 
+/** A provider may return unsupported paths alongside valid calendars. */
+export function selectableCollectionId(url: string, href: string): string | null {
+  if (!href.trim()) return null
+  try {
+    return collectionId(url, href)
+  } catch {
+    return null
+  }
+}
+
 export async function readCalDAVProfile() {
   const { rows } = await getPersistenceClient().execute(
     "SELECT key,value FROM settings WHERE key IN ('caldav_url','caldav_username','caldav_password_enc') ORDER BY key"

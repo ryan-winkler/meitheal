@@ -146,7 +146,7 @@ interface EntitySyncState {
 }
 
 /** Hard cap: prevent runaway entity registration (memory safety) */
-const MAX_ENTITIES = 10
+export const MAX_HA_CALENDAR_BINDINGS = 10
 const CALENDAR_MAX_CONCURRENCY = 2
 
 async function runWithConcurrency<T, R>(
@@ -264,18 +264,18 @@ export async function startMultiCalendarSync(configs: CalendarSyncConfig[], opti
   }
 
   // Memory safety: cap entity count to prevent runaway resource usage
-  if (enabled.length > MAX_ENTITIES) {
+  if (enabled.length > MAX_HA_CALENDAR_BINDINGS) {
     logger.log("warn", {
       event: "calendar.sync.entity_cap",
       domain: "calendar",
       component: "calendar-bridge",
       request_id: SYS_REQ,
-      message: `Too many calendar entities (${enabled.length}). Capping at ${MAX_ENTITIES} to prevent memory issues.`,
-      metadata: { requested: enabled.length, cap: MAX_ENTITIES }
+      message: `Too many calendar entities (${enabled.length}). Capping at ${MAX_HA_CALENDAR_BINDINGS} to prevent memory issues.`,
+      metadata: { requested: enabled.length, cap: MAX_HA_CALENDAR_BINDINGS }
     })
   }
 
-  const capped = enabled.slice(0, MAX_ENTITIES)
+  const capped = enabled.slice(0, MAX_HA_CALENDAR_BINDINGS)
   for (const id of activeSyncs.keys()) {
     if (!capped.some(config => config.bindingId === id)) stopSingleEntitySync(id)
   }
