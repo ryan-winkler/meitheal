@@ -48,6 +48,8 @@ import { formatTicketKey, parseTicketKey } from "../../../lib/ticket-key"
 import { getNextOccurrence, parseRRule } from "../recurrence"
 import { routinePeriod } from "../routine-period"
 import type { TaskEpicLink } from "../task-epic-groups"
+import { workBlockDays, eligibleWorkBlockTask, taskWorkBlockCandidates, taskWorkBlockColumns, taskWorkBlockInRanges } from "./task-work-block-query"
+import { parseTaskWorkBlock } from "../task-work-block"
 import { deferralTerminalStatusesSql, isDeferralTerminalStatus } from "./task-deferral-status"
 import { discardUnappliedTaskActivity, sanitizeOriginName, taskAddedActivity, taskChangedActivity, type RecentTaskActor } from "./recent-activity"
 import { canAdvanceTaskTimestampMs, nextTaskTimestampMs, taskTimestampMs } from "./task-timestamp"
@@ -952,11 +954,12 @@ export class TaskRepository {
   ): Promise<Record<string, CalendarDayInfo>> {
     const lowerBound = shiftCalendarDay(monthStart, -2);
     const upperBound = shiftCalendarDay(monthEnd, 2);
-    const result = await this.forOperation("read").execute(scopedTaskRead(this.scope, sourceSql(`SELECT ${CALENDAR_ITEM_DATE} AS calendar_date, due_date, color, calendar_sync_state, ${options.matches ? CALENDAR_FILTER_COLUMNS : "status, task_kind, start_date, end_date"}
+    const result = await this.forOperation("read").execute(scopedTaskRead(this.scope, sourceSql(`SELECT ${CALENDAR_ITEM_DATE} AS calendar_date, due_date, color, calendar_sync_state, ${taskWorkBlockColumns}, ${options.matches ? CALENDAR_FILTER_COLUMNS : "status, task_kind, start_date, end_date"}
             FROM scoped_tasks AS tasks
             WHERE 1 AND ${CALENDAR_LOCAL_ITEM} AND status <> 'archived'
               AND (
-                substr(${CALENDAR_ITEM_DATE}, 1, 10) BETWEEN ? AND ?
+                (time_block_start < ? AND time_block_end > ? AND ${eligibleWorkBlockTask})
+                OR substr(${CALENDAR_ITEM_DATE}, 1, 10) BETWEEN ? AND ?
                 OR (
                   task_kind = 'calendar_event'
                   AND ${CALENDAR_ITEM_DATE} IS NOT NULL AND ${CALENDAR_ITEM_DATE} <> ''
@@ -964,7 +967,7 @@ export class TaskRepository {
                   AND substr(${CALENDAR_ITEM_DATE}, 1, 10) <= ?
                   AND substr(end_date, 1, 10) >= ?
                 )
-              )`, [lowerBound, upperBound, upperBound, lowerBound]), "select"));
+              )`, [upperBound, lowerBound, lowerBound, upperBound, upperBound, lowerBound]), "select"));
 
     const tasksByDay: Record<string, CalendarDayInfo> = {};
     for (const row of result.rows) {
@@ -975,13 +978,27 @@ export class TaskRepository {
       const fallbackDay = calendarDayFromInput(r.calendar_date, timezone)
       const startDay = span?.startDay ?? fallbackDay
       const endDay = span?.endDay ?? fallbackDay
-      if (!startDay || !endDay) continue
-      const rangeStart = startDay < monthStart ? monthStart : startDay
-      const rangeEnd = endDay > monthEnd ? monthEnd : endDay
-      if (rangeStart > rangeEnd) continue
-      const color = typeof r.color === "string" ? r.color.trim() : "";
-      let day = rangeStart
-      for (let step = 0; step < 370 && day <= rangeEnd; step += 1) {
+      const days = new Set<string>()
+      if (startDay && endDay) {
+        const first = startDay < monthStart ? monthStart : startDay
+        const last = endDay > monthEnd ? monthEnd : endDay
+        let day = first
+        for (let step = 0; step < 370 && day <= last; step++) {
+          days.add(day)
+          const next = shiftCalendarDay(day, 1)
+          if (next === day) break
+          day = next
+        }
+      }
+      const block = row.work_block_eligible && parseTaskWorkBlock(row.time_block_start, row.time_block_end)
+      if (block) {
+        const interval: [number, number] = [Date.parse(block.start), Date.parse(block.end)]
+        for (const day of workBlockDays(interval, timezone)) {
+          if (day >= monthStart && day <= monthEnd) days.add(day)
+        }
+      }
+      const color = typeof r.color === "string" ? r.color.trim() : ""
+      for (const day of days) {
         const existing = tasksByDay[day] ?? {
           dueDate: day,
           count: 0,
@@ -995,9 +1012,6 @@ export class TaskRepository {
           existing.colors.push(color);
         }
         tasksByDay[day] = existing;
-        const nextDay = shiftCalendarDay(day, 1)
-        if (nextDay === day) break
-        day = nextDay
       }
     }
     return tasksByDay;
@@ -1328,6 +1342,18 @@ export class TaskRepository {
   }
 
   /** Retrieve a single task by ID/ticket key, with parent info JOINed */
+  /** Read only overlapping times visible to this Board actor. Do not fetch titles. */
+  async workBlockOverlaps(id: string, interval: [number, number]) {
+    const candidates = taskWorkBlockCandidates([interval])
+    const result = await this.forOperation("read").execute(scopedTaskRead(this.scope, sourceSql(
+      `SELECT time_block_start, time_block_end FROM scoped_tasks WHERE id <> ? AND ${candidates.sql}`, [id, ...candidates.args],
+    ), "select"))
+    return result.rows.flatMap(row => {
+      const match = taskWorkBlockInRanges(row.time_block_start, row.time_block_end, [interval])
+      return match ? [{ kind: "task" as const, ...match }] : []
+    })
+  }
+
   async findById(idOrKey: string): Promise<TaskRow | null> {
     const detail = this.buildDetailQuery(idOrKey)
     const result = await this.forOperation("read").execute(tagTaskProjectionRead(detail, "task-detail"))
@@ -1484,6 +1510,8 @@ export class TaskRepository {
     const limit = Math.min(500, Math.max(1, opts.limit ?? 100));
     const offset = Math.max(0, opts.offset ?? 0);
     const day = opts.calendarDay ?? opts.dueDate
+    const blockRanges = opts.calendarDay ? householdDayRanges(opts.calendarDay, opts.timezone || "Europe/Dublin") : []
+    const blocks = taskWorkBlockCandidates(blockRanges)
 
     const conditions = ["1"];
     const args: InValue[] = [];
@@ -1500,14 +1528,14 @@ export class TaskRepository {
       const upperBound = shiftCalendarDay(day, 2)
       if (opts.calendarDay) conditions.push(CALENDAR_LOCAL_ITEM)
       conditions.push(`(
-        substr(${CALENDAR_ITEM_DATE}, 1, 10) BETWEEN ? AND ?
+        ${blocks.sql} OR substr(${CALENDAR_ITEM_DATE}, 1, 10) BETWEEN ? AND ?
         OR (
           task_kind = 'calendar_event' AND start_date IS NOT NULL AND start_date <> ''
           AND substr(start_date, 1, 10) <= ?
           AND substr(COALESCE(NULLIF(end_date, ''), start_date), 1, 10) >= ?
         )
       )`)
-      args.push(lowerBound, upperBound, upperBound, lowerBound)
+      args.push(...blocks.args, lowerBound, upperBound, upperBound, lowerBound)
     }
     if (opts.homeAssistantArea) {
       const filter = homeAssistantTaskAreaCondition(opts.homeAssistantArea)
@@ -1540,10 +1568,13 @@ export class TaskRepository {
       try {
         const tz = opts.timezone || "Europe/Dublin"
         const filterProjection = opts.matchCalendarTask ? CALENDAR_FILTER_COLUMNS : "task_kind, start_date, end_date"
-        const candidates = await snapshot.execute(scopedTaskRead(this.scope, sourceSql(`SELECT id, ${CALENDAR_ITEM_DATE} AS calendar_date, due_date, calendar_sync_state, ${filterProjection} FROM scoped_tasks AS tasks${where} ${ordering}`, args), "select"))
+        const candidates = await snapshot.execute(scopedTaskRead(this.scope, sourceSql(`SELECT id, ${CALENDAR_ITEM_DATE} AS calendar_date, due_date, calendar_sync_state, ${taskWorkBlockColumns}, ${filterProjection} FROM scoped_tasks AS tasks${where} ${ordering}`, args), "select"))
         const matches = opts.matchCalendarTask
-        const ids = candidates.rows.filter(row => taskMatchesDateWindow(row as unknown as TaskRow, day, day, tz) &&
-          (!matches || matches(row as unknown as CalendarFilterRow)))
+        const ids = candidates.rows.filter(row => {
+          const planned = row.work_block_eligible && taskWorkBlockInRanges(row.time_block_start, row.time_block_end, blockRanges)
+          return (planned || taskMatchesDateWindow(row as unknown as TaskRow, day, day, tz)) &&
+            (!matches || matches(row as unknown as CalendarFilterRow))
+        })
         const page = ids.slice(offset, offset + limit)
         if (page.length === 0) return { tasks: [], total: ids.length }
         const result = await snapshot.execute(scopedTaskRead(this.scope, sourceSql(`SELECT ${projection} FROM scoped_tasks AS tasks WHERE 1 AND id IN (SELECT value FROM json_each(?)) ${ordering}`, [JSON.stringify(page.map(row => String(row.id)))]), "select"))
@@ -2349,6 +2380,11 @@ export class TaskRepository {
     | { ok: false; errorCode: "hierarchy_conflict"; message: string }
   > {
     signal?.throwIfAborted()
+    const plansTime = "time_block_start" in fields || "time_block_end" in fields
+    const clearsTime = fields.time_block_start === null && fields.time_block_end === null
+    if (plansTime && (!version || (!clearsTime && !parseTaskWorkBlock(fields.time_block_start, fields.time_block_end)))) {
+      return { ok: false, errorCode: "unavailable" }
+    }
     let commandClient = this.forOperation("edit", [id])
     if (typeof fields.status === "string" && isDoneStatus(fields.status)) commandClient = boardOperationClient(commandClient, this.scope, { resource: "task", action: "complete" })
     else if (typeof fields.status === "string") commandClient = boardOperationClient(commandClient, this.scope, { resource: "task", action: "edit" }, [id], async reader => {
@@ -2403,7 +2439,8 @@ export class TaskRepository {
     if (expectedChecklists !== undefined) guards.push(sql`checklists IS ${expectedChecklists}`)
     if (expectedAssignedTo !== undefined) guards.push(sql`assigned_to = ${expectedAssignedTo}`)
     if (version) {
-      guards.push(sql`${sourceSql(storedVersion)} < 9007199254740991`, sql`${sourceSql(storedVersion)} ${sourceSql(version.expectedStatus ? "=" : "<=")} ${version.updatedAt}`)
+      guards.push(sql`${sourceSql(storedVersion)} < 9007199254740991`, sql`${sourceSql(storedVersion)} ${sourceSql(version.expectedStatus || plansTime ? "=" : "<=")} ${version.updatedAt}`)
+      if (plansTime && !clearsTime) guards.push(sourceSql(eligibleWorkBlockTask))
       if (version.expectedStatus) guards.push(sql`tasks.status = ${version.expectedStatus}`, sourceSql("tasks.deferred_at IS NULL"))
     }
     const dependencies = fields.status === STATUS.ACTIVE ? openTaskDependencies(this.scope, id) : null
@@ -2711,7 +2748,7 @@ export class TaskRepository {
       const updatedAt = Number(current.updated_at)
       const changed = version!.expectedStatus
         ? updatedAt !== version!.updatedAt || current.status !== version!.expectedStatus || current.deferred_at !== null
-        : updatedAt > version!.updatedAt
+        : plansTime ? updatedAt !== version!.updatedAt : updatedAt > version!.updatedAt
       if (changed || updatedAt === Number.MAX_SAFE_INTEGER) {
         return { ok: false, errorCode: "conflict", updatedAt }
       }

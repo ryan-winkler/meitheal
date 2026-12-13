@@ -29,6 +29,18 @@ Day groups timed Tasks by due time and Events by start time using the Household 
 
 Use **Add Task** or **Add Event** above the schedule. Both use the displayed date after you swipe or use the day controls. In the compact Month view, **Add Task** uses the date selected in the agenda.
 
+### Reserve time for a task
+
+Open Task Details for an open task you can edit. Events and deferred tasks do not offer planning. Choose **Plan time** for a new block or **Move time** to change an existing one. Enter the start in household time and a duration between one minute and 24 hours.
+
+Select **Check for overlaps**. If the time occurs twice, choose the UTC offset when prompted and check again. If the clock skips that time, choose a different start and check again. Meitheal checks other visible task blocks on this Board. A current administrator with access to the whole Board can also check up to five approved Home Assistant calendars. Results show times without event names. An all-day entry is a reminder. A timed entry ending at your start does not overlap.
+
+- With a full check, use **Save time** for an open slot. If times overlap, change the proposal or choose **Save anyway**.
+- With a partial check, review any known overlaps and retry or choose **Save without a full check**. This option takes precedence even if times overlap. Limited access, unavailable calendars, more than five calendars, or more than 25 entries in either results list can limit the check.
+- If the check fails, retry before saving. Check again if the schedule or household timezone changes. If the task changes or a save is uncertain, choose **Reload task**, compare the saved plan with your proposal and check again if you still need to save.
+
+A task can have one block. The day drawer shows planned time and the separate deadline. Both can fall on the same day without counting the task twice. A block crossing midnight appears on both days unless it ends exactly at midnight. To remove it, choose **Move time** and **Clear time**. Anyone who can read the task can see its planned hours. Planning does not reserve a slot in Home Assistant.
+
 ### Open a day drawer and create follow-up work
 
 1. Select a day in the month grid using a pointer, Enter or Space. The drawer focuses **Close**. Press Escape to return to the selected day.

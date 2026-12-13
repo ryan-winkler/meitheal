@@ -131,3 +131,5 @@ export {
   validateBoardKey,
   type BoardKeyValidation,
 } from "./board-key"
+export { isWorkBlockEligible, parseTaskWorkBlock, type TaskWorkBlock } from "./task-work-block"
+export { workBlockDays, eligibleWorkBlockTask, taskWorkBlockCandidates, taskWorkBlockColumns, taskWorkBlockInRanges } from "./persistence/task-work-block-query"

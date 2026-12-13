@@ -28,7 +28,7 @@ export const EXCLUDED_OPS = new Set([
   "useLabelCleanup",
   "updateLabel", "deleteLabel",
   "taskInactivity",
-  "readCalendarAgenda",
+  "readCalendarAgenda", "checkTaskWorkBlock",
   "mcpEndpoint",
   "getA2AAgentCard", "sendA2AMessage", "getA2ATask",
   "healthPing",

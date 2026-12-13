@@ -61,6 +61,10 @@ const pinState = { id: { type: "string" }, pinned: { type: "boolean" }, pinned_a
 const pinContextParameter = { name: "X-Meitheal-Pin-Context", in: "header", required: true, schema: pinContext }
 
 const schemas = {
+  WorkBlockMatch: {
+    type: "object", required: ["kind", "start", "end"],
+    properties: { kind: { type: "string", enum: ["task", "calendar"] }, start: { type: "string" }, end: { type: "string" } },
+  },
   WorkBinding: {
     type: "object", additionalProperties: false,
     required: ["id", "generation", "integration", "sourceId", "purpose", "enabled", "destination", "allowedOperations"],
@@ -1367,8 +1371,8 @@ const paths = {
           nfc_tag_id: { type: ["string", "null"] },
           recurrence_rule: { type: ["string", "null"] },
           recurrence_anchor: { type: "string", enum: ["due_date", "completion_date"] },
-          time_block_start: { type: ["string", "null"] },
-          time_block_end: { type: ["string", "null"] },
+          time_block_start: { type: ["string", "null"], description: "Send both work block times as UTC ISO strings with milliseconds and the current task_version as updated_at. Set both to null to clear." },
+          time_block_end: { type: ["string", "null"], description: "Exclusive end, one minute to 24 hours after the start." },
           urgency: { type: "number", minimum: 0, maximum: 5 },
           importance: { type: "number", minimum: 0, maximum: 5 },
           eisenhower_override: { type: "boolean" },
@@ -1753,6 +1757,35 @@ const paths = {
         } }, "Account context changed or is missing"),
         413: problemContent("Body exceeds 1 KiB"), 415: problemContent("Expected JSON"),
         429: problemContent("Rate limited"),
+      },
+    },
+  },
+  "/api/tasks/{id}/work-block-conflicts": {
+    post: {
+      operationId: "checkTaskWorkBlock",
+      tags: ["Tasks"],
+      summary: "Check planned hours against visible tasks and authorized calendars",
+      description: "Requires a signed-in Board editor. Returns times without titles. Incomplete coverage does not indicate free time.",
+      parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+      requestBody: {
+        required: true,
+        content: { "application/json": { schema: {
+          type: "object", required: ["start", "end"], additionalProperties: false,
+          properties: { start: { type: "string", format: "date-time" }, end: { type: "string", format: "date-time" } },
+        } } },
+      },
+      responses: {
+        200: jsonContent({ type: "object", properties: {
+          timezone: { type: "string" }, context: { type: "string" },
+          overlaps: { type: "array", items: ref("WorkBlockMatch") },
+          allDay: { type: "array", items: ref("WorkBlockMatch") },
+          coverage: { type: "object", properties: {
+            complete: { type: "boolean" }, localChecked: { type: "boolean" }, configured: { type: ["integer", "null"] },
+            checked: { type: "integer" }, failed: { type: "integer" }, skipped: { type: "integer" },
+          } },
+        } }, "Visible conflicts and calendar coverage"),
+        400: problemContent("Invalid interval"), 403: problemContent("Board editor required"),
+        404: problemContent("Task unavailable"), 409: problemContent("Task or calendar access changed"),
       },
     },
   },

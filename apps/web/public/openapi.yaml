@@ -23,6 +23,23 @@ servers:
     description: Development server
 components:
   schemas:
+    WorkBlockMatch:
+      type: object
+      required:
+        - kind
+        - start
+        - end
+      properties:
+        kind:
+          type: string
+          enum:
+            - task
+            - calendar
+        start:
+          type: string
+        end:
+          type: string
+      additionalProperties: false
     WorkBinding:
       type: object
       additionalProperties: false
@@ -3586,10 +3603,13 @@ paths:
                   type:
                     - string
                     - "null"
+                  description: Send both work block times as UTC ISO strings with milliseconds and the current task_version as updated_at.
+                    Set both to null to clear.
                 time_block_end:
                   type:
                     - string
                     - "null"
+                  description: Exclusive end, one minute to 24 hours after the start.
                 urgency:
                   type: number
                   minimum: 0
@@ -4813,6 +4833,99 @@ paths:
                 $ref: "#/components/schemas/ProblemDetail"
         "429":
           description: Rate limited
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+  /api/tasks/{id}/work-block-conflicts:
+    post:
+      operationId: checkTaskWorkBlock
+      tags:
+        - Tasks
+      summary: Check planned hours against visible tasks and authorized calendars
+      description: Requires a signed-in Board editor. Returns times without titles. Incomplete coverage does not indicate free time.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - start
+                - end
+              additionalProperties: false
+              properties:
+                start:
+                  type: string
+                  format: date-time
+                end:
+                  type: string
+                  format: date-time
+      responses:
+        "200":
+          description: Visible conflicts and calendar coverage
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  timezone:
+                    type: string
+                  context:
+                    type: string
+                  overlaps:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/WorkBlockMatch"
+                  allDay:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/WorkBlockMatch"
+                  coverage:
+                    type: object
+                    properties:
+                      complete:
+                        type: boolean
+                      localChecked:
+                        type: boolean
+                      configured:
+                        type:
+                          - integer
+                          - "null"
+                      checked:
+                        type: integer
+                      failed:
+                        type: integer
+                      skipped:
+                        type: integer
+                    additionalProperties: false
+                additionalProperties: false
+        "400":
+          description: Invalid interval
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "403":
+          description: Board editor required
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "404":
+          description: Task unavailable
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "409":
+          description: Task or calendar access changed
           content:
             application/problem+json:
               schema:

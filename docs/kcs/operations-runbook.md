@@ -6,6 +6,14 @@ description: "Diagnose and recover from operating problems."
 
 # Operations Runbook
 
+## Check a planned task
+
+Use an editable test task with a deadline. Set a block for the preceding day. Verify the planned hours in Calendar, move the block onto the deadline day, then clear the block. The task should appear once on the deadline day and keep its due date. A planning-only edit does not write to a connected calendar or to-do list.
+
+If availability is incomplete, check the selected Board, administrator status, Calendar binding and Core connection. Retry after an access or timezone change. A changed task requires a fresh read before another save. Check the original task after a lost response.
+
+For API updates, send `time_block_start` and `time_block_end` together as UTC timestamps with milliseconds. Set `updated_at` to the current `task_version`. Send two nulls to clear the block. A partial interval or missing version returns 400. A stale version returns 409. The browser uses `POST /api/tasks/{id}/work-block-conflicts` to check a proposal before saving.
+
 ## Check an overdue notification
 
 Compare the test task deadline with `due_date` in the delivered event. The overdue record and the webhook omit planned work hours. If a new delivery includes either time block field, check the installed build and stop forwarding that payload until the sender is updated.

@@ -4,7 +4,9 @@ import type { TaskKind } from "@meitheal/domain-tasks"
 import { CALENDAR_AREA_APPLIED_EVENT, CALENDAR_AREA_REQUEST_EVENT, getRememberedAreaId } from "@lib/area-selector-controller"
 import { CALENDAR_FILTER_STATE_EVENT, readCalendarTaskFilters } from "@lib/calendar-task-filter"
 import { createClientLogger } from "@lib/client-logger"
-import { calendarEventDay, calendarEventInterval, calendarIntervalOverlaps, calendarOccurrenceStartKey, compareCalendarStarts, formatCalendarEventTime, formatTimeInZone, normalizeCalendarEventSummary, shiftCalendarDay } from "@lib/date"
+import type { TaskWorkBlock } from "@domains/tasks"
+import { formatTaskWorkBlock } from "./work-block-display"
+import { calendarDayFromInput, calendarEventDay, calendarEventInterval, calendarIntervalOverlaps, calendarOccurrenceStartKey, compareCalendarStarts, formatCalendarEventTime, formatTimeInZone, normalizeCalendarEventSummary, shiftCalendarDay } from "@lib/date"
 import { containTabFocus } from "@lib/focus-trap"
 import { updateKanbanFilters, type KanbanFilters } from "@lib/kanban-query"
 import { createTablerSvgElement, mapEntityEmojiToTabler, type TablerIconName } from "@lib/tabler-svg"
@@ -1004,7 +1006,7 @@ async function loadDrawerTasks(
   })
   if (!response.ok || signal.aborted || !sameTaskApiContext(context, currentTaskApiContext())) throw new Error(`Task query failed: ${response.status}`)
   const data = await response.json() as {
-    tasks?: Record<string, unknown>[] | null; total?: number | null; linkedEvents?: LinkedCalendarEvent[] | null
+    tasks?: Array<Record<string, unknown> & { workBlock?: TaskWorkBlock }> | null; total?: number | null; linkedEvents?: LinkedCalendarEvent[] | null
   }
   if (signal.aborted || !sameTaskApiContext(context, currentTaskApiContext())) throw new Error("Calendar context changed")
   if (data.tasks !== null && !Array.isArray(data.tasks)) throw new Error("Invalid task list")
@@ -1015,10 +1017,14 @@ async function loadDrawerTasks(
     const deferred = task.deferred_at != null ? ` · ${window.mI18n?.get("deferral.title") ?? "Deferred"}` : ""
     const priority = task.priority ? ` · P${String(task.priority)}` : ""
     const isEvent = task.task_kind === "calendar_event"
-    const start = isEvent ? task.start_date : task.due_date
+    const start = task.workBlock?.start ?? (isEvent ? task.start_date : task.due_date)
     const time = typeof start === "string" ? formatTimeInZone(start, timezone) : null
     const label = definition?.label ?? status
-    const meta = isEvent || time ? `${time || "All day"} · ${label}` : label
+    const due = task.workBlock && typeof task.due_date === "string" && calendarDayFromInput(task.due_date, timezone)
+    const deadline = due && (window.mI18n?.get("work_block.due") ?? "Due {date}").replace("{date}", due)
+    const meta = task.workBlock
+      ? [window.mI18n?.get("work_block.scheduled") ?? "Planned", formatTaskWorkBlock(task.workBlock, timezone), deadline, label].filter(Boolean).join(" · ")
+      : isEvent || time ? `${time || "All day"} · ${label}` : label
     const icon = isEvent ? "calendar-event" : definition ? mapEntityEmojiToTabler(definition.icon) ?? "checkbox" : "checkbox"
     return { time, row: agendaItem(icon, String(task.title ?? "Untitled task"), `${meta}${priority}${deferred}`, String(task.id)) }
   })
