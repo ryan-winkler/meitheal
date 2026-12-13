@@ -447,37 +447,60 @@ test("Core credential profiles intersect every affected Board while credential-o
   expect(metadata).not.toContain("fixture-rotated-core-token")
 })
 
-test("a retired Calendar Board requires its owner and stays paused after a profile change", async () => {
-  const { saveWorkBinding, prepareWorkIntegrationSettings, saveWorkIntegrationSettings } = await import(
-    "../../apps/web/src/domains/tasks/work-binding-manager"
-  )
-  const db = getPersistenceClient()
-  const admin = (id: string) => registerVerifiedPrincipal(
-    { kind: "ha_user", id },
-    { administrator: true, expiresAt: Date.now() + 60_000 }
-  )
-  const owner = admin("planner")
-  const boards = new NamedBoardRepository(db)
-  const created = await boards.create(owner, "Training")
-  const current = await readWorkDestinations(db)
-  if (created.status !== "committed" || !current) throw new Error("Expected private Board")
-  const boardId = created.result.id
-  const destination = await saveWorkBinding(db, owner, current.revision, {
-    id: randomUUID(), generation: 1, integration: "calendar", sourceId: "calendar.training",
-    purpose: "calendar.sync", enabled: true, destination: { boardId },
-    allowedOperations: [{ resource: "task", action: "read" }]
+for (const state of ["retired", "archived"] as const) {
+  test(`Calendar profile changes require the owner and keep a Board paused when ${state}`, async () => {
+    const { saveWorkBinding, prepareWorkIntegrationSettings, saveWorkIntegrationSettings } = await import(
+      "../../apps/web/src/domains/tasks/work-binding-manager"
+    )
+    const db = getPersistenceClient()
+    const admin = (id: string) => registerVerifiedPrincipal(
+      { kind: "ha_user", id },
+      { administrator: true, expiresAt: Date.now() + 60_000 }
+    )
+    const owner = admin("planner")
+    const boards = new NamedBoardRepository(db)
+    const created = await boards.create(owner, "Training")
+    const current = await readWorkDestinations(db)
+    if (created.status !== "committed" || !current) throw new Error("Expected private Board")
+    const boardId = created.result.id
+    const destination = await saveWorkBinding(db, owner, current.revision, {
+      id: randomUUID(), generation: 1, integration: "calendar", sourceId: "calendar.training",
+      purpose: "calendar.sync", enabled: true, destination: { boardId },
+      allowedOperations: [{ resource: "task", action: "read" }]
+    })
+    if (!destination.ok) throw new Error("Expected approved Calendar")
+    const entries = [{ key: "calendar_entities", value: JSON.stringify(["calendar.swimming"]) }]
+    const pending = await prepareWorkIntegrationSettings(db, owner, ["calendar_entities"])
+    if (!pending) throw new Error("Expected profile approval")
+    const grants = async () => (await db.execute({
+      sql: "SELECT principal_id FROM board_access_grants WHERE principal_type='service' AND board_id=?",
+      args: [boardId]
+    })).rows.map(row => row.principal_id)
+    if (state === "retired") {
+      expect((await boards.changeLifecycle(owner, boardId, state, 1)).status).toBe("committed")
+    } else {
+      expect((await changeBoardGrants(db, owner, async tx => {
+        await tx.execute({ sql: "UPDATE task_boards SET state='archived', revision=2 WHERE id=?", args: [boardId] })
+        return { next: true }
+      })).status).toBe("committed")
+    }
+    expect(await saveWorkIntegrationSettings(db, owner, entries, pending)).toBe(false)
+    expect(await saveWorkIntegrationSettings(db, admin("another-admin"), entries)).toBe(false)
+    expect(await grants()).toContain(destination.binding.id)
+    await db.execute("CREATE TRIGGER stop_calendar_save BEFORE INSERT ON settings WHEN NEW.key='calendar_entities' BEGIN SELECT RAISE(ABORT,'rollback profile'); END")
+    await expect(saveWorkIntegrationSettings(db, owner, entries)).rejects.toThrow("rollback profile")
+    await db.execute("DROP TRIGGER stop_calendar_save")
+    expect(await grants()).toContain(destination.binding.id)
+    expect(await saveWorkIntegrationSettings(db, owner, entries)).toBe(true)
+    expect(await grants()).not.toContain(destination.binding.id)
+    expect((await boards.changeLifecycle(owner, boardId, "active", 2)).status).toBe("committed")
+    const paused = (await readWorkDestinations(db))?.bindings.find(b => b.id === destination.binding.id)
+    expect(paused).toMatchObject({ enabled: false, generation: destination.binding.generation + 1 })
+    if (!paused) throw new Error("Expected a disabled Calendar")
+    expect((await resolveIntegrationScope(db, paused.id, paused.generation, { resource: "task", action: "read" })).ok).toBe(false)
+    const config = await readWorkDestinations(db)
+    if (!config) throw new Error("Missing destination settings")
+    expect((await saveWorkBinding(db, owner, config.revision, { ...paused, enabled: true })).ok).toBe(true)
+    expect(await grants()).toContain(paused.id)
   })
-  if (!destination.ok) throw new Error("Expected approved Calendar")
-  const entries = [{ key: "calendar_entities", value: JSON.stringify(["calendar.swimming"]) }]
-  const pending = await prepareWorkIntegrationSettings(db, owner, ["calendar_entities"])
-  if (!pending) throw new Error("Expected profile approval")
-  expect((await boards.changeLifecycle(owner, boardId, "retired", 1)).status).toBe("committed")
-  expect(await saveWorkIntegrationSettings(db, owner, entries, pending)).toBe(false)
-  expect(await saveWorkIntegrationSettings(db, admin("another-admin"), entries)).toBe(false)
-  expect(await saveWorkIntegrationSettings(db, owner, entries)).toBe(true)
-  expect((await boards.changeLifecycle(owner, boardId, "active", 2)).status).toBe("committed")
-  const paused = (await readWorkDestinations(db))?.bindings.find(b => b.id === destination.binding.id)
-  expect(paused).toMatchObject({ enabled: false, generation: destination.binding.generation + 1 })
-  if (!paused) throw new Error("Expected a disabled Calendar")
-  expect((await resolveIntegrationScope(db, paused.id, paused.generation, { resource: "task", action: "read" })).ok).toBe(false)
-})
+}

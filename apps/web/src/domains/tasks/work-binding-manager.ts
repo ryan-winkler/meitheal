@@ -76,9 +76,9 @@ async function profileValues(db: Pick<Client, "execute">, keys: readonly string[
   return values
 }
 
-// Only the owner who can restore a retired Board can approve a shared profile change.
+// Only the owner who can restore an inactive Board can approve a shared profile change.
 function profileOperation(scope: BoardScope) {
-  return scopeBoardAccess(scope).state === "retired"
+  return scopeBoardAccess(scope).state !== "active"
     ? { resource: "board", action: "restore" } as const
     : { resource: "board", action: "manage" } as const
 }
@@ -172,7 +172,7 @@ export async function saveWorkIntegrationSettings(
     if (!changed.length) return { unchanged: true }
     const paused = new Set(
       proof.owners
-        .filter((scope) => scopeBoardAccess(scope).state === "retired")
+        .filter((scope) => scopeBoardAccess(scope).state !== "active")
         .map((scope) => scope.boardId)
     )
     const removed = new Set<string>()

@@ -70,7 +70,7 @@ In **Board settings → Integrations and automation**, choose an existing source
 
 Renaming a Board does not retarget a source. Missing, retired or denied destinations pause work. They never silently use a different Board. Changing a global Calendar, CalDAV, Grocy or webhook profile requires management of every affected Board and invalidates pending operations against the old approval.
 
-If a destination Board is retired, the administrator must also have permission to restore it. A change to its provider profile disables the destination. After you restore the Board, review and enable that destination before you resume sync.
+If a destination Board is archived or retired, the administrator must also have permission to restore it. A change to its provider profile disables the destination. After you restore the Board, review and enable that destination before you resume sync.
 
 Home Assistant integration credentials select an explicit Board. Global HA entities, shared events and logbook cannot expose private Board tasks or counts. A human action also needs that person's current Board permission; an automation's broader configured credential does not grant the person more access.
 
