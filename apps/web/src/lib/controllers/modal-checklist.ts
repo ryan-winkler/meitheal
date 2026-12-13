@@ -358,7 +358,7 @@ export function showTaskChecklist(
     return nextItem
   }
 
-  function render(focus?: { index: number; selector: string; scrollIntoView?: boolean; highlight?: boolean }) {
+  const render = (focus?: { index: number; selector: string; scrollIntoView?: boolean; highlight?: boolean }) => {
     if (signal.aborted) return
     rendering = true
     const subtitleEl = byId("td-checklist-subtitle")
@@ -584,7 +584,7 @@ export function showTaskChecklist(
       }, { signal })
       return row
     })
-    container!.replaceChildren(...rows)
+    container.replaceChildren(...rows)
     rendering = false
     updateProgress()
     if (focus) {
@@ -593,7 +593,7 @@ export function showTaskChecklist(
         targetRow.classList.add("td-cl-row--added")
         window.setTimeout(() => targetRow.classList.remove("td-cl-row--added"), 700)
       }
-      const focusTarget = targetRow?.querySelector<HTMLElement>(focus.selector) ?? add!
+      const focusTarget = targetRow?.querySelector<HTMLElement>(focus.selector) ?? add
       if (focus.scrollIntoView && targetRow) {
         targetRow.scrollIntoView({ behavior: "smooth", block: "nearest" })
       }
