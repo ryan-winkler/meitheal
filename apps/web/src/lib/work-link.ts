@@ -19,7 +19,8 @@ export async function shareWorkLink(route: string, signal: AbortSignal): Promise
     // A sandboxed frame can still ask its own server for the installation slug.
   }
   try {
-    const response = await safeFetch("/api/health", { timeoutMs: 4000, signal, redirect: "error", cache: "no-store" })
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(4000)])
+    const response = await safeFetch("/api/health", { signal: deadline, redirect: "error", cache: "no-store" })
     if (!response.ok) return null
     const { addon_slug: slug, supervisor_reachable: reachable } = await response.json()
     const path = reachable === true && typeof slug === "string" && panelWorkPath(slug, route)
