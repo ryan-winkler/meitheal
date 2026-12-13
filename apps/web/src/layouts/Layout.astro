@@ -269,7 +269,7 @@ Astro.response.headers.set("X-Content-Type-Options", "nosniff");
 ---
 
 <!doctype html>
-<html data-stream-view={localAccount && browserStreamView(localAccount)} data-browser-session={localAccount?.sessionId} data-browser-expiry={localAccount?.expiresAt ?? undefined} lang={locale} dir="ltr" data-workspace-scope={workspaceScope} data-custom-theme-admin={canManageSystemSettings(Astro.request, Astro.locals) ? "" : undefined} data-plugins-active={hasActivePlugins ? "1" : undefined} data-ai-assist-disabled={aiAssistDisabled ? "" : undefined}>
+<html data-stream-view={localAccount && browserStreamView(localAccount)} data-browser-session={localAccount?.sessionId} data-browser-remaining={localAccount?.expiresAt ? Math.max(0, localAccount.expiresAt - Date.now()) : undefined} lang={locale} dir="ltr" data-workspace-scope={workspaceScope} data-custom-theme-admin={canManageSystemSettings(Astro.request, Astro.locals) ? "" : undefined} data-plugins-active={hasActivePlugins ? "1" : undefined} data-ai-assist-disabled={aiAssistDisabled ? "" : undefined}>
   <head>
     {localAccount && <script is:inline set:html={browserLifetime} />}
     {layoutBoardKey && <meta name="meitheal-board-key" content={layoutBoardKey} />}

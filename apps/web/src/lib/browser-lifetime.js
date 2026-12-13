@@ -61,11 +61,20 @@
   document.addEventListener("visibilitychange", () => document.hidden ? hide() : void verify(), { signal })
   const interval = setInterval(verify, 60_000)
   signal.addEventListener("abort", () => clearInterval(interval), { once: true })
-  const expiry = Number(root.dataset.browserExpiry)
-  const checkClock = () => {
-    const remaining = expiry - Date.now()
-    if (remaining <= 0) leave()
-    else if (!signal.aborted) setTimeout(checkClock, Math.min(remaining, 2_000_000_000))
+  // The server owns expiry. Device clocks can differ by days, and browsers cap long timers.
+  const remaining = Number(root.dataset.browserRemaining)
+  if (Number.isFinite(remaining)) {
+    const deadline = performance.now() + remaining
+    let timer
+    const check = () => {
+      const delay = deadline - performance.now()
+      if (delay > 0) timer = setTimeout(check, Math.min(delay, 2_000_000_000))
+      else {
+        hide()
+        void verify()
+      }
+    }
+    signal.addEventListener("abort", () => clearTimeout(timer), { once: true })
+    check()
   }
-  if (expiry) checkClock()
 })()

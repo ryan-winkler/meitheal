@@ -73,7 +73,10 @@ test("standalone owner changes session length and signs out across tabs", async 
     const old = await page.locator("html").getAttribute("data-browser-session")
     expect(old).toBeTruthy()
     const other = await browserContext.newPage()
+    // Even a device clock ahead of the cookie deadline must not trigger a sign-in loop.
+    await other.clock.setFixedTime(new Date(Date.now() + 370 * day))
     await other.goto(origin + "/settings#sign-in")
+    expect(Number(await other.locator("html").getAttribute("data-browser-remaining"))).toBeGreaterThan(364 * day)
     const form = other.locator("form[data-session-form=duration]")
     await expect(form).toBeVisible()
     await form.locator("select").selectOption("unlimited")
