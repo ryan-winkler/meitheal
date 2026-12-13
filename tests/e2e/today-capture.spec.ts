@@ -39,30 +39,35 @@ test("Today keeps the selected Board and placement and protects the next task du
     await expect(page.locator("#new-task-overlay")).toHaveAttribute("data-new-task-controller", "ready")
     const title = placement.project_id ? "Measure desk" : "Choose lighting"
     await input.fill(title)
-    let savedId: string
-    await page.route("**/api/tasks", async route => {
-      const saved = await route.fetch()
-      expect(saved.status()).toBe(201)
-      savedId = (await saved.json()).id
-      await route.fulfill({ status: 201, json: {} })
-    }, { times: 1 })
-    await input.press("Enter")
-    await expect(page.getByText("Could not confirm the save. Check the Board before trying again.", { exact: true })).toBeVisible()
-    await expect(input).toHaveValue(title)
-
     let posts = 0
+    let checks = 0
+    let attempt = ""
+    let savedId = ""
     await page.route("**/api/tasks", async route => {
       if (route.request().method() !== "POST") return route.continue()
       posts++
-      expect(route.request().headers()["x-meitheal-board-id"]).toBe(boardId)
+      const headers = route.request().headers()
+      expect(headers["x-meitheal-board-id"]).toBe(boardId)
+      expect(headers["idempotency-key"]).toBeUndefined()
+      attempt = headers["x-meitheal-capture-attempt"]!
+      expect(attempt).toBeTruthy()
       expect(route.request().postDataJSON()).toMatchObject(placement)
+      const saved = await route.fetch()
+      expect(saved.status(), await saved.text()).toBe(201)
+      savedId = (await saved.json()).id
+      await route.fulfill({ status: 201, json: {} })
+    })
+    await page.route("**/api/tasks?captureReceipt=1", async route => {
+      checks++
+      expect(route.request().method()).toBe("GET")
+      expect(route.request().headers()["x-meitheal-capture-attempt"]).toBe(attempt)
+      expect(route.request().headers()["x-meitheal-board-id"]).toBe(boardId)
       await expect(submit).toBeDisabled()
       await input.fill("Assemble the desk")
       await input.press("Enter")
-      const retry = await route.fetch()
-      expect(retry.headers()["idempotency-key-status"]).toBe("cached")
-      expect((await retry.json()).id).toBe(savedId)
-      await route.fulfill({ response: retry })
+      const receipt = await route.fetch()
+      expect((await receipt.json()).id).toBe(savedId)
+      await route.fulfill({ response: receipt })
     })
     await input.press("Enter")
     await expect(page.locator("#today-due-list").getByText(title, { exact: true })).toBeVisible()
@@ -70,6 +75,66 @@ test("Today keeps the selected Board and placement and protects the next task du
     await expect(input).toHaveValue("Assemble the desk")
     await expect(submit).toBeEnabled()
     expect(posts).toBe(1)
+    expect(checks).toBe(1)
+    await page.unroute("**/api/tasks?captureReceipt=1")
     await page.unroute("**/api/tasks")
   }
 })
+
+for (const surface of ["Dashboard", "Quick Add"] as const) {
+  test(surface + " confirms a lost reply on the original Board without another write", async ({ page }) => {
+    await page.goto("/?view=dashboard")
+    const dialog = surface === "Quick Add"
+    if (dialog) {
+      await page.evaluate(() => localStorage.setItem("meitheal-workspace-v1:" + document.documentElement.dataset.workspaceScope, JSON.stringify({ capture: "quick" })))
+      await page.locator("#dashboard-bar-new-task").click()
+    }
+    const input = page.locator(dialog ? "#workspace-quick-title" : "#quick-title")
+    await input.fill("Fit the shelves")
+    let writes = 0
+    let ticket = ""
+    await page.route("**/api/tasks", async route => {
+      if (route.request().method() !== "POST") return route.continue()
+      writes++
+      const saved = await route.fetch()
+      expect(saved.status()).toBe(201)
+      ticket = (await saved.json()).ticket_key
+      await route.abort()
+    })
+    const check = page.waitForResponse(r => r.url().endsWith("/api/tasks?captureReceipt=1"))
+    await input.press("Enter")
+    const receipt = await check
+    expect((await receipt.json()).ticket_key).toBe(ticket)
+    expect(receipt.headers()["cache-control"]).toContain("no-store")
+    if (dialog) await expect(input).toHaveCount(0)
+    else await expect(page.locator("#dashboard-capture-result a")).toContainText(ticket)
+    expect(writes).toBe(1)
+  })
+}
+
+for (const change of ["actor", "board", "cache policy"] as const) {
+  test("Dashboard withholds a late receipt after a change of " + change, async ({ page }) => {
+    await page.goto("/?view=dashboard")
+    const input = page.locator("#quick-title")
+    const submit = page.locator('#quick-add-form button[type="submit"]')
+    await input.fill("Measure the shelves")
+    let checks = 0
+    await page.route("**/api/tasks", route => route.fulfill({ status: 201, json: {} }), { times: 1 })
+    await page.route("**/api/tasks?captureReceipt=1", async route => {
+      checks++
+      if (change !== "cache policy") {
+        await page.locator('meta[name="meitheal-work-' + change + '"]').evaluate(el => el.setAttribute("content", "changed"))
+      }
+      await route.fulfill({
+        headers: { "cache-control": change === "cache policy" ? "private" : "private, no-store" },
+        json: { id: "original", ticket_key: "MTH-1", task_kind: "standard_action" },
+      })
+    })
+    await input.press("Enter")
+    await expect(page.getByText("Could not confirm the save. Check the Board before trying again.", { exact: true })).toBeVisible()
+    await expect(submit).toBeEnabled()
+    await expect(input).toHaveValue("Measure the shelves")
+    await expect(page.locator("#dashboard-capture-result a")).toHaveCount(0)
+    expect(checks).toBe(1)
+  })
+}

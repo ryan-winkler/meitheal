@@ -1,7 +1,8 @@
 import { currentTaskApiContext, type TaskApiContext } from "./task-api"
 import { taskCapturePlacement } from "./task-capture-placement"
 import { fetchQuickAddUsers, formatQuickAddPreviewText, quickAddDraft, quickAddPayload, type QuickAddUserCandidate } from "./quick-add"
-import { taskApi, TaskApiError, sameTaskApiContext } from "./task-api-client"
+import { saveQuickTask } from "./inline-task-create"
+import { TaskApiError, sameTaskApiContext } from "./task-api-client"
 import { closeTablerModal, openTablerModal } from "./tabler-modal"
 import { openTaskDetailHandoff } from "./task-detail-handoff"
 import { showToast } from "./toast"
@@ -71,9 +72,8 @@ export async function openQuickAdd(trigger: HTMLElement | undefined, signal: Abo
       if (text.includes("@")) await directory
       if (active.aborted) return
       const { payload } = quickAddPayload(text, null, { users })
-      const created = await taskApi.createTask({ ...payload, area_id: placement?.areaId ?? null, project_id: placement?.projectId ?? null }, active, context)
+      const created = await saveQuickTask({ ...payload, area_id: placement?.areaId ?? null, project_id: placement?.projectId ?? null }, active, context)
       if (active.aborted) return
-      if (typeof created?.id !== "string" || !created.id.trim() || (created.board_id != null && created.board_id !== context.boardId)) return fail()
       setBusy(false)
       document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", { detail: { action: "quick-add" } }))
       showToast("common.task_created")
