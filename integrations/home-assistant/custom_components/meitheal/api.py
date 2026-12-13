@@ -396,7 +396,8 @@ async def human_request_scope(hass: HomeAssistant, api: MeithealApi, context: Co
         if not addon.hostname or addon.hostname.replace("_", "-").lower() != api.origin.raw_host:
             raise MeithealConnectionError("Supervisor did not verify this Meitheal App")
         prefix = addon.ingress_url
-        if not isinstance(prefix, str) or not re.fullmatch(r"/api/hassio_ingress/[A-Za-z0-9_-]+/?", prefix):
+        # Supervisor appends ingress_entry "/" to an already slash-terminated root.
+        if not isinstance(prefix, str) or not re.fullmatch(r"/api/hassio_ingress/[A-Za-z0-9_-]+/{0,2}", prefix):
             raise MeithealConnectionError("Supervisor did not provide this App's ingress route")
         if not user.is_admin:
             panels = await supervisor.ingress.panels()
