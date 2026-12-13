@@ -736,7 +736,9 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
           delete button.dataset.workBlockTask
           link.removeAttribute("href")
           link.textContent = ""
-          if (!task || !isWorkBlockEligible({
+          const label = button.querySelector("span")
+          const i18n = window.mI18n
+          if (!label || !i18n || !task || !isWorkBlockEligible({
             status: String(task.status), task_kind: String(task.task_kind), deferred_at: task.deferred_at == null ? null : 1,
           })) return
           const block = parseTaskWorkBlock(task.time_block_start, task.time_block_end)
@@ -745,15 +747,15 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
           if (currentTaskActions.has("edit")) {
             button.dataset.workBlockTask = String(task.id)
             button.hidden = false
-            button.querySelector("span")!.textContent = window.mI18n!.get(block ? "work_block.move" : "work_block.open")
+            label.textContent = i18n.get(block ? "work_block.move" : "work_block.open")
           }
           if (!block) return
           const zone = resolveTimezone(window.mSettings?.timezone)
           const day = calendarDayFromInput(block.start, zone)
           const key = document.querySelector<HTMLMetaElement>('meta[name="meitheal-board-key"]')?.content ?? context.boardId
           link.href = buildIngressPagePath(`/boards/${encodeURIComponent(key)}?view=calendar&calView=day&date=${day}`, "calendar")
-          link.textContent = window.mI18n!.get("work_block.saved").replace("{time}",
-            formatTaskWorkBlock(block, zone, window.mI18n?.locale === "ga" ? "ga-IE" : "en-IE", true))
+          link.textContent = i18n.get("work_block.saved").replace("{time}",
+            formatTaskWorkBlock(block, zone, i18n.locale === "ga" ? "ga-IE" : "en-IE", true))
           link.hidden = false
         }
 

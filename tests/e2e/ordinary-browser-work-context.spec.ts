@@ -27,6 +27,9 @@ const transport = { peer: "127.0.0.1", fromSupervisor: false, identityHeadersSaf
 const origin = "http://127.0.0.1:8930"
 const source = resolve(import.meta.dirname, "../../apps/web/src")
 const ts = createRequire(import.meta.url)("../../apps/web/node_modules/typescript/lib/typescript.js")
+const requireRuntime = createRequire(new URL("../../apps/web/package.json", import.meta.url))
+const vite = createRequire(requireRuntime.resolve("astro/package.json")).resolve("vite")
+const esbuild = createRequire(vite)("esbuild")
 let directory: string, session: string, work: string
 let previous: string | undefined
 let beforeVerify: (() => Promise<void>) | undefined
@@ -105,6 +108,13 @@ async function browser(page: Page, board: string, query = "", widget = false) {
       const raw = await readFile(resolve(import.meta.dirname, "../../packages/domain-strategy/src", filename + ".ts"), "utf8")
       return route.fulfill({ contentType: "text/javascript", body: ts.transpileModule(raw, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText })
     }
+    if (url.pathname === "/package-date") return route.fulfill({
+      contentType: "text/javascript",
+      body: esbuild.buildSync({
+        entryPoints: ["date-fns-tz"], absWorkingDir: resolve(source, ".."),
+        bundle: true, write: false, platform: "browser", format: "esm",
+      }).outputFiles[0].text,
+    })
     if (url.pathname === "/sortablejs") return route.fulfill({
       contentType: "text/javascript",
       body: await readFile(resolve(source, "../node_modules/sortablejs/modular/sortable.esm.js"), "utf8"),
@@ -128,6 +138,7 @@ async function browser(page: Page, board: string, query = "", widget = false) {
         .replaceAll('"@meitheal/domain-tasks/status-values"', '"/package-task/status-values"')
         .replaceAll('"@meitheal/domain-tasks"', '"/package-task/browser-values"')
         .replaceAll('"@meitheal/domain-strategy"', '"/package-strategy/index"')
+        .replaceAll('"date-fns-tz"', '"/package-date"')
         .replaceAll('"sortablejs"', '"/sortablejs"')
         .replaceAll('"@tabler/core/js/src/bootstrap/modal"', '"/tabler/modal"')
         .replaceAll("import.meta.env", '{ DEV: false, PROD: true }')
