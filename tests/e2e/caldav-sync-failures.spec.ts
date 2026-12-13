@@ -35,6 +35,7 @@ type Database = ReturnType<typeof getPersistenceClient>
 type WebDAV = {
   calendars: string[]
   events: Record<string, string[]>
+  series?: string
   failures: Set<string>
   propfindStatus: number
   propfinds: number
@@ -77,7 +78,7 @@ const test = base.extend<{ environment: { db: Database; dav: WebDAV } }>({
         const name = request.url!.split("/")[1]!
         response
           .writeHead(dav.failures.has(name) ? 503 : 207)
-          .end(xml((dav.events[name] ?? []).map((uid) => event(uid, day)).join("")))
+          .end(xml((dav.events[name] ?? []).map((uid) => event(uid, day)).join("") + (name === "good" ? dav.series ?? "" : "")))
       } else response.writeHead(405).end()
     })
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
@@ -463,4 +464,29 @@ test("each Board sees only its selected collection and one pause leaves the othe
   expect((await getCalendarSyncStatus(await scope(home))).active).toBe(false)
   expect((await getCalendarSyncStatus(await scope(family))).active).toBe(true)
   expect(await syncCalDAVEvents(other.binding.id)).toMatchObject({ updated: 1 })
+})
+
+test("an explicit CalDAV series survives retry, an invalid neighbor and a window with one extra date", async ({
+  environment: { db, dav }
+}) => {
+  await ready()
+  const day = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10)
+  const date = day.replaceAll("-", "")
+  // Only the explicit date falls within the current sync window.
+  const good = event("rehearsal", "20010101").replace("END:VEVENT", `RDATE:${date}T100000Z,${date}T100000Z\r\nEND:VEVENT`)
+  const invalid = event("invalid", date).replace("END:VEVENT", "RDATE;VALUE=PERIOD:bad\r\nEND:VEVENT")
+  dav.series = good + invalid
+  const partial = await retry()
+  expect(partial.status).toBe(502)
+  expect(await partial.json()).toMatchObject({ partial: true, created: 1 })
+  const { rows } = await db.execute("SELECT id, title, start_date FROM tasks")
+  expect(rows).toEqual([expect.objectContaining({ title: "rehearsal", start_date: day + "T10:00:00Z" })])
+  const receipt = await db.execute("SELECT payload FROM calendar_confirmations WHERE provider_event_id = 'rehearsal'")
+  expect(JSON.parse(String(receipt.rows[0]?.payload))).toMatchObject({
+    series: true, rrule: null,
+    occurrences: [{ start: day + "T10:00:00Z", end: day + "T11:00:00Z" }]
+  })
+  dav.series = good
+  expect((await retry()).status).toBe(200)
+  expect((await db.execute("SELECT id, title, start_date FROM tasks")).rows).toEqual(rows)
 })

@@ -138,11 +138,16 @@ Home Assistant sends the date of each occurrence, so a difference there usually 
 - a weekday in a given month each year, such as the last Sunday in March;
 - an end date or a set number of repeats.
 
+A CalDAV calendar can also supply extra dates (`RDATE`), with or without a repeat rule. Meitheal counts each original start once. An extra date leaves the rule's repeat count unchanged. A supplied period can give that occurrence its own end time or duration. Exclusions (`EXDATE`) remove both scheduled and extra dates. A moved or cancelled occurrence uses its original start to select the occurrence to change. These rules also apply when a provider moves this and all future occurrences.
+
+A single extra date in the sync window still belongs to the original series. The Calendar can show the date even if the task has no repeat rule. Edit the series in the calendar app.
+
+If sync reports an incomplete import, check for an unrecognised time zone or invalid extra date in the source. Use a standard time zone such as `Europe/Dublin`. Split series with more than 500 explicit dates, more than 500 overrides or more than 500 occurrences in the import window. Meitheal skips the affected series and continues with the remaining events. After correction, choose **Sync now**.
+
 Known differences:
 
 - A monthly series on the 29th, 30th or 31st skips months that do not have that day, and a yearly series on 29 February skips common years. This matches CalDAV servers and most calendar apps. To land on the last day of every month, choose "last day of the month" in the calendar app.
-- Repeats more often than daily are not supported: Meitheal imports only the first occurrence, and only when it falls inside the sync window.
-- A repeat rule that uses an option Meitheal does not support, such as specific hours of the day (`BYHOUR`), is not expanded at all: Meitheal imports only the first occurrence, and only when it falls inside the sync window. If later occurrences are missing, check the rule in the calendar app for options like these.
+- For repeats more frequent than daily or unsupported options such as specific hours of the day (`BYHOUR`), Meitheal can import the original start and explicitly supplied extra dates in the sync window. If later occurrences are missing, check the repeat options in the calendar app.
 - Combined rules such as "Friday the 13th" repeat only when both the weekday and the date match.
 
 ### The drawer opens but tasks or events stay empty
