@@ -138,3 +138,9 @@ This file is the canonical design-engineering specification and `learn-taste` le
 **After** · Use the same short duration choices at sign-in and in Settings. Explain unlimited access next to the selector and identify the current deadline separately. Reload Settings with the new session after password confirmation.
 
 **Why** · People can see the duration on a phone, tell when the current session expires and use the new session immediately.
+
+### Confirm a browser timer in its sign-in context
+
+- **Before** A local password prompt can leave a person who came through Home Assistant or a passkey provider without a way to continue.
+- **After** Use the provider's own verification for provider sessions. For ingress and local operator access, show the selected pause interval and who can continue in a Tabler warning. Focus Cancel first.
+- **Why** A browser pause protects a draft while device locks and the sign-in authority control access.

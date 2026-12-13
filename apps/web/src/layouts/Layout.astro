@@ -986,6 +986,24 @@ Astro.response.headers.set("X-Content-Type-Options", "nosniff");
     <!-- Unified Toast & Growler Region (single root mount) -->
     <ToastRegion locale={locale} />
 
+    {!localAccount && workspaceScope && (behindIngress || canManageSystemSettings(Astro.request, Astro.locals)) && (
+      <dialog id="browser-pause" aria-labelledby="browser-pause-title" aria-describedby="browser-pause-message">
+        <h2 id="browser-pause-title">Meitheal paused</h2>
+        <p id="browser-pause-message">Your work is still here. Anyone using this browser can continue and restart the timer.</p>
+        <button type="button" class="btn btn-primary">Continue</button>
+      </dialog>
+    )}
+    <style is:inline>
+      #browser-pause {
+        width: min(26rem, calc(100% - 2rem));
+        padding: 1.5rem;
+        background: var(--bg-card);
+        color: var(--text-primary);
+        border-radius: var(--radius-md);
+      }
+      #browser-pause::backdrop { background: var(--bg-primary); animation: none; }
+    </style>
+
     <script>
       import "@lib/mobile-sidebar-controller"
     </script>
@@ -1002,8 +1020,10 @@ Astro.response.headers.set("X-Content-Type-Options", "nosniff");
     <script>
       import "@lib/task-api";
       import { bindBoardPage } from "@lib/boards-page"
+      import { bindBrowserPause } from "@lib/browser-pause"
       import { pageLifecycle } from "@lib/page-lifecycle"
       pageLifecycle.onPageLoad(signal => {
+        bindBrowserPause(signal)
         const root = document.querySelector<HTMLElement>("[data-board-scope-root]")
         if (root) bindBoardPage(signal, root)
         else if (!document.querySelector("[data-board-directory]")) {

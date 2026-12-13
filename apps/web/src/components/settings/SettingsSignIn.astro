@@ -1,11 +1,12 @@
 ---
-import { listLocalAccounts, listLocalIdentities, localProvider } from "@domains/auth"
+import { listLocalAccounts, listLocalIdentities, localProvider, providerOnly } from "@domains/auth"
 import { getPersistenceClient, IdentityRepository } from "@domains/tasks"
 import BrowserDuration from "../auth/BrowserDuration.astro"
 import SettingsPanelCard from "./SettingsPanelCard.astro"
 
 const account = Astro.locals.localAccount!
 const provider = localProvider()
+const external = providerOnly() || !account.hasPassword
 const linked = provider && (await listLocalIdentities(getPersistenceClient(), account.id, account.sessionId))
   .some(entry => entry.issuer === provider.issuer && !entry.suspended)
 const people = account.isAdmin ? await listLocalAccounts(getPersistenceClient(), account.id, account.sessionId) : []
@@ -14,15 +15,27 @@ const assignees = account.isAdmin ? (await new IdentityRepository(getPersistence
 ---
 <div class="account-settings">
   <SettingsPanelCard id="sign-in" title="Sign-in & security" subtitle={account.displayName + " · @" + account.handle} icon="shield-check" collapsible={false}>
-    <form method="post" data-session-form="duration">
+    <form method="post" data-session-form={linked ? "provider-duration" : "duration"}>
       <BrowserDuration current={account.duration} />
       {account.expiresAt !== null && <p class="settings-hint--sm">
         Current session ends by <time datetime={new Date(account.expiresAt).toISOString()}>{new Date(account.expiresAt).toUTCString()}</time>.
       </p>}
-      <label><span class="form-label">Confirm your password to change the session</span>
+      {linked && provider ? <>
+        <p class="settings-hint--sm">Verify with {provider.label}. It may accept a recent sign-in or ask for a password or passkey. Only this browser changes.</p>
+        <button class="btn-primary" formnovalidate>Continue with {provider.label}</button>
+        {!external && <details>
+          <summary>Use my Meitheal password instead</summary>
+          <label><span class="form-label">Current password</span>
+            <input type="password" name="password" class="form-input" autocomplete="current-password" />
+          </label>
+          <button class="btn-secondary" value="duration">Update session</button>
+        </details>}
+      </> : external ? <p role="alert">Your provider is unavailable. Contact the host to recover access.</p> : <>
+      <label><span class="form-label">Current password</span>
         <input type="password" name="password" class="form-input" required autocomplete="current-password" />
       </label>
       <button class="btn-primary">Update session</button>
+      </>}
       <p role="status"></p>
     </form>
     <form method="post" data-session-form="logout">
@@ -36,15 +49,15 @@ const assignees = account.isAdmin ? (await new IdentityRepository(getPersistence
     {provider && <div class="provider">
       <h3>{provider.label} · {new URL(provider.issuer).host}</h3>
       {Astro.url.searchParams.has("provider") && <p role="alert">Could not verify the provider account. Try again.</p>}
-      <form method="post" data-session-form={linked ? "unlink" : "link"}>
+      {external ? <p>Manage your sign-in method with {provider.label}.</p> : <form method="post" data-session-form={linked ? "unlink" : "link"}>
         <label><span class="form-label">Confirm your Meitheal password</span>
           <input type="password" name="password" required autocomplete="current-password" class="form-input" />
         </label>
         <button class="btn-secondary">{linked ? "Unlink account" : "Link account"}</button>
         <p role="status"></p>
-      </form>
+      </form>}
     </div>}
-    <details>
+    {!external && <details>
       <summary>Change password</summary>
       <form method="post" data-session-form="password">
         <label><span class="form-label">Current password</span>
@@ -56,16 +69,16 @@ const assignees = account.isAdmin ? (await new IdentityRepository(getPersistence
         <button class="btn-primary">Change password and sign out everywhere</button>
         <p role="status"></p>
       </form>
-    </details>
+    </details>}
   </SettingsPanelCard>
   {account.isAdmin && <SettingsPanelCard id="people" title="Local accounts" subtitle="Invite people individually. Share Boards separately." icon="users">
     <form method="post" data-session-form="invite">
       <label><span class="form-label">New handle</span>
         <input class="form-input" name="handle" required autocomplete="off" placeholder="@alex" maxlength="33" autocapitalize="off" spellcheck="false" />
       </label>
-      <label><span class="form-label">Your administrator password</span>
+      {!external && <label><span class="form-label">Your administrator password</span>
         <input class="form-input" type="password" name="password" required autocomplete="current-password" />
-      </label>
+      </label>}
       <button class="btn-primary">Create invitation code</button>
       <p role="status"></p>
     </form>
@@ -84,19 +97,21 @@ const assignees = account.isAdmin ? (await new IdentityRepository(getPersistence
               </select>
             </label>
             <p class="settings-hint--sm">Link one person to their work history. This does not grant Board access or reassign tasks.</p>
-            <label><span class="form-label">Your administrator password</span>
+            {!external && <label><span class="form-label">Your administrator password</span>
               <input class="form-input" type="password" name="password" required autocomplete="current-password" />
-            </label>
+            </label>}
             <button class="btn-secondary">Save assignee</button>
             <p role="status"></p>
           </form>}
         {assignees.length === 0 && <p class="settings-hint--sm">Add a custom user in People &amp; assignment to link this account to a task assignee.</p>}
         {person.id !== account.id && <form method="post" data-session-form="manage">
           <input type="hidden" name="target" value={person.id} />
-          <label><span class="form-label">Your administrator password</span>
+          {!external && <label><span class="form-label">Your administrator password</span>
             <input class="form-input" type="password" name="password" required autocomplete="current-password" />
-          </label>
-          {!person.disabled && <p class="settings-hint--sm">Resetting a password or disabling access signs this person out everywhere.</p>}
+          </label>}
+          <p class="settings-hint--sm">{person.disabled
+            ? provider && "After you enable this account, issue a reset code to restore provider sign-in."
+            : "Resetting or disabling access signs this person out everywhere."}</p>
           <div class="session-actions">
             {!person.disabled && <button class="btn-secondary" value="reset">Issue reset code</button>}
             <button class="btn-secondary" value={person.disabled ? "enable" : "disable"}>{person.disabled ? "Enable account" : "Disable account"}</button>

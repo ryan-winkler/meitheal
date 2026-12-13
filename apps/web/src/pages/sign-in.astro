@@ -1,9 +1,10 @@
 ---
-import { localProvider } from "@domains/auth"
+import { localProvider, providerOnly } from "@domains/auth"
 import BrowserDuration from "../components/auth/BrowserDuration.astro"
 import "../styles/global.css"
 if (Astro.locals.localAccount) return new Response(null, { status: 303, headers: { location: "/boards" } })
 const provider = localProvider()
+const external = providerOnly()
 const redeem = Astro.url.searchParams.get("use") === "code"
 ---
 <!doctype html>
@@ -19,12 +20,13 @@ const redeem = Astro.url.searchParams.get("use") === "code"
     <main>
       <img src="/logo.svg" alt="Meitheal" width="44" height="44" />
       <h1>{redeem ? "Use a one-time code" : "Sign in to Meitheal"}</h1>
-      {Astro.url.searchParams.has("provider") && <p role="alert">Could not verify a linked account. Sign in with your password.</p>}
+      {Astro.url.searchParams.has("provider") && <p role="alert">Could not verify a linked account. Check your sign-in method and try again.</p>}
       {redeem && <p>Use the handle and code from your administrator. Codes expire in 15 minutes.</p>}
-      <form method="post" data-session-form={redeem ? "redeem" : "login"}>
+      {external && !provider ? <p role="alert">Sign-in is unavailable. Ask your host to check the provider settings.</p> :
+      <form method="post" data-session-form={redeem ? "redeem" : external ? "oidc" : "login"}>
         <label>
-          <span class="form-label">Handle</span>
-          <input class="form-input" name="handle" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="@alex" required maxlength="33" />
+          <span class="form-label">Handle{external && !redeem ? " (for automatic sign-in)" : ""}</span>
+          <input class="form-input" name="handle" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="@alex" required={!external || redeem} maxlength="33" />
         </label>
         {redeem && <>
           <label><span class="form-label">One-time code</span>
@@ -34,19 +36,20 @@ const redeem = Astro.url.searchParams.get("use") === "code"
             <input name="displayName" class="form-input" autocomplete="name" required maxlength="64" />
           </label>
         </>}
-        <label>
+        {!external && <label>
           <span class="form-label">{redeem ? "New password · at least 15 characters" : "Password"}</span>
           <input class="form-input" type="password" name="password" autocomplete={redeem ? "new-password" : "current-password"} required minlength={redeem ? 15 : undefined} />
-        </label>
+        </label>}
         <BrowserDuration />
         <p role="status" aria-live="polite"></p>
-        <button type="submit" class="btn-primary">{redeem ? "Set password and sign in" : "Sign in"}</button>
+        {external ? <button type="submit" class="btn-primary">Continue with {provider?.label}</button> :
+          <button type="submit" class="btn-primary">{redeem ? "Set password and sign in" : "Sign in"}</button>}
         {!redeem && provider && <>
-          <button type="submit" class="btn-secondary" value="oidc" formnovalidate>Continue with {provider.label}</button>
+          {!external && <button type="submit" class="btn-secondary" value="oidc" formnovalidate>Continue with {provider.label}</button>}
           <label class="auto-choice"><input type="checkbox" name="automatic" /> Use an active provider session for my handle</label>
         </>}
-      </form>
-      <a href={redeem ? "/sign-in" : "/sign-in?use=code"}>{redeem ? "Use my password" : "Use a setup, invitation or reset code"}</a>
+      </form>}
+      <a href={redeem ? "/sign-in" : "/sign-in?use=code"}>{redeem ? (external ? "Back to sign in" : "Use my password") : "Use a setup, invitation or reset code"}</a>
     </main>
     <script>
       import { bindSessionForms } from "@lib/session-forms"

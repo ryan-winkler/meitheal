@@ -671,7 +671,11 @@ async function handleRequest({ request, locals, routePattern }: Parameters<Middl
 
   if (standalone) {
     response.headers.set("cache-control", "private, no-store")
-    if (locals.localAccount && !sessionRoute && !await isLocalSessionActive(getPersistenceClient(), locals.localAccount)) {
+    // A successful duration change atomically replaces the old browser ID.
+    // The empty redirect carries the replacement cookie. The next GET checks it.
+    const rotated = routePattern === "/auth/oidc/callback" && response.status === 303 &&
+      response.headers.get("location") === "/settings#sign-in"
+    if (locals.localAccount && !sessionRoute && !rotated && !await isLocalSessionActive(getPersistenceClient(), locals.localAccount)) {
       return browserProblem(401, "Sign in again.")
     }
     if (renewCookie && !response.headers.has("set-cookie") && !sessionRoute && !isApiRoute) {

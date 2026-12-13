@@ -6,6 +6,7 @@ import {
 } from "../../../scripts/local-account-codes.mjs"
 import { adoptOperatorReactions, canDisableBoardOwner, enrollOperatorBoards } from "../../../scripts/local-board-enrollment.mjs"
 import { commentOwnerKey } from "../../lib/comment-owner"
+import { attachIdentity, type LocalIdentity } from "./local-identities"
 import { isLocalSessionActive } from "./browser-sessions"
 
 export { LocalAccountError }
@@ -107,9 +108,7 @@ export async function issueLocalReset(db: Client, adminId: string, targetId: str
   })
 }
 
-export async function redeemLocalCode(
-  db: Client, code: string, handle: string, displayName: string, password: string,
-): Promise<VerifiedAccount> {
+export async function checkEnrollmentCode(db: Client, code: string, handle: string) {
   const name = localHandle(handle)
   if (typeof code !== "string" || !/^[\w-]{32}$/.test(code)) throw new LocalAccountError("invalid_code")
   const args = [codeDigest(code), name]
@@ -118,11 +117,27 @@ export async function redeemLocalCode(
     args: [...args, Date.now()],
   })
   if (!found.rows.length) throw new LocalAccountError("invalid_code")
-  const passwordHash = await hash(password)
+  return { digest: args[0]!, handle: name }
+}
+
+export type Enrollment = { digest: string, handle: string, displayName: string }
+
+export async function redeemLocalCode(db: Client, code: string, handle: string, displayName: string, password: string) {
+  const grant = await checkEnrollmentCode(db, code, handle)
+  return redeem(db, { ...grant, displayName }, await hash(password))
+}
+
+export function redeemProviderCode(db: Client, grant: Enrollment, identity: LocalIdentity) {
+  // A non-password marker distinguishes an enabled provider account from locked recovery (NULL).
+  return redeem(db, grant, "oidc-only", identity)
+}
+
+async function redeem(db: Client, { digest, handle: name, displayName }: Enrollment, passwordHash: string,
+  identity?: LocalIdentity): Promise<VerifiedAccount> {
   return accountWrite(db, async tx => {
     const { rows: [grant] } = await tx.execute({
       sql: "DELETE FROM local_codes WHERE code_hash = ? AND handle = ? AND expires_at > ? RETURNING purpose",
-      args: [...args, Date.now()],
+      args: [digest, name, Date.now()],
     })
     if (!grant) throw new LocalAccountError("invalid_code")
     if (grant.purpose === "setup" || grant.purpose === "invite") {
@@ -143,6 +158,10 @@ export async function redeemLocalCode(
       if (!result.rowsAffected) throw new LocalAccountError("invalid_code")
     }
     const { rows: [saved] } = await tx.execute({ sql: "SELECT * FROM local_accounts WHERE handle = ?", args: [name] })
+    if (identity) {
+      await attachIdentity(tx, String(saved.id), identity)
+      await recordAccountEvent(tx, "identity_linked", String(saved.id), name)
+    }
     await recordAccountEvent(tx, String(grant.purpose), String(saved.id), name)
     return { ...account(saved), authVersion: Number(saved.auth_version) }
   })

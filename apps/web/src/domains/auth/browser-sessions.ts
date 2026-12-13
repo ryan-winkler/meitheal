@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto"
 import type { Client } from "@libsql/client"
 import { accountWrite, recordAccountEvent } from "../../../scripts/local-account-codes.mjs"
+import { providerOnly } from "../../../scripts/installation-mode.mjs"
 import type { LocalAccount } from "./local-accounts"
 
 const day = 86_400_000
@@ -15,6 +16,7 @@ export const sessionDurations = [
 ] as const
 export type SessionDuration = typeof sessionDurations[number][0]
 export type BrowserAccount = LocalAccount & {
+  hasPassword: boolean
   installationId: string
   sessionId: string
   duration: SessionDuration
@@ -27,8 +29,10 @@ export function validDuration(value: unknown): value is SessionDuration {
   return sessionDurations.some(([duration]) => duration === value)
 }
 
+export { providerOnly }
+
 function credentialHash(secret: string): string {
-  return createHash("sha256").update(secret).digest("hex")
+  return createHash("sha256").update(providerOnly() ? "provider:" + secret : secret).digest("hex")
 }
 
 export function browserSessionAttributes(account: BrowserAccount | undefined) {
@@ -73,7 +77,7 @@ export async function isLocalSessionActive(db: Reader, account: Pick<BrowserAcco
 export async function readBrowserSession(db: Reader, secret: string | undefined, now = Date.now(), allowRenewal = true) {
   if (!secret || !/^[\w-]{43}$/.test(secret)) return null
   const { rows } = await db.execute({
-    sql: `SELECT a.id, a.handle, a.display_name, a.is_admin, s.id AS session_id, s.duration,
+    sql: `SELECT a.id, a.handle, a.display_name, a.is_admin, a.password_hash != 'oidc-only' AS has_password, s.id AS session_id, s.duration,
       s.expires_at, s.renewed_at, (SELECT installation_id FROM auth_installation WHERE singleton = 1) AS installation_id
       ${liveSession} AND s.token_hash = ?`,
     args: [now, credentialHash(secret)],
@@ -81,7 +85,7 @@ export async function readBrowserSession(db: Reader, secret: string | undefined,
   const row = rows[0]
   if (!row || typeof row.installation_id !== "string" || !validDuration(row.duration) || (row.duration === "unlimited") !== (row.expires_at === null)) return null
   const account: BrowserAccount = {
-    installationId: row.installation_id, id: String(row.id), handle: String(row.handle), displayName: String(row.display_name),
+    hasPassword: row.has_password === 1, installationId: row.installation_id, id: String(row.id), handle: String(row.handle), displayName: String(row.display_name),
     isAdmin: row.is_admin === 1, sessionId: String(row.session_id), duration: row.duration,
     expiresAt: row.expires_at === null ? null : Number(row.expires_at),
   }
@@ -112,7 +116,10 @@ export async function issueBrowserSession(db: Client, person: LocalAccount & { a
       if (newer.rows.length) return null
     }
     if (previous) {
-      const removed = await tx.execute({ sql: "DELETE FROM local_sessions WHERE id = ? AND account_id = ?", args: [previous, person.id] })
+      const removed = await tx.execute({
+        sql: "DELETE FROM local_sessions WHERE id = ? AND account_id = ? AND (expires_at IS NULL OR expires_at > ?)",
+        args: [previous, person.id, Date.now()],
+      })
       if (!removed.rowsAffected) return null
     }
     const result = await tx.execute({

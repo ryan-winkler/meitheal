@@ -22,7 +22,7 @@ export function bindSessionForms(signal: AbortSignal) {
       if (form.getAttribute("aria-busy") === "true") return
       form.setAttribute("aria-busy", "true")
       const fields = Object.fromEntries(new FormData(form))
-      if (action === "oidc") delete fields.password
+      if (action === "oidc" || action === "provider-duration") delete fields.password
       if (button) button.disabled = true
       message.textContent = "Please wait…"
       try {
@@ -46,10 +46,17 @@ export function bindSessionForms(signal: AbortSignal) {
         }
         if (result.code) {
           form.reset()
+          if (action === "confirm-manage") {
+            for (const control of form.querySelectorAll("button")) control.hidden = true
+          }
           message.textContent = "Share this code privately within 15 minutes. " + result.code
           return
         }
-        if (result.signedOut || action === "login" || action === "redeem" || action === "duration") {
+        if (action === "confirm-manage") {
+          location.replace("/settings#people")
+          return
+        }
+        if (result.signedOut || action === "confirm-enroll" || action === "login" || action === "redeem" || action === "duration") {
           try { localStorage.setItem("meitheal:browser-change", crypto.randomUUID()) } catch { /* A session check also runs on focus. */ }
           if (action === "duration") location.reload()
           else if (result.signedOut) location.replace("/sign-in")

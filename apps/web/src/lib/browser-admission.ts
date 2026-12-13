@@ -1,4 +1,4 @@
-import { requestSignIn, prepareProvider, browserCredential, readBrowserSession, type BrowserAccount } from "@domains/auth"
+import { LocalAccountError, requestSignIn, prepareProvider, browserCredential, readBrowserSession, type BrowserAccount } from "@domains/auth"
 import { getPersistenceClient } from "@domains/tasks"
 import { getIngressTransport } from "../../scripts/ingress-transport.mjs"
 import { standaloneOrigin } from "../../scripts/installation-mode.mjs"
@@ -30,12 +30,19 @@ export async function admitBrowser(request: Request, path: string, route: string
   }
   const write = !["GET", "HEAD"].includes(request.method)
   if (write && request.headers.get("origin") !== origin) return browserProblem(403, "Open Meitheal at its configured address.")
-  await prepareProvider(getPersistenceClient())
+  try {
+    await prepareProvider(getPersistenceClient())
+  } catch (error) {
+    if (error instanceof LocalAccountError && error.code === "provider_missing") {
+      return browserProblem(503, "Provider sign-in is unavailable. Ask the host to restore the provider settings.")
+    }
+    throw error
+  }
   const active = await readBrowserSession(getPersistenceClient(), credential, Date.now(), !route.startsWith("/api/"))
   const expected = request.headers.get("x-meitheal-browser")
   if (expected !== null && expected !== active?.account.sessionId) return browserProblem(401, "The browser session changed.")
   if (active && write && !expected) return browserProblem(403, "Reload this page before making changes.")
-  if (route === "/auth/oidc/callback" && path === route && request.method === "GET") return active ? { account: active.account } : {}
+  if ((route === "/auth/oidc/callback" || route === "/auth/oidc/confirm") && path === route && request.method === "GET") return active ? { account: active.account } : {}
   if (!active) {
     if ((route === "/sign-in" && path === route && !write) || (sessionRoute && path === route && request.method === "POST")) return {}
     if (write || path.startsWith("/api/") || !request.headers.get("accept")?.includes("text/html")) {

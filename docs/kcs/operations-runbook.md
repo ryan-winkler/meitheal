@@ -79,6 +79,10 @@ Check that `/api/health` reports both `status=ok` and `db_integrity=ok`. If the 
 
 Check [local setup and recovery](local-accounts.md) and [browser sessions](browser-sessions.md) on a disposable volume. Use an owner and an invited person in separate browsers. Verify that only an explicit grant reveals a private Board. Select 365 days, then change to unlimited and sign out everywhere. Verify stale writes fail, including in another tab. Restart with the same volume and origin. Renew a revoked session only through a new sign-in. If the origin or installation does not match, correct the service configuration before retrying.
 
+On an HTTPS test installation, configure the issuer before setup. Verify that enrolment, invitation and session changes use the provider and show no local password fields. Check the same issuer and subject after callback. Test a different account and a cancelled attempt. Confirm neither can change duration. Remove the provider configuration and check that access stays closed. Restore it. Use explicit mixed mode to stage an upgrade from passwords. Switch back and verify the previous cookies and invitation codes stay invalid.
+
+In local operator mode and HA ingress, change **Pause Meitheal after**. Check Cancel, confirmation, reload and Continue with an unsaved draft. Verify that the warning explains who controls access.
+
 In the HA App, verify the existing ingress URL, Board membership and Companion entry. Direct sign-in routes must stay unavailable there. Check the no-credential startup separately from the isolated operator smoke test.
 
 Use the direct scoped agent connection for MCP tool calls. The HA ingress session includes a human principal that the internal tool transport cannot carry. Meitheal refuses execution there. Keep browser cookies off direct agent requests.

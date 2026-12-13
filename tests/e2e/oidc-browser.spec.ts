@@ -22,7 +22,9 @@ const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString("b
 // This spec launches a separate origin. Keep the browser's real Origin header.
 test.use({ extraHTTPHeaders: {} })
 
-test("a proven OIDC identity can use a separate browser session until the owner unlinks it", async ({ browser }) => {
+for (const external of [false, true]) {
+test(external ? "provider-only setup, session changes and administration require the original identity" :
+  "a proven OIDC identity can use a separate browser session until the owner unlinks it", async ({ browser }) => {
   const root = await mkdtemp(join(tmpdir(), "meitheal-provider-"))
   const cert = join(root, "ca.pem")
   const key = join(root, "key.pem")
@@ -106,7 +108,7 @@ test("a proven OIDC identity can use a separate browser session until the owner 
   try {
     const local = await standaloneHousehold({
       MEITHEAL_ORIGIN: origin, MEITHEAL_OIDC_ISSUER: issuer, MEITHEAL_OIDC_CLIENT_ID: client,
-      MEITHEAL_OIDC_CLIENT_SECRET: secret, NODE_EXTRA_CA_CERTS: cert,
+      MEITHEAL_OIDC_CLIENT_SECRET: secret, NODE_EXTRA_CA_CERTS: cert, ...(external ? {} : { MEITHEAL_OIDC_ONLY: "false" }),
     })
     directory = local.folder
     port = Number(new URL(local.origin).port)
@@ -118,6 +120,42 @@ test("a proven OIDC identity can use a separate browser session until the owner 
     await setup.locator("[name=handle]").fill("alex")
     await setup.locator("[name=code]").fill(local.code)
     await setup.locator("[name=displayName]").fill("Alex")
+    if (external) {
+      await expect(setup.locator("[type=password]")).toHaveCount(0)
+      const passwordLogin = await page.request.post(origin + "/api/auth/session", {
+        headers: { origin }, data: { action: "login", handle: "alex", password: local.password, duration: "365" },
+      })
+      expect(passwordLogin.status()).toBe(403)
+      await setup.locator("button[type=submit]").click()
+      await expect(page).toHaveURL(origin + "/auth/oidc/confirm")
+      expect((await page.request.get(origin + "/api/boards")).status()).toBe(401)
+      await page.getByRole("button", { name: "Confirm account" }).click()
+      await expect(page).toHaveURL(origin + "/boards")
+      await page.goto(origin + "/settings#sign-in")
+      await expect(page.locator("#sign-in input[type=password], #people input[type=password]")).toHaveCount(0)
+      const form = page.locator("form[data-session-form=provider-duration]")
+      const session = () => page.locator("html").getAttribute("data-browser-session")
+      const original = await session()
+      wrongClaim = "sub"
+      await form.locator("select").selectOption("unlimited")
+      await form.locator("button").click()
+      await expect(page).toHaveURL(origin + "/settings?provider=failed#sign-in")
+      expect(await session()).toBe(original)
+      wrongClaim = ""
+      await form.locator("select").selectOption("365")
+      await form.locator("button").click()
+      await expect(page).toHaveURL(origin + "/settings#sign-in")
+      await expect(form.locator("select")).toHaveValue("365")
+      expect(await session()).not.toBe(original)
+      const invite = page.locator("form[data-session-form=invite]")
+      await invite.locator("[name=handle]").fill("sam")
+      await invite.locator("button").click()
+      await expect(page.getByRole("heading", { name: "Invite @sam?" })).toBeVisible()
+      await page.getByRole("button", { name: "Confirm change" }).click()
+      await expect(page.getByRole("status")).toContainText("Share this code")
+      expect(prompts).toEqual(["login", "login", "login", "login"])
+      return
+    }
     await setup.locator("[name=password]").fill(local.password)
     await setup.locator("button[type=submit]").click()
     await expect(page).toHaveURL(origin + "/boards")
@@ -162,6 +200,13 @@ test("a proven OIDC identity can use a separate browser session until the owner 
     await expect(page).toHaveURL(origin + "/boards")
     const session = (await context.cookies()).find(c => c.name === "__Host-meitheal")
     expect(session?.expires).toBeGreaterThan(Date.now() / 1000 + 364 * 86400)
+    await page.goto(origin + "/settings#sign-in")
+    const fallback = page.locator("form[data-session-form=provider-duration]")
+    await fallback.locator("summary").click()
+    await fallback.locator("select").selectOption("7")
+    await fallback.locator("[name=password]").fill(local.password)
+    await Promise.all([page.waitForEvent("load"), fallback.getByText("Update session").click()])
+    await expect(fallback.locator("select")).toHaveValue("7")
     await manage("unlink")
     await expect(page).toHaveURL(origin + "/auth/oidc/confirm")
     await page.getByRole("button", { name: "Confirm unlink" }).click()
@@ -186,3 +231,4 @@ test("a proven OIDC identity can use a separate browser session until the owner 
     await rm(root, { recursive: true, force: true })
   }
 })
+}

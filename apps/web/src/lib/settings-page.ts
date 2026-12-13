@@ -2,6 +2,7 @@ import { requestNotificationPermission, showTaskNotification } from "@domains/of
 import { isPwaSupported } from "@domains/offline/sw-register"
 import { initTaskDetailLayoutEditor } from "@lib/task-detail-layout-controller"
 import { pageLifecycle } from "@lib/page-lifecycle"
+import { openTablerModal } from "@lib/tabler-modal"
 import { initSettingsController } from "@lib/settings-controller"
 import { initSettingsShell } from "@lib/settings-shell-controller"
 import { initSettingsLabels } from "@lib/settings-labels-controller"
@@ -50,6 +51,24 @@ function initPwaNotificationTest(): void {
 }
 
 
+function initBrowserPauseSettings(): void {
+  const select = document.querySelector<HTMLSelectElement>("#browser-pause-duration")
+  const save = document.getElementById("browser-pause-save")
+  const modal = document.getElementById("browser-pause-confirm")
+  const choice = document.getElementById("browser-pause-choice")
+  const apply = document.getElementById("browser-pause-apply")
+  if (!select || !save || !modal || !choice || !apply) return
+  const surface = modal.closest(".tabler-surface")
+  if (surface) document.body.append(surface)
+  pageLifecycle.on(save, "click", () => {
+    apply.dataset.duration = select.value
+    choice.textContent = select.value === "unlimited"
+      ? "Unlimited turns off scheduled pauses."
+      : "Pause Meitheal after " + select.selectedOptions[0]?.textContent + "."
+    void openTablerModal(modal, save)
+  })
+}
+
 function bootSettingsPage(): void {
   const shell = document.getElementById("settings-shell")
   if (!shell) return
@@ -57,6 +76,7 @@ function bootSettingsPage(): void {
 
   shell.dataset.settingsBooted = "true"
 
+  initBrowserPauseSettings()
   if (document.querySelector("[data-session-form]")) {
     const signal = pageLifecycle.signal
     void import("./session-forms").then(({ bindSessionForms }) => bindSessionForms(signal))

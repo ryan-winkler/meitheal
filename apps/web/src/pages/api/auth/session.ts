@@ -1,6 +1,7 @@
 import type { APIRoute } from "astro"
 import {
-  takeDestination, beginOpenId, clearPendingIdentity, confirmOpenId, browserCookie, changeLocalPassword, endBrowserSessions, isLocalSessionActive, issueBrowserSession,
+  type AdminCommand, type BrowserAccount, providerOnly, listLocalAccounts,
+  checkEnrollmentCode, confirmEnrollment, takeAdminCommand, takeDestination, beginOpenId, clearPendingIdentity, confirmOpenId, browserCookie, changeLocalPassword, endBrowserSessions, isLocalSessionActive, issueBrowserSession,
   issueLocalInvite, issueLocalReset, LocalAccountError, redeemLocalCode,
   setLocalAccountDisabled, setLocalAssignee, validDuration, verifyLocalPassword,
 } from "@domains/auth"
@@ -22,6 +23,25 @@ const messages: Record<string, string> = {
   busy: "Please wait a moment and try again.",
 }
 
+const expired = () => browserProblem(409, "This confirmation expired. Start again.")
+const unavailable = () => browserProblem(503, "Could not connect to your sign-in provider. Try again later.")
+
+async function administer(account: BrowserAccount, op: AdminCommand) {
+  const db = getPersistenceClient()
+  const { action, target, handle, previous, assignee } = op
+  if (action === "assignee" && typeof previous === "string" && typeof assignee === "string") {
+    await setLocalAssignee(db, account.id, account.sessionId, target, previous, assignee)
+    return Response.json({ ok: true })
+  }
+  if (action === "invite") return Response.json(await issueLocalInvite(db, account.id, handle, account.sessionId))
+  if (action === "reset") return Response.json(await issueLocalReset(db, account.id, target, account.sessionId))
+  if (action === "disable" || action === "enable") {
+    await setLocalAccountDisabled(db, account.id, target, action === "disable", account.sessionId)
+    return Response.json({ ok: true })
+  }
+  return browserProblem(400, "Check the form.")
+}
+
 export const GET: APIRoute = ({ locals }) =>
   locals.localAccount ? Response.json({ ok: true }) : browserProblem(401, "Sign in again.")
 
@@ -38,11 +58,36 @@ export const POST: APIRoute = async ({ request, locals }) => {
   const { action, duration, handle = "", password = "", target = "" } = input as Record<string, string>
   const secure = standaloneOrigin().startsWith("https:")
   const db = getPersistenceClient()
+  const external = providerOnly() || account?.hasPassword === false
   const end = () => clearPendingIdentity(request,
     Response.json({ ok: true, signedOut: true }, { headers: { "set-cookie": browserCookie(secure) } }))
   if (account && (action === "logout" || action === "logout-all" || action === "logout-others")) {
     if (!await endBrowserSessions(db, account, action)) return browserProblem(401, "Sign in again.")
     return action === "logout-others" ? Response.json({ ok: true }) : end()
+  }
+  if (external && !account && action === "confirm-enroll") {
+    let cookie
+    try {
+      cookie = await confirmEnrollment(db, request, input.confirmation)
+    } catch (error) {
+      if (!(error instanceof LocalAccountError)) throw error
+      if (error.code === "identity_conflict") {
+        return browserProblem(409, "This sign-in cannot be linked. Use the original provider account or ask your host to replace a lost sign-in.")
+      }
+      return browserProblem(400, messages[error.code] ?? "Check your code and start again.")
+    }
+    if (!cookie) return expired()
+    return clearPendingIdentity(request, Response.json({ ok: true, destination: takeDestination(request) },
+      { headers: { "set-cookie": cookie } }))
+  }
+  if (external && !account && action === "cancel-enroll") {
+    return clearPendingIdentity(request, Response.json({ signedOut: true }))
+  }
+  if (account && action === "provider-duration" && validDuration(duration)) {
+    return await beginOpenId(db, { action, sessionId: account.sessionId, duration }).catch(() => null) ?? unavailable()
+  }
+  if (external && ["login", "duration", "password", "link", "unlink", "confirm-link", "confirm-unlink"].includes(action)) {
+    return browserProblem(403, "Use your sign-in provider.")
   }
   if (account && (action === "confirm-link" || action === "confirm-unlink" || action === "cancel-link")) {
     if (!await confirmOpenId(db, request, account, action, input.confirmation).catch(() => false)) return browserProblem(409, "This confirmation expired or is unavailable. Restart from Settings.")
@@ -52,7 +97,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
     const expected = input.automatic === "on" ? handle.trim().toLowerCase().replace(/^@/, "") : ""
     if (input.automatic === "on" && !expected) return browserProblem(400, "Enter your handle for automatic sign-in.")
     return await beginOpenId(db, { action, duration, ...(expected ? { expected } : {}) }).catch(() => null) ??
-      browserProblem(503, "Provider unavailable. Use your Meitheal password.")
+      (external ? unavailable() : browserProblem(503, "Provider unavailable. Use your Meitheal password."))
   }
   if (!account && action !== "login" && action !== "redeem") return browserProblem(401, "Sign in again.")
   if (account && (action === "login" || action === "redeem")) return browserProblem(409, "Sign out before switching accounts.")
@@ -65,6 +110,30 @@ export const POST: APIRoute = async ({ request, locals }) => {
   bucket.count++
   failures.set(key, bucket)
   try {
+    if (external && !account && action === "redeem" && validDuration(duration)) {
+      const grant = await checkEnrollmentCode(db, input.code ?? "", handle)
+      return await beginOpenId(db, { action: "enroll", duration, grant: { ...grant, displayName: input.displayName ?? "" } })
+        .catch(() => null) ?? unavailable()
+    }
+    const admin = account?.isAdmin && (action === "invite" || action === "reset" || action === "enable" ||
+      action === "disable" || action === "assignee")
+    if (external && account) {
+      if (!account.isAdmin) return browserProblem(403, "Administrator access required.")
+      if (action === "confirm-manage") {
+        const op = takeAdminCommand(request, input.confirmation, account)
+        if (!op) return expired()
+        failures.delete(key)
+        return clearPendingIdentity(request, await administer(account, op))
+      }
+      if (!admin) return browserProblem(400, "Check the form.")
+      const person = action === "invite" ? handle.trim().replace(/^@/, "") :
+        (await listLocalAccounts(db, account.id, account.sessionId)).find(p => p.id === target)?.handle
+      if (!person) return browserProblem(400, "Check the handle.")
+      const operation: AdminCommand = { action, target, handle, previous: input.previous, assignee: input.assignee }
+      const verb = { invite: "Invite", enable: "Enable", disable: "Disable", reset: "Reset access for", assignee: "Update assignment for" }[action]
+      return await beginOpenId(db, { action: "manage", operation, sessionId: account.sessionId, title: verb + " @" + person + "?" })
+        .catch(() => null) ?? unavailable()
+    }
     if (account && action === "password") {
       await changeLocalPassword(db, account.id, password, input.newPassword ?? "", account.sessionId)
       failures.delete(key)
@@ -85,17 +154,8 @@ export const POST: APIRoute = async ({ request, locals }) => {
         browserProblem(503, "Check the provider configuration and try again.")
     }
     if (!account?.isAdmin || !await isLocalSessionActive(db, account)) return browserProblem(403, "Administrator access required.")
-    if (action === "assignee" && typeof input.previous === "string" && typeof input.assignee === "string") {
-      await setLocalAssignee(db, account.id, account.sessionId, target, input.previous, input.assignee)
-      return Response.json({ ok: true })
-    }
-    if (action === "invite") return Response.json(await issueLocalInvite(db, account.id, handle, account.sessionId))
-    if (action === "reset") return Response.json(await issueLocalReset(db, account.id, target, account.sessionId))
-    if (action === "disable" || action === "enable") {
-      await setLocalAccountDisabled(db, account.id, target, action === "disable", account.sessionId)
-      return Response.json({ ok: true })
-    }
-    return browserProblem(400, "Check the form.")
+    if (!admin) return browserProblem(400, "Check the form.")
+    return await administer(account, { action, target, handle, previous: input.previous, assignee: input.assignee })
   } catch (error) {
     if (!(error instanceof LocalAccountError)) throw error
     return browserProblem(400, messages[error.code] ?? "That change is unavailable. Check your access and try again.")

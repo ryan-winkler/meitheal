@@ -1,14 +1,21 @@
 import { randomBytes } from "node:crypto"
 import type { Client } from "@libsql/client"
 import * as oidc from "openid-client"
-import { standaloneOrigin } from "../../../scripts/installation-mode.mjs"
+import { configuredProvider, standaloneOrigin } from "../../../scripts/installation-mode.mjs"
 import { takeDestination } from "./sign-in-destination"
 import { browserCookie, issueBrowserSession, type BrowserAccount, type SessionDuration } from "./browser-sessions"
-import type { LocalAccount } from "./local-accounts"
+import { redeemProviderCode, type Enrollment, type LocalAccount } from "./local-accounts"
 import { findLocalIdentity, linkLocalIdentity, pinLocalProvider, unlinkLocalIdentity } from "./local-identities"
 
 type Proof = { person: LocalAccount & { authVersion: number }, sessionId: string }
+export type AdminCommand = {
+  action: "invite" | "reset" | "enable" | "disable" | "assignee"
+  target: string, handle: string, previous?: string, assignee?: string
+}
 type Intent = { action: "oidc", duration: SessionDuration, expected?: string } |
+  { action: "enroll", duration: SessionDuration, grant: Enrollment } |
+  { action: "provider-duration", duration: SessionDuration, sessionId: string } |
+  { action: "manage", operation: AdminCommand, title: string, sessionId: string } |
   ({ action: "link" | "unlink" } & Proof)
 type Attempt = {
   consumed?: boolean, intent: Intent, expires: number, epoch: string, browser: string, state: string,
@@ -24,11 +31,7 @@ const lifetime = 300_000
 const pinned = new WeakMap<Client, Promise<string | null>>()
 
 export function localProvider() {
-  const { MEITHEAL_OIDC_ISSUER: issuer, MEITHEAL_OIDC_CLIENT_ID: clientId, MEITHEAL_OIDC_CLIENT_SECRET: secret } = process.env
-  if (!issuer || /[?#\s]/.test(issuer) || !clientId?.trim() || !secret?.trim() || !URL.canParse(issuer) || !standaloneOrigin().startsWith("https:")) return null
-  const url = new URL(issuer)
-  if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) return null
-  return { issuer, clientId, label: process.env.MEITHEAL_OIDC_NAME?.trim().slice(0, 60) || "OpenID Connect" }
+  return standaloneOrigin().startsWith("https:") ? configuredProvider() : null
 }
 
 export function prepareProvider(db: Client) {
@@ -122,7 +125,7 @@ export async function finishOpenId(db: Client, request: Request, account?: Brows
   if (flow.consumed) return null
   flow.consumed = true
   const { intent, config, epoch, nonce, verifier } = flow
-  if (intent.action === "oidc" ? !!account : account?.sessionId !== intent.sessionId) return null
+  if ("sessionId" in intent ? account?.sessionId !== intent.sessionId : !!account) return null
   const callback = new URL(redirectUri())
   callback.search = params.toString()
   const result = await oidc.authorizationCodeGrant(config, callback, {
@@ -139,6 +142,16 @@ export async function finishOpenId(db: Client, request: Request, account?: Brows
     return secret ? signInRedirect(takeDestination(request), browserCookie(true, secret, intent.duration)) : null
   }
   if (!claims.auth_time || claims.auth_time * 1000 < flow.expires - lifetime - 5000) return null
+  if (intent.action === "provider-duration" || intent.action === "manage") {
+    const person = await findLocalIdentity(db, { issuer: claims.iss, subject: claims.sub, epoch })
+    if (!account || !person || person.id !== account.id || !attempts.has(flow.state)) return null
+    if (intent.action === "provider-duration") {
+      attempts.delete(flow.state)
+      const secret = await issueBrowserSession(db, person, intent.duration, account.sessionId, Date.now(), flow.expires - lifetime)
+      return secret ? signInRedirect("/settings#sign-in", browserCookie(true, secret, intent.duration)) : null
+    }
+    if (!person.isAdmin) return null
+  }
   const label = typeof claims.preferred_username === "string" ? claims.preferred_username :
     typeof claims.name === "string" ? claims.name : claims.sub
   attempts.delete(flow.state)
@@ -146,23 +159,43 @@ export async function finishOpenId(db: Client, request: Request, account?: Brows
   return new Response(null, { status: 303, headers: { location: "/auth/oidc/confirm", "cache-control": "no-store" } })
 }
 
-export function openIdConfirmation(request: Request, account: BrowserAccount) {
+export function openIdConfirmation(request: Request, account?: BrowserAccount) {
   prune()
   const browser = browserFlow(request)
   const pending = browser && confirmations.get(browser)
-  if (!pending || pending.intent.action === "oidc" || pending.intent.sessionId !== account.sessionId) return null
+  if (!pending || pending.intent.action === "oidc" || pending.intent.action === "provider-duration" ||
+      ("sessionId" in pending.intent ? pending.intent.sessionId !== account?.sessionId : !!account)) return null
   return pending
 }
 
-export async function confirmOpenId(db: Client, request: Request, account: BrowserAccount, action: string, confirmation: string) {
+function consumeConfirmation(request: Request, confirmation: string, account?: BrowserAccount) {
   const pending = openIdConfirmation(request, account)
-  if (!pending || confirmation !== pending.confirmation) return false
-  if (action === "cancel-link") {
-    confirmations.delete(pending.browser)
-    return true
-  }
-  if (pending.intent.action === "oidc" || action !== "confirm-" + pending.intent.action) return false
+  if (!pending || confirmation !== pending.confirmation) return null
   confirmations.delete(pending.browser)
+  return pending
+}
+
+export async function confirmEnrollment(db: Client, request: Request, confirmation: string) {
+  const pending = consumeConfirmation(request, confirmation)
+  if (pending?.intent.action !== "enroll") return null
+  const { grant, duration } = pending.intent
+  const person = await redeemProviderCode(db, grant, {
+    issuer: pending.config.serverMetadata().issuer, subject: pending.subject, epoch: pending.epoch,
+  })
+  const secret = await issueBrowserSession(db, person, duration)
+  return secret ? browserCookie(true, secret, duration) : null
+}
+
+export function takeAdminCommand(request: Request, confirmation: string, account: BrowserAccount) {
+  const pending = consumeConfirmation(request, confirmation, account)
+  return pending?.intent.action === "manage" ? pending.intent.operation : null
+}
+
+export async function confirmOpenId(db: Client, request: Request, account: BrowserAccount, action: string, confirmation: string) {
+  const pending = consumeConfirmation(request, confirmation, account)
+  if (!pending) return false
+  if (action === "cancel-link") return true
+  if (!("person" in pending.intent) || action !== "confirm-" + pending.intent.action) return false
   const { person, sessionId } = pending.intent
   const apply = pending.intent.action === "link" ? linkLocalIdentity : unlinkLocalIdentity
   await apply(db, person, sessionId, {

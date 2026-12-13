@@ -8,7 +8,7 @@ import { expect, test } from "@playwright/test"
 import { openDatabaseForStartup } from "../../apps/web/scripts/database-client.mjs"
 import { autoBackupDb } from "../../apps/web/scripts/startup-backup.mjs"
 import {
-  changeLocalPassword, issueLocalInvite, issueLocalReset, listLocalAccounts,
+  changeLocalPassword, checkEnrollmentCode, redeemProviderCode, issueLocalInvite, issueLocalReset, listLocalAccounts,
   redeemLocalCode, setLocalAccountDisabled, verifyLocalPassword,
 } from "../../apps/web/src/domains/auth/local-accounts"
 import {
@@ -303,4 +303,60 @@ test("only the first administrator adopts existing operator reactions", async ()
   expect(rows.rows.map(row => row.owner_key)).toEqual([
     createHash("sha256").update("comment-owner:local:" + owner.id).digest("hex"), "automation",
   ])
+})
+
+test("switching provider policy preserves proven links but retires sessions and pending proofs permanently", async () => {
+  const { owner, sid } = await setup()
+  const epoch = (await pinLocalProvider(db, provider, false))!
+  const identity = { issuer: provider.issuer, subject: "Alex", epoch }
+  await linkLocalIdentity(db, owner, sid, identity)
+  const prior = (await findLocalIdentity(db, identity))!
+  const first = await issueBrowserSession(db, prior, "unlimited")
+  const before = (await readBrowserSession(db, first!))!
+  const invite = await issueLocalInvite(db, owner.id, "sam", before.account.sessionId)
+  const only = (await pinLocalProvider(db, provider, true))!
+  expect(only).not.toBe(epoch)
+  await expect(checkEnrollmentCode(db, invite.code, "sam")).rejects.toThrow("invalid_code")
+  await expect(pinLocalProvider(db, null, false)).rejects.toThrow("provider_missing")
+  expect(await findLocalIdentity(db, identity)).toBeNull()
+  expect(await issueBrowserSession(db, prior, "365")).toBeNull()
+  const linked = (await findLocalIdentity(db, { ...identity, epoch: only }))!
+  expect(linked.id).toBe(owner.id)
+  const second = await issueBrowserSession(db, linked, "365")
+  expect(await pinLocalProvider(db, provider, true)).toBe(only)
+  expect(await readBrowserSession(db, second!)).toBeTruthy()
+  const both = (await pinLocalProvider(db, provider, false))!
+  expect(await readBrowserSession(db, first!)).toBeNull()
+  expect(await readBrowserSession(db, second!)).toBeNull()
+  expect(await findLocalIdentity(db, { ...identity, epoch: both })).toMatchObject({ id: owner.id })
+})
+
+test("only the host can replace a lost provider login during recovery and the old subject stays reserved", async () => {
+  env.MEITHEAL_OIDC_ISSUER = provider.issuer
+  env.MEITHEAL_OIDC_CLIENT_ID = provider.clientId
+  env.MEITHEAL_OIDC_CLIENT_SECRET = provider.clientSecret
+  env.MEITHEAL_ORIGIN = "https://tasks.example.org"
+  env.MEITHEAL_DB_URL = "file:" + join(directory, "provider.db")
+  env.MEITHEAL_BOARD_GRANT_PATH = join(directory, "provider-marker")
+  db.close()
+  await run(process.execPath, ["scripts/migrate.mjs"], { cwd, env })
+  db = await openDatabaseForStartup(env.MEITHEAL_DB_URL, { markerPath: env.MEITHEAL_BOARD_GRANT_PATH })
+  const { owner, sid } = await setup()
+  const identity = { issuer: provider.issuer, subject: "Old", epoch: (await pinLocalProvider(db, provider))! }
+  await linkLocalIdentity(db, owner, sid, identity)
+  const replace = () => host("replace-link", "alex", "--issuer=" + provider.issuer)
+  await expect(replace()).rejects.toThrow("Run recover first")
+  const redeem = async (code: string, subject: string) => {
+    const grant = await checkEnrollmentCode(db, code, "alex")
+    return redeemProviderCode(db, { ...grant, displayName: "Alex" }, { ...identity, subject })
+  }
+  const initial = await host("recover", "alex")
+  await expect(redeem(initial, "New")).rejects.toThrow("identity_conflict")
+  const replacement = await replace()
+  await expect(redeem(initial, "New")).rejects.toThrow("invalid_code")
+  await expect(redeem(replacement, "Old")).rejects.toThrow("identity_conflict")
+  expect(await redeem(replacement, "New")).toMatchObject({ id: owner.id })
+  expect(await findLocalIdentity(db, identity)).toBeNull()
+  expect(await findLocalIdentity(db, { ...identity, subject: "New" })).toMatchObject({ id: owner.id })
+  await expect(redeem(replacement, "New")).rejects.toThrow("invalid_code")
 })
