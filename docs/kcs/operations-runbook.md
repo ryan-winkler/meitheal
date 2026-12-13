@@ -239,6 +239,17 @@ Use this after changing the Calendar shell, `calendar-controller.ts`, or route-s
 4. Confirm clicking a month cell opens the day drawer.
 5. Confirm `Add Task` from the day drawer opens the shared task modal.
 
+### Verify calendar startup and destination access
+
+Use a disposable Board and a synthetic CalDAV profile. Run the [calendar setup](calendar-shell-guide.md#import-a-calendar-with-or-without-home-assistant) first on standalone without Home Assistant, then with the HA socket unavailable, and finally through HA ingress.
+
+1. Save a profile with two collections. The profile alone must cause no imports. Approve only one collection for that Board and select **Manual only**. Restart the app and confirm that no tasks appear. Use **Sync now** and check the title, Board, last success and saved count.
+2. Select a positive frequency. Verify one initial import and one timer per destination. Add a third collection to the provider. Confirm the new calendar remains excluded after restart and after a manual sync.
+3. Select two approved Home Assistant calendars, save and remove one. Check the remaining source and the independent CalDAV registration. Disable all HA selections, then pause CalDAV and restart. Confirm there are no new imports and that existing tasks remain.
+4. Change the profile or Board approval during an import. Confirm a stale choice cannot resume the job or commit to a different Board. Check that the ordinary Settings export contains no CalDAV approvals or passwords. Verify the destination as a manager before choosing collections again.
+
+For a missing source, verify the current Board, destination and permissions. Review the encrypted profile after changing the installation key. For incomplete sync, check the selected collection paths and access, then retry the affected source. Never log passwords or household event details.
+
 ### Calendar Sync Loop & Ticket Details Check
 
 Use this after changing `calendar-bridge.ts`, `calendar-event-identity.ts`, `due-date-reminders.ts`, or `cleanup-corrupt-titles.ts`.

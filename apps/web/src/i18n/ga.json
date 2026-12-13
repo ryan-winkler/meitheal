@@ -605,6 +605,20 @@
     "quick_rejected": "Níor sábháladh an tasc seo. Seiceáil an teideal agus do cheadanna, ansin bain triail eile as."
   },
   "settings": {
+    "calendar_desc": "Féilirí Home Assistant agus iompórtálacha díreacha CalDAV",
+    "cal_your_calendars": "Féilirí Home Assistant",
+    "cal_no_entities": "Níor aimsíodh féilire Home Assistant. Is féidir CalDAV a nascadh thíos.",
+    "caldav_configured_desc": "Sábháil do dhintiúir agus ceadaigh CalDAV ar an gClár. Fill anseo chun bailiúcháin a roghnú. Cuirtear iompórtálacha ar sos nuair a shábhálann tú dintiúir nua.",
+    "cal_registered": "cláraithe",
+    "cal_incomplete": "Neamhiomlán",
+    "cal_committed": "sábháilte",
+    "cal_success": "An rath is déanaí",
+    "caldav_discover": "Roghnaigh bailiúcháin",
+    "caldav_pause": "Cuir iompórtálacha ar sos",
+    "caldav_interval": "Minicíocht iompórtála",
+    "caldav_enable": "Iompórtáil na féilirí roghnaithe",
+    "caldav_empty": "Roghnaigh bailiúchán amháin ar a laghad.",
+    "cal_sync_interval_label": "Eatramh sioncrónaithe Home Assistant",
     "ha_check": {
       "checking": {
         "badge": "Ag seiceáil",
@@ -1787,7 +1801,7 @@
     "settings.caldav_desc": "For Nextcloud, Radicale, Baikal — not needed for HA calendars",
     "settings.caldav_url_label": "CalDAV Provider URL",
     "settings.caldav_url_help": "URL for your CalDAV server. Meitheal will discover calendars automatically.",
-    "settings.caldav_url_hint": "<strong>Nextcloud:</strong> <code>https://your-nc.com/remote.php/dav/</code><br /><strong>Radicale:</strong> <code>http://your-radicale:5232/user/</code>",
+    "settings.caldav_url_hint": "<strong>Nextcloud:</strong> <code>https://your-nc.com/remote.php/dav/</code><br /><strong>Radicale:</strong> <code>https://calendar.example.com/user/</code>",
     "settings.caldav_username": "Username",
     "settings.caldav_username_placeholder": "Required for private calendars",
     "settings.caldav_password": "Password or App Password",
@@ -1974,7 +1988,7 @@
     "settings.caldav_desc": "I gcás Nextcloud, Radicale, Baikal - ní theastaíonn do fhéilirí HA",
     "settings.caldav_url_label": "URL Soláthraí CalDAV",
     "settings.caldav_url_help": "URL for your CalDAV server. Meitheal will discover calendars automatically.",
-    "settings.caldav_url_hint": "<strong>Nextcloud:</strong> <code>https://your-nc.com/remote.php/dav/</code><br /><strong>Radicale:</strong> <code>http://your-radicale:5232/user/</code>",
+    "settings.caldav_url_hint": "<strong>Nextcloud:</strong> <code>https://your-nc.com/remote.php/dav/</code><br /><strong>Radicale:</strong> <code>https://calendar.example.com/user/</code>",
     "settings.caldav_username": "Ainm Úsáideora",
     "settings.caldav_username_placeholder": "Teastaíonn le haghaidh féilirí príobháideacha",
     "settings.caldav_password": "Pasfhocal nó Pasfhocal Aipe",

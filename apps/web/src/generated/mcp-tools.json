@@ -2936,10 +2936,71 @@
     },
     {
       "name": "syncCalendar",
-      "description": "Trigger calendar sync",
+      "description": "Manual sync requires Board management access. Administrator settings can configure Home Assistant sources or discover, enable and pause a CalDAV selection on an approved Board destination. Enabling CalDAV requires the current binding, generation, discovered collection IDs and interval. Zero selects manual imports.",
       "inputSchema": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "sync",
+              "configure",
+              "discover",
+              "enable",
+              "disable"
+            ],
+            "default": "sync"
+          },
+          "binding_id": {
+            "type": "string"
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "entity_id": {
+            "type": "string"
+          },
+          "interval_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "collections": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sync_mode": {
+            "type": "string",
+            "enum": [
+              "import",
+              "export",
+              "bidirectional"
+            ]
+          },
+          "sync_modes": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "manual_push": {
+            "type": "boolean"
+          },
+          "write_back": {
+            "type": "boolean"
+          },
+          "write_ticket_details": {
+            "type": "boolean"
+          }
+        }
       }
     },
     {

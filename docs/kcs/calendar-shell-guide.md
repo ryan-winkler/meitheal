@@ -59,6 +59,19 @@ An older linked event keeps its saved final day when its confirmation has a prov
 2. Choose **Table** or **Kanban** from the Tasks view tabs.
 3. Confirm the selected filters remain in the URL after the view changes.
 
+### Import a calendar with or without Home Assistant
+
+1. Open **Settings → Connected Services → Calendar Sync → External Calendar (CalDAV)**. Enter the HTTPS address of the collection list, the username and an app password. Choose **Test Connection**, then **Save Calendar Settings**. A saved profile by itself imports nothing.
+2. As an administrator, open the destination Board and approve **CalDAV** under its integration destinations. Check the Area, Project and allowed task actions. The service needs permission to read, create and edit the imported tasks.
+3. Return to **Calendar Sync** for that Board. Under **External Calendar (CalDAV)**, find the destination and select **Choose collections**. Check only the calendars you want people on that Board to see. Review the import frequency and choose **Import selected calendars**.
+4. Use **Sync now** beside a source for one import. The button below the settings runs all registered inbound sources on this Board. Check each source for the last successful import, the number of tasks saved and any incomplete result.
+
+**Manual only** waits for **Sync now**, even after restart. A scheduled import runs when registered and then at the selected interval. **Pause imports** stops this destination. To resume, choose collections and frequency again. Previously imported tasks stay on the Board. A new collection stays excluded until you select it.
+
+After upgrading from a version that used one CalDAV profile for every collection, choose collections explicitly for each approved destination. Saving replacement credentials pauses the previous selections. A change to a Board destination also requires a new selection. Check the server address and account before approving it again.
+
+Home Assistant calendar selection is separate. Enable each desired calendar and choose its direction. Save the settings and verify the registered sources for the current Board. A selected entity also needs an approved Board destination. Changing Home Assistant selections leaves direct CalDAV imports alone.
+
 ## Troubleshooting
 
 ### Calendar sync reports incomplete work or stops retrying
@@ -78,7 +91,7 @@ Meitheal syncs two kinds of calendar: Home Assistant calendar entities, and CalD
 Check these first:
 
 - **Sync direction (Home Assistant).** A Home Assistant calendar set to **↑ Export only** never brings changes into Meitheal. Choose **↓ Import only** or **↔ Bidirectional** with the direction selector on that calendar's card under **Settings → Connected Services → Calendar Sync**. CalDAV calendars only import.
-- **Background sync.** Sync runs on the **Sync Interval** shared by all calendars (every 5 minutes by default) and when Meitheal starts. Home Assistant calendars also sync about 10 seconds after the calendar's current or next event changes; edits to later events wait for the interval. With **Manual only**, the interval stops, but Home Assistant calendars still sync on those other triggers. Press **Sync now** to sync at once.
+- **Background sync.** Scheduled Home Assistant calendars share the **Home Assistant sync interval**. They also sync about 10 seconds after the current or next event changes. Direct CalDAV imports use their own frequency for each destination. **Manual only** stops automatic imports, including startup and entity changes. Use **Sync now** to import.
 - **Events Meitheal sent.** Meitheal adds "Added from Meitheal" to the description of events it sends to a calendar, and never imports those events back from Home Assistant or CalDAV. Edit those tasks in Meitheal, not in the calendar app.
 - **Shared CalDAV invitations.** Two calendars can contain the same invitation. Each has its own task. If a task from an older version was linked only by a display name used by more than one calendar, sync leaves that task alone and imports the two calendar copies separately. If an older link names exactly one calendar, sync attaches it to that calendar on the next import.
 - **Sync window.** Sync reads events from 7 days ago to 30 days ahead. A CalDAV event that started earlier still counts if its end overlaps the window. That includes events whose calendar supplies a duration instead of an end time. Very long filtered repeats can exceed the scan limit. If that happens, sync reports an incomplete import and still saves the other events.

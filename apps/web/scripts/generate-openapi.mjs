@@ -2963,7 +2963,18 @@ const paths = {
     get: { operationId: "listRoutines", tags: ["Routines"], summary: "List routine templates and streaks", responses: { 200: { description: "Routines list" } } },
     post: { operationId: "manageRoutine", tags: ["Routines"], summary: "Create, complete, update, or delete a routine", responses: { 200: { description: "Routine operation result" } } },
   },
-  "/api/integrations/calendar/sync": { post: { operationId: "syncCalendar", tags: ["Integrations"], summary: "Trigger calendar sync", responses: { 200: { description: "Sync result" } } } },
+  "/api/integrations/calendar/sync": { post: { operationId: "syncCalendar", tags: ["Integrations"], summary: "Sync approved calendars on the current Board",
+    description: "Manual sync requires Board management access. Administrator settings can configure Home Assistant sources or discover, enable and pause a CalDAV selection on an approved Board destination. Enabling CalDAV requires the current binding, generation, discovered collection IDs and interval. Zero selects manual imports.",
+    requestBody: { content: { "application/json": { schema: { type: "object", properties: {
+      action: { type: "string", enum: ["sync", "configure", "discover", "enable", "disable"], default: "sync" },
+      binding_id: { type: "string" }, generation: { type: "integer", minimum: 1 },
+      entities: { type: "array", items: { type: "string" } }, entity_id: { type: "string" },
+      interval_ms: { type: "integer", minimum: 0 }, collections: { type: "array", items: { type: "string" } },
+      sync_mode: { type: "string", enum: ["import", "export", "bidirectional"] },
+      sync_modes: { type: "object", additionalProperties: { type: "string" } },
+      manual_push: { type: "boolean" }, write_back: { type: "boolean" }, write_ticket_details: { type: "boolean" },
+    } } } } },
+    responses: { 200: { description: "Registration, discovery or sync result" }, 409: { description: "Approval changed" }, 502: { description: "Provider unavailable or partial import" } } } },
   "/api/integrations/calendar/push": {
     post: {
       operationId: "pushTaskToCalendar",

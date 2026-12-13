@@ -23,7 +23,8 @@ import { closeSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, unli
 import { homedir } from "node:os"
 import path from "node:path"
 import type { APIRoute } from "astro"
-import { testConnection } from "@domains/calendar/caldav-client"
+import { testConnection, validateCalDAVUrl } from "@domains/calendar/caldav-client"
+import { stopCalDAVSync } from "@domains/calendar"
 import { ensureSchema, getLocalDataDirectory, getPersistenceClient, SettingsRepository, saveWorkIntegrationSettings } from "@domains/tasks"
 import { logApiError, logApiWarn } from "../../../../lib/api-logger"
 import { requireSystemSettingsAdmin } from "../../../../lib/settings-security"
@@ -213,6 +214,8 @@ const CALDAV_KEYS = ["caldav_url", "caldav_username", "caldav_password_enc"] as 
 export const GET: APIRoute = async ({ locals, request }) => {
   const denied = requireSystemSettingsAdmin(request, locals)
   if (denied) return denied
+  const access = await currentSettingsAccess(request, locals, true)
+  if (access instanceof Response) return access
   try {
     await ensureSchema()
     const repo = new SettingsRepository(getPersistenceClient())
@@ -222,10 +225,10 @@ export const GET: APIRoute = async ({ locals, request }) => {
 
     return new Response(JSON.stringify({
       ok: true,
-      configured: !!(settings.caldav_url && settings.caldav_password_enc),
+      configured: !!(settings.caldav_url && settings.caldav_username && settings.caldav_password_enc),
       url: (settings.caldav_url as string) || null,
       username: (settings.caldav_username as string) || null,
-    }), { status: 200, headers: { "Content-Type": "application/json" } })
+    }), { status: 200, headers: { "Content-Type": "application/json", "Cache-Control": "private, no-store" } })
   } catch (err) {
     logApiError("caldav-credentials", "GET failed", err)
     return new Response(
@@ -242,6 +245,8 @@ export const GET: APIRoute = async ({ locals, request }) => {
 export const POST: APIRoute = async ({ locals, request }) => {
   const denied = requireSystemSettingsAdmin(request, locals)
   if (denied) return denied
+  const access = await currentSettingsAccess(request, locals, true)
+  if (access instanceof Response) return access
   try {
     let body: { action?: "save" | "test"; url?: string; username?: string; password?: string }
     try {
@@ -253,16 +258,20 @@ export const POST: APIRoute = async ({ locals, request }) => {
       )
     }
 
+    if (!body || typeof body !== "object") return Response.json({ ok: false, error: "Enter a CalDAV profile." }, { status: 400 })
     const { url, username, password } = body
-    if (!url || !username || !password) {
+    if (typeof url !== "string" || typeof username !== "string" || typeof password !== "string" || !url || !username || !password) {
       return new Response(
         JSON.stringify({ ok: false, error: "url, username, and password are required" }),
         { status: 400, headers: { "Content-Type": "application/json" } },
       )
     }
 
+    const validation = validateCalDAVUrl(url)
+    if (!validation.valid) return Response.json({ ok: false, error: validation.error }, { status: 400 })
     const action = body.action ?? "save"
 
+    if (action !== "test" && action !== "save") return Response.json({ ok: false, error: "Choose save or test." }, { status: 400 })
     if (action === "test") {
       const result = await testConnection({ url, username, password })
       return new Response(JSON.stringify(result), {
@@ -276,8 +285,6 @@ export const POST: APIRoute = async ({ locals, request }) => {
     await repo.ensureSettingsTable()
     const encryptedPassword = encrypt(password)
 
-    const access = await currentSettingsAccess(request, locals, true)
-    if (access instanceof Response) return access
     const principal = await verifiedBoardRequestPrincipal({ request, locals }, true)
     if (!principal || !await saveWorkIntegrationSettings(getPersistenceClient(), principal, [
       { key: "caldav_url", value: url },
@@ -285,9 +292,10 @@ export const POST: APIRoute = async ({ locals, request }) => {
       { key: "caldav_password_enc", value: encryptedPassword },
     ])) return Response.json({ ok: false, error: "Review management access for every CalDAV destination Board before changing this profile." }, { status: 409 })
 
+    stopCalDAVSync()
     return new Response(JSON.stringify({
       ok: true, message: "CalDAV credentials saved securely",
-    }), { status: 200, headers: { "Content-Type": "application/json" } })
+    }), { status: 200, headers: { "Content-Type": "application/json", "Cache-Control": "private, no-store" } })
   } catch (err) {
     const failure = boardScopeErrorResponse(err)
     if (failure) return failure
@@ -305,21 +313,22 @@ export const POST: APIRoute = async ({ locals, request }) => {
 export const DELETE: APIRoute = async ({ locals, request }) => {
   const denied = requireSystemSettingsAdmin(request, locals)
   if (denied) return denied
+  const access = await currentSettingsAccess(request, locals, true)
+  if (access instanceof Response) return access
   try {
     await ensureSchema()
     const repo = new SettingsRepository(getPersistenceClient())
     await repo.ensureSettingsTable()
 
-    const access = await currentSettingsAccess(request, locals, true)
-    if (access instanceof Response) return access
     const principal = await verifiedBoardRequestPrincipal({ request, locals }, true)
     if (!principal || !await saveWorkIntegrationSettings(getPersistenceClient(), principal, CALDAV_KEYS.map(key => ({ key, value: "" })))) {
       return Response.json({ ok: false, error: "Review management access for every CalDAV destination Board before removing this profile." }, { status: 409 })
     }
 
+    stopCalDAVSync()
     return new Response(JSON.stringify({
       ok: true, message: "CalDAV credentials removed",
-    }), { status: 200, headers: { "Content-Type": "application/json" } })
+    }), { status: 200, headers: { "Content-Type": "application/json", "Cache-Control": "private, no-store" } })
   } catch (err) {
     logApiError("caldav-credentials", "DELETE failed", err)
     return new Response(

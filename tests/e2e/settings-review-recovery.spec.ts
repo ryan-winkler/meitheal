@@ -164,3 +164,55 @@ test("standalone handoff settings reject untrusted peers and forged household id
     }
   }
 })
+
+test("Calendar Settings imports only checked CalDAV collections and keeps HA setup separate", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const commands: Record<string, unknown>[] = []
+  let active = false
+  let generation = 1
+  const destination = "family-test"
+  await page.route("**/api/integrations/calendar/status", async route => {
+    expect(route.request().headers()["x-meitheal-board-id"]).toBe("household")
+    await route.fulfill({ json: {
+      calendars: [{ entity_id: "calendar.school", friendly_name: "School" }, { entity_id: "calendar.sport", friendly_name: "Sport" }],
+      destinations: [{ id: destination, generation, label: "Family" }],
+      sync: { entities: active ? [{
+        source: "caldav", bindingId: destination, generation, syncIntervalMs: 0, syncMode: "import",
+        lastSuccessAt: null, committed: null, lastSyncError: null,
+      }] : [] },
+    } })
+  })
+  await page.route("**/api/integrations/calendar/sync", async route => {
+    const command = route.request().postDataJSON()
+    commands.push(command)
+    if (command.action === "enable" || command.action === "disable") {
+      active = command.action === "enable"
+      generation++
+    }
+    await route.fulfill({ json: { ok: true, collections: [{ id: "shared", name: "Shared" }, { id: "office", name: "Office" }] } })
+  })
+  await page.goto("/settings#connections-settings")
+  await page.getByRole("button", { name: /^Calendar Sync / }).click()
+  await page.locator("#caldav-details summary").click()
+  const controls = page.locator("#caldav-destinations")
+  await controls.getByRole("button", { name: "Choose collections" }).click()
+  await expect(controls.locator("input:checked")).toHaveCount(0)
+  await controls.getByRole("checkbox", { name: "Shared" }).check()
+  await controls.locator("[data-action=enable]").click()
+  await expect(page.locator("#cal-sources")).toContainText("Manual only")
+  expect(commands).toMatchObject([
+    { action: "discover", binding_id: destination, generation: 1 },
+    { action: "enable", binding_id: destination, generation: 1, interval_ms: 0, collections: ["shared"] },
+  ])
+  await controls.locator("[data-action=disable]").click()
+  await expect(page.locator("#cal-status")).toHaveText("0 registered")
+  expect(commands.at(-1)).toMatchObject({ action: "disable", binding_id: destination, generation: 2 })
+  await page.locator("#cal-enable-all").click()
+  await page.locator("#cal-sync-interval").selectOption("0")
+  await page.locator("#save-cal").click()
+  await expect.poll(() => commands.at(-1)).toMatchObject({
+    action: "configure", entities: ["calendar.school", "calendar.sport"], interval_ms: 0,
+  })
+  expect(commands.at(-1)).not.toHaveProperty("entity_id")
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+})

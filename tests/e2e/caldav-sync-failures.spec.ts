@@ -1,3 +1,4 @@
+import { collectionId } from "../../apps/web/src/domains/calendar/caldav-collections"
 import { integrationFixture, integrationRoute } from "../helpers/ordinary-integration-fixture"
 import { saveWorkIntegrationSettings } from "../../apps/web/src/domains/tasks/work-binding-manager"
 import { createServer } from "node:http"
@@ -128,10 +129,10 @@ const test = base.extend<{ environment: { db: Database; dav: WebDAV } }>({
 })
 
 async function ready() {
-  await startCalDAVSync(origin, 0, {
+  await startCalDAVSync(origin, 300_000, {
     bindingId: fixture.binding.id,
     generation: fixture.binding.generation
-  })
+  }, [collectionId(origin, "/good/"), collectionId(origin, "/bad/")])
   await expect
     .poll(async () => (await getCalendarSyncStatus(fixture.scope)).lastSyncAt)
     .not.toBeNull()
@@ -270,7 +271,7 @@ test("five failed per-calendar fetch attempts pause background requests; manual 
   await startCalDAVSync(origin, 40, {
     bindingId: fixture.binding.id,
     generation: fixture.binding.generation
-  })
+  }, [collectionId(origin, "/good/"), collectionId(origin, "/bad/")])
   await expect.poll(() => dav.propfinds).toBe(5)
   await new Promise((resolve) => setTimeout(resolve, 180))
   expect(dav.propfinds).toBe(5)
@@ -308,4 +309,158 @@ test("unconfigured, missing credentials and empty discovery are distinct from su
     failed: "CalDAV credentials not configured"
   })
   expect((await getCalendarSyncStatus(fixture.scope)).lastSyncError).toContain("incomplete")
+})
+
+test("standalone CalDAV needs explicit choices, survives restart and ignores new calendars", async ({
+  environment: { db, dav }
+}) => {
+  const { refreshCalDAV } = await import("../../apps/web/src/domains/calendar")
+  const { initHAIntegrations } = await import("../../apps/web/src/domains/ha")
+  const { resetDueDateRemindersForTests } = await import("../../apps/web/src/domains/notifications/due-date-reminders")
+  const { GET: readStatus } = await import("../../apps/web/src/pages/api/integrations/calendar/status")
+  const path = "/api/integrations/calendar/sync?board_id=household"
+  delete process.env.HA_TOKEN
+  const save = () => integrationRoute(saveCredentials, "/api/integrations/calendar/caldav-credentials", {
+    action: "save", url: origin, username: "fixture-user", password: "fixture-password",
+  })
+  const status = async () => {
+    const response = await integrationRoute(readStatus, "/api/integrations/calendar/status?board_id=household", undefined, "GET")
+    expect(response.status).toBe(200)
+    const snapshot = await response.json()
+    expect(JSON.stringify(snapshot)).not.toContain(origin)
+    return snapshot
+  }
+  const action = async (action: string, extra = {}) => {
+    const binding = (await status()).bindings.find((item: { integration: string }) => item.integration === "caldav")
+    return integrationRoute(manualSync, path, { action, binding_id: binding.id, generation: binding.generation, ...extra })
+  }
+  expect((await save()).status).toBe(200)
+  dav.events.good = ["household"]
+  dav.events.bad = ["unapproved"]
+  await refreshCalDAV()
+  expect((await status()).sync.active).toBe(false)
+  expect(dav.propfinds).toBe(0)
+  const discovery = await action("discover")
+  expect(discovery.status).toBe(200)
+  const { collections } = await discovery.json()
+  expect(collections.map((item: { selected: boolean }) => item.selected)).toEqual([false, false])
+  expect(dav.reports).toBe(0)
+  expect((await action("enable", { interval_ms: 0, collections: ["unknown"] })).status).toBe(400)
+  const choice = { interval_ms: 0, collections: [collections[0].id] }
+  expect((await action("enable", choice)).status).toBe(200)
+  expect((await status()).sync.entities).toMatchObject([{ source: "caldav", syncIntervalMs: 0, lastSyncAt: null }])
+  expect(dav.reports).toBe(0)
+  const stale = (await status()).bindings.find((item: { integration: string }) => item.integration === "caldav")
+  expect((await action("sync")).status).toBe(200)
+  expect((await db.execute("SELECT title FROM tasks")).rows).toEqual([{ title: "household" }])
+  expect(dav.reports).toBe(1)
+  await Promise.all([refreshCalDAV(), refreshCalDAV()])
+  expect(dav.reports).toBe(1)
+  expect((await action("enable", { ...choice, interval_ms: 60_000 })).status).toBe(200)
+  await expect.poll(async () => (await status()).sync.lastSyncAt).not.toBeNull()
+  expect(dav.reports).toBe(2)
+  expect((await integrationRoute(manualSync, path, {
+    action: "disable", binding_id: stale.id, generation: stale.generation,
+  })).status).toBe(404)
+  dav.calendars.push("work")
+  dav.events.work = ["private"]
+  stopCalDAVSync()
+  try {
+    await initHAIntegrations()
+    await expect.poll(async () => (await status()).sync.lastSyncAt).not.toBeNull()
+    await Promise.all([refreshCalDAV(), refreshCalDAV()])
+    expect(dav.reports).toBe(3)
+    expect((await db.execute("SELECT title FROM tasks")).rows).toEqual([{ title: "household" }])
+    const bundle = await integrationRoute(exportSettings, "/api/export/settings.json", undefined, "GET")
+    expect(await bundle.text()).not.toContain("caldav:approval:")
+    expect((await action("disable")).status).toBe(200)
+    await refreshCalDAV()
+    expect((await status()).sync.active).toBe(false)
+    expect((await action("enable", choice)).status).toBe(200)
+    expect((await save()).status).toBe(200)
+    await refreshCalDAV()
+    expect((await status()).sync.active).toBe(false)
+    expect(dav.reports).toBe(3)
+  } finally {
+    resetDueDateRemindersForTests()
+  }
+})
+
+test("an unavailable HA socket cannot block or repeat an approved CalDAV import", async ({
+  environment: { db, dav }
+}) => {
+  const { closeHAConnection, getHAConnectionStatus, initHAIntegrations } = await import("../../apps/web/src/domains/ha")
+  const { resetDueDateRemindersForTests } = await import("../../apps/web/src/domains/notifications/due-date-reminders")
+  const path = "/api/integrations/calendar/sync?board_id=household"
+  const previous = process.env.HA_BASE_URL
+  const unavailable = createServer()
+  unavailable.on("upgrade", (_request, socket) => socket.destroy())
+  await new Promise<void>(resolve => unavailable.listen(0, "127.0.0.1", resolve))
+  const address = unavailable.address()
+  if (!address || typeof address === "string") throw new Error("Missing HA test endpoint")
+  process.env.HA_BASE_URL = "http://127.0.0.1:" + address.port
+  try {
+    expect((await integrationRoute(manualSync, path, {
+      action: "enable", binding_id: fixture.binding.id, generation: fixture.binding.generation,
+      interval_ms: 60_000, collections: [collectionId(origin, "/good/")],
+    })).status).toBe(200)
+    await expect.poll(() => dav.reports).toBe(1)
+    stopCalDAVSync()
+    dav.events.good = ["School pickup"]
+    await initHAIntegrations()
+    await expect.poll(async () => (await db.execute("SELECT title FROM tasks")).rows).toEqual([{ title: "School pickup" }])
+    expect(getHAConnectionStatus().connected).toBe(false)
+    await initHAIntegrations()
+    expect(dav.reports).toBe(2)
+  } finally {
+    resetDueDateRemindersForTests()
+    closeHAConnection()
+    unavailable.closeAllConnections()
+    await new Promise<void>(resolve => unavailable.close(() => resolve()))
+    if (previous === undefined) delete process.env.HA_BASE_URL
+    else process.env.HA_BASE_URL = previous
+  }
+})
+
+test("each Board sees only its selected collection and one pause leaves the other import active", async ({
+  environment: { db, dav }
+}) => {
+  const { NamedBoardRepository } = await import("../../apps/web/src/domains/tasks/persistence/named-board-repository")
+  const { saveCalDAVApproval, TaskRepository } = await import("../../apps/web/src/domains/tasks")
+  const { currentBoardScope } = await import("../helpers/current-board-scope")
+  const { refreshCalDAV } = await import("../../apps/web/src/domains/calendar")
+  const result = await new NamedBoardRepository(db).create(fixture.scope.principal, "Family")
+  if (result.status !== "committed") throw new Error("Missing synthetic Board")
+  const other = await integrationFixture({
+    integration: "caldav", sourceId: "configured-caldav", purpose: "calendar.sync", boardId: result.result.id,
+  })
+  const scope = (boardId: string) => currentBoardScope(db, boardId, fixture.scope.principal, { resource: "board", action: "manage" })
+  const home = "household"
+  const family = result.result.id
+  dav.events.good = ["home"]
+  dav.events.bad = ["family"]
+  for (const [binding, name] of [[fixture.binding, "good"], [other.binding, "bad"]] as const) {
+    expect(await saveCalDAVApproval(db, await scope(binding.destination.boardId), binding,
+      { intervalMs: 0, collections: [collectionId(origin, "/" + name + "/")] })).toBe(true)
+  }
+  await refreshCalDAV()
+  expect((await getCalendarSyncStatus(await scope(home))).entityCount).toBe(1)
+  expect((await getCalendarSyncStatus(await scope(family))).entityCount).toBe(1)
+  expect((await integrationRoute(manualSync, "/api/integrations/calendar/sync?board_id=household", {
+    action: "discover", binding_id: other.binding.id, generation: other.binding.generation + 1,
+  })).status).toBe(404)
+  expect(dav.propfinds).toBe(0)
+  expect(await syncCalDAVEvents(fixture.binding.id)).toMatchObject({ created: 1 })
+  expect(await syncCalDAVEvents(other.binding.id)).toMatchObject({ created: 1 })
+  for (const [boardId, title] of [[family, "family"], [home, "home"]] as const) {
+    const repo = new TaskRepository(db, await currentBoardScope(db, boardId))
+    expect((await repo.findAll({ limit: 10 })).tasks.map(item => item.title)).toEqual([title])
+  }
+  expect(await saveCalDAVApproval(db, await scope(home), {
+    ...fixture.binding, generation: fixture.binding.generation + 1,
+  }, null)).toBe(true)
+  await refreshCalDAV()
+  expect((await getCalendarSyncStatus(await scope(home))).active).toBe(false)
+  expect((await getCalendarSyncStatus(await scope(family))).active).toBe(true)
+  expect(await syncCalDAVEvents(other.binding.id)).toMatchObject({ updated: 1 })
 })

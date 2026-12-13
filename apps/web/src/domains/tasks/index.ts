@@ -107,6 +107,7 @@ export {
 } from "./board-availability"
 
 
+export { readCalDAVApproval, saveCalDAVApproval, validCalendarInterval } from "./caldav-approval"
 export { isWorkIntegrationSetting, saveWorkIntegrationSettings, saveWorkBinding } from "./work-binding-manager"
 export { currentBoardGrantRevision } from "./persistence/board-grant-fence"
 export { ContinuityLockedError, isGuardedContinuityClient } from "./persistence/continuity-client"

@@ -133,6 +133,7 @@ function isCgnatHost(hostname: string): boolean {
 export function validateCalDAVUrl(rawUrl: string): { valid: boolean; error?: string } {
   try {
     const url = new URL(rawUrl)
+    if (url.username || url.password) return { valid: false, error: "Use the separate CalDAV credential fields." }
 
     // Must be HTTP(S)
     if (!["http:", "https:"].includes(url.protocol)) {
@@ -247,6 +248,9 @@ async function caldavFetch(
       if (hop >= MAX_REDIRECTS)
         throw new Error(`CalDAV server redirected more than ${MAX_REDIRECTS} times`)
       const next = new URL(location, target)
+      if (method === "REPORT" && next.href.replace(/\/+$/, "") !== origin.href.replace(/\/+$/, "")) {
+        throw new Error("Review the redirected calendar before importing it.")
+      }
       if (next.protocol !== origin.protocol || next.origin !== origin.origin) {
         throw new Error(
           `CalDAV server redirected to another origin (${next.origin}); update the CalDAV URL instead`

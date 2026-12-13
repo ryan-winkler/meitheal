@@ -1,3 +1,4 @@
+import { collectionId } from "../../apps/web/src/domains/calendar/caldav-collections"
 import {
   integrationFixture,
   calendarFixtureConfig,
@@ -426,7 +427,7 @@ test("HA sync groups recurring occurrences (with and without UID), picks today o
     await settingsRepo.ensureSettingsTable()
     await settingsRepo.upsert("timezone", "Europe/Dublin")
     expect(await getHAConnection()).not.toBeNull()
-    await startMultiCalendarSync([calendarFixtureConfig(runtimeFixture.binding)])
+    await startMultiCalendarSync([calendarFixtureConfig(runtimeFixture.binding, 300_000)])
 
     const todayStr = calendarToday("Europe/Dublin")
     const d7 = shiftCalendarDay(todayStr, 7)
@@ -801,7 +802,7 @@ test("HA sync keys ID-less series on HA wall clock, leaves unchanged tasks alone
     await settingsRepo.ensureSettingsTable()
     await settingsRepo.upsert("timezone", "Europe/Dublin")
     expect(await getHAConnection()).not.toBeNull()
-    await startMultiCalendarSync([calendarFixtureConfig(runtimeFixture.binding)])
+    await startMultiCalendarSync([calendarFixtureConfig(runtimeFixture.binding, 300_000)])
     const repo = new TaskRepository(db, runtimeFixture.scope)
 
     const todayStr = calendarToday("Europe/Dublin")
@@ -964,7 +965,7 @@ test("HA sync adopts an ID-less series saved under the earlier household-time ke
     await settingsRepo.ensureSettingsTable()
     await settingsRepo.upsert("timezone", "Europe/Dublin")
     expect(await getHAConnection()).not.toBeNull()
-    await startMultiCalendarSync([calendarFixtureConfig(runtimeFixture.binding)])
+    await startMultiCalendarSync([calendarFixtureConfig(runtimeFixture.binding, 300_000)])
     const repo = new TaskRepository(db, runtimeFixture.scope)
     const todayStr = calendarToday("Europe/Dublin")
     const d7 = shiftCalendarDay(todayStr, 7)
@@ -1047,7 +1048,7 @@ test("HA sync keeps two ID-less series that share an earlier household-time key 
     await settingsRepo.ensureSettingsTable()
     await settingsRepo.upsert("timezone", "Europe/Dublin")
     expect(await getHAConnection()).not.toBeNull()
-    await startMultiCalendarSync([calendarFixtureConfig(runtimeFixture.binding)])
+    await startMultiCalendarSync([calendarFixtureConfig(runtimeFixture.binding, 300_000)])
     const todayStr = calendarToday("Europe/Dublin")
     const d7 = shiftCalendarDay(todayStr, 7)
     const d14 = shiftCalendarDay(todayStr, 14)
@@ -1240,7 +1241,7 @@ test("HA sync upgrades tasks saved by the per-occurrence release: due dates foll
     await settingsRepo.ensureSettingsTable()
     await settingsRepo.upsert("timezone", "Europe/Dublin")
     expect(await getHAConnection()).not.toBeNull()
-    await startMultiCalendarSync([calendarFixtureConfig(runtimeFixture.binding)])
+    await startMultiCalendarSync([calendarFixtureConfig(runtimeFixture.binding, 300_000)])
 
     const entity = "calendar.household"
     const todayStr = calendarToday("Europe/Dublin")
@@ -1428,7 +1429,7 @@ test("HA sync keeps old completions closed, keeps user-added repeats, leaves del
     await settingsRepo.ensureSettingsTable()
     await settingsRepo.upsert("timezone", "Europe/Dublin")
     expect(await getHAConnection()).not.toBeNull()
-    await startMultiCalendarSync([calendarFixtureConfig(runtimeFixture.binding)])
+    await startMultiCalendarSync([calendarFixtureConfig(runtimeFixture.binding, 300_000)])
     const repo = new TaskRepository(db, runtimeFixture.scope)
     const entity = "calendar.household"
     const todayStr = calendarToday("Europe/Dublin")
@@ -1636,7 +1637,7 @@ test("a completed series keeps its last-applied baseline, so a provider rename s
     await settingsRepo.ensureSettingsTable()
     await settingsRepo.upsert("timezone", "Europe/Dublin")
     expect(await getHAConnection()).not.toBeNull()
-    await startMultiCalendarSync([calendarFixtureConfig(runtimeFixture.binding)])
+    await startMultiCalendarSync([calendarFixtureConfig(runtimeFixture.binding, 300_000)])
     const repo = new TaskRepository(db, runtimeFixture.scope)
     const todayStr = calendarToday("Europe/Dublin")
     const [d7, d14, d21] = [7, 14, 21].map((n) => shiftCalendarDay(todayStr, n)) as [
@@ -1732,7 +1733,7 @@ test("HA sync turns separate same-title tasks into one series without duplicates
     await settingsRepo.ensureSettingsTable()
     await settingsRepo.upsert("timezone", "Europe/Dublin")
     expect(await getHAConnection()).not.toBeNull()
-    await startMultiCalendarSync([calendarFixtureConfig(runtimeFixture.binding)])
+    await startMultiCalendarSync([calendarFixtureConfig(runtimeFixture.binding, 300_000)])
     const repo = new TaskRepository(db, runtimeFixture.scope)
     const entity = "calendar.household"
     const todayStr = calendarToday("Europe/Dublin")
@@ -1963,10 +1964,10 @@ test("CalDAV sync parses RRULE, EXDATE, colons in DESCRIPTION, exclusive all-day
     })
     expect(saved.status).toBe(200)
 
-    await startCalDAVSync(origin, 0, {
+    await startCalDAVSync(origin, 300_000, {
       bindingId: runtimeFixture.binding.id,
       generation: runtimeFixture.binding.generation
-    })
+    }, [collectionId(origin, "/team/")])
     await expect
       .poll(async () => (await getCalendarSyncStatus(runtimeFixture.scope)).lastSyncAt)
       .not.toBeNull()
@@ -2149,10 +2150,10 @@ test("CalDAV isolates same UID across distinct calendars without overwriting eit
       args: [legacyPayload]
     })
 
-    await startCalDAVSync(origin, 0, {
+    await startCalDAVSync(origin, 300_000, {
       bindingId: runtimeFixture.binding.id,
       generation: runtimeFixture.binding.generation
-    })
+    }, [collectionId(origin, "/team/"), collectionId(origin, "/personal/")])
     await expect
       .poll(async () => (await getCalendarSyncStatus(runtimeFixture.scope)).lastSyncAt)
       .not.toBeNull()
