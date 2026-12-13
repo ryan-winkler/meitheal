@@ -1701,8 +1701,6 @@ export class TaskRepository {
           const codepointLen = [...query].length
           const isScopedStorage = storageBoardId(this.scope) !== null
           const canMatchTicketRef = isScopedStorage || /^[a-z0-9-]+$/i.test(query)
-          const emptyLabelsMatch = "[]".includes(query)
-          const emptyCustomFieldsMatch = "{}".includes(query)
           const fastUpdatedAt = `CASE WHEN typeof(updated_at) = 'integer' AND updated_at >= 0 AND updated_at <= 9007199254740991 THEN updated_at ELSE ${taskTimestampMs("updated_at")} END`
           const refHitSql = canMatchTicketRef
             ? selected("id", `tasks.ticket_ref IS NOT NULL AND tasks.ticket_ref <> '' AND tasks.ticket_ref LIKE needle.like_any${likeEsc}`)
@@ -1711,10 +1709,16 @@ export class TaskRepository {
             ? selected("id", "tasks.ticket_number IS NOT NULL AND instr(cast(tasks.ticket_number AS TEXT), needle.value) > 0")
             : "0"
           const titleAtSql = selected("title", `CASE WHEN tasks.title LIKE needle.like_prefix${likeEsc} THEN 1 WHEN tasks.title LIKE needle.like_any${likeEsc} THEN 2 ELSE 0 END`)
-          const descriptionPred = `tasks.description IS NOT NULL AND tasks.description <> '' AND tasks.description LIKE needle.like_any${likeEsc}`
-          const labelsPred = `tasks.labels IS NOT NULL AND tasks.labels <> ''${emptyLabelsMatch ? "" : " AND tasks.labels <> '[]'"} AND tasks.labels LIKE needle.like_any${likeEsc}`
-          const customFieldsPred = `tasks.custom_fields IS NOT NULL AND tasks.custom_fields <> ''${emptyCustomFieldsMatch ? "" : " AND tasks.custom_fields <> '{}'"} AND tasks.custom_fields LIKE needle.like_any${likeEsc}`
-          const commentProbe = hasCommentsField ? "((SELECT v FROM has_comments) AND tasks.id IN comment_hits)" : "0"
+          // CASE short-circuits even in the score projection. Skip LIKE on empty
+          // metadata unless the literal query itself occurs in that representation.
+          const textHit = (column: "tasks.description" | "tasks.labels" | "tasks.custom_fields", empty: "" | "[]" | "{}") => {
+            const skip = empty.includes(query) ? "" : `${column} <> '${empty}' AND `
+            return `CASE WHEN ${skip}${column} LIKE needle.like_any${likeEsc} THEN 1 ELSE 0 END`
+          }
+          const descriptionPred = textHit("tasks.description", "")
+          const labelsPred = textHit("tasks.labels", "[]")
+          const customFieldsPred = textHit("tasks.custom_fields", "{}")
+          const commentProbe = hasCommentsField ? "CASE WHEN (SELECT v FROM has_comments) THEN tasks.id IN comment_hits ELSE 0 END" : "0"
           const ticketNumberHitSql = ticket !== null ? "coalesce(tasks.ticket_number = needle.ticket, 0) OR " : ""
           const matchClauses: string[] = []
           if (fields.has("title")) matchClauses.push(`tasks.title LIKE needle.like_any${likeEsc}`)
@@ -2487,7 +2491,10 @@ export class TaskRepository {
     let writerActivity = activity
     const buildBatch = (txNow: number): { update: InStatement; statements: InStatement[] } => {
       const eventId = activity ? crypto.randomUUID() : null
-      const update: InStatement = scopedTaskRead(this.scope, sourceSql(updateSql, [...args, txNow, ...whereArgs]), "select")
+      // The writer reads the scoped task before and after the change. The UPDATE
+      // uses its own ownership and command guards, including a self-contained
+      // dependency query. Keep it reusable without compiling unused read CTEs.
+      const update = sourceSql(updateSql, [...args, txNow, ...whereArgs])
       const statements: InStatement[] = [...diagnostics]
       // Capture the old state and commit the event and update in the same writer batch.
       if (writerActivity && eventId) statements.push(taskChangedActivity(this.scope, fields, where, whereArgs, writerActivity, txNow, eventId))

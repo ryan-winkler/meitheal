@@ -6,6 +6,10 @@ description: "Diagnose and recover from operating problems."
 
 # Operations Runbook
 
+## Check repeated task updates and search
+
+On a disposable Board, give two tasks the same title and add the title as a label on one of them. Search for the title with Labels selected. Check that the labelled task ranks first and that the other result shows only a title match. Complete each task separately and verify both records. A second update with a stale task version must return a conflict. Read the current task before retrying.
+
 ## Check a planned task
 
 Use an editable test task with a deadline. Set a block for the preceding day. Verify the planned hours in Calendar, move the block onto the deadline day, then clear the block. The task should appear once on the deadline day and keep its due date. A planning-only edit does not write to a connected calendar or to-do list.

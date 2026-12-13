@@ -59,6 +59,23 @@ function context(boardId: string, userId: string, path: string, id?: string, bod
   } }) } as unknown as Parameters<typeof getTask>[0]
 }
 for (const encoding of ["legacy", "scoped"] as const) {
+  test(`repeated task updates bind the current target and reject stale versions: ${encoding}`, async () => {
+    const db = getPersistenceClient()
+    const owner = fixturePrincipal()
+    const boardId = await board(encoding, owner)
+    const repo = new TaskRepository(db, await currentBoardScope(db, boardId, owner))
+    const first = await create(repo, { title: "First" })
+    const second = await create(repo, { title: "Second" })
+    for (const task of [first, second]) {
+      const version = { updatedAt: Number(task.updated_at) }
+      const completed = await repo.updateTask(task.id, { status: "complete" }, { version })
+      expect(completed).toMatchObject({ ok: true, task: { id: task.id, status: "complete" } })
+      expect(await repo.updateTask(task.id, { status: "pending" }, { version }))
+        .toMatchObject({ ok: false, errorCode: "conflict" })
+      expect(await repo.findById(task.id)).toMatchObject({ title: task.title, status: "complete" })
+    }
+  })
+
   for (const action of ["update", "delete"] as const) {
     test(`template ${action} reauthorizes the writer's actual placement after a public-to-private race: ${encoding}`, async () => {
       const db = getPersistenceClient(), owner = fixturePrincipal(), boardId = await board(encoding, owner), boards = new NamedBoardRepository(db)
