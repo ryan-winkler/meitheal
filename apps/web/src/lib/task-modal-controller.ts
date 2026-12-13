@@ -762,7 +762,13 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
         document.addEventListener("meitheal:work-block-current", event => {
           const { task, previousVersion } = (event as CustomEvent).detail ?? {}
           if (!taskLoaded || boardWithheld || !task || currentTaskId !== task.id) return
-          if (currentTaskVersion === previousVersion) currentTaskVersion = taskRecordVersion(task)
+          const version = taskRecordVersion(task)
+          if (version === null || version < (currentTaskVersion ?? 0)) return
+          if (currentTaskVersion === previousVersion) currentTaskVersion = version
+          else if (currentTaskVersion !== version) {
+            taskSaveConflict = true
+            showTaskWriteConflict()
+          }
           displayPlan(task)
         }, { signal: __signal })
 

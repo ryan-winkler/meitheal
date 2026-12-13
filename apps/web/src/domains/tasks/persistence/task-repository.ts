@@ -1341,19 +1341,23 @@ export class TaskRepository {
     })
   }
 
-  /** Retrieve a single task by ID/ticket key, with parent info JOINed */
   /** Read only overlapping times visible to this Board actor. Do not fetch titles. */
   async workBlockOverlaps(id: string, interval: [number, number]) {
+    return this.readWorkBlockOverlaps(this.forOperation("read"), id, interval)
+  }
+
+  private async readWorkBlockOverlaps(reader: Pick<Client, "execute">, id: string, interval: [number, number]) {
     const candidates = taskWorkBlockCandidates([interval])
-    const result = await this.forOperation("read").execute(scopedTaskRead(this.scope, sourceSql(
+    const result = await reader.execute(scopedTaskRead(this.scope, sourceSql(
       `SELECT time_block_start, time_block_end FROM scoped_tasks WHERE id <> ? AND ${candidates.sql}`, [id, ...candidates.args],
     ), "select"))
     return result.rows.flatMap(row => {
       const match = taskWorkBlockInRanges(row.time_block_start, row.time_block_end, [interval])
       return match ? [{ kind: "task" as const, ...match }] : []
-    })
+    }).sort((a, b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end))
   }
 
+  /** Retrieve a single task by ID/ticket key, with parent info JOINed */
   async findById(idOrKey: string): Promise<TaskRow | null> {
     const detail = this.buildDetailQuery(idOrKey)
     const result = await this.forOperation("read").execute(tagTaskProjectionRead(detail, "task-detail"))
@@ -2329,6 +2333,7 @@ export class TaskRepository {
 
   /** Apply a partial update with atomic dependency, version and checklist guards. */
   async updateTask(id: string, fields: Record<string, InValue>, options: {
+    expectedWorkBlockOverlaps?: Awaited<ReturnType<TaskRepository["workBlockOverlaps"]>>
     version?: { updatedAt: number, expectedStatus?: "backlog" }, expectedChecklists?: string | null,
     expectedAssignedTo?: string, activity?: RecentTaskActor, activityRequestId?: string,
     reassignmentReceipt?: { key: string, requestId: string, assignedTo: string | null }, signal?: AbortSignal | undefined,
@@ -2354,7 +2359,8 @@ export class TaskRepository {
   private async updateTaskCommand(
     id: string,
     fields: Record<string, InValue>,
-    { version, expectedChecklists, expectedAssignedTo, activity, reassignmentReceipt, signal, assignmentProof, recurrenceAssignment, activityRequestId }: {
+    { version, expectedWorkBlockOverlaps, expectedChecklists, expectedAssignedTo, activity, reassignmentReceipt, signal, assignmentProof, recurrenceAssignment, activityRequestId }: {
+      expectedWorkBlockOverlaps?: Awaited<ReturnType<TaskRepository["workBlockOverlaps"]>>
       version?: { updatedAt: number; expectedStatus?: "backlog" }
       expectedChecklists?: string | null
       expectedAssignedTo?: string
@@ -2373,6 +2379,7 @@ export class TaskRepository {
     { ok: true; task: TaskRow; previousStatus?: string; successor?: RecurrenceSuccessor; assignmentEventId?: string }
     | { ok: false; errorCode: "unavailable"; reason?: "routine-date" }
     | { ok: false; errorCode: "assignee_mismatch" }
+    | { ok: false; errorCode: "work_block_changed" }
     | { ok: false; errorCode: "checklist_conflict"; checklists: string | null }
     | { ok: false; errorCode: "conflict"; updatedAt: number }
     | { ok: false; errorCode: "blocked"; blockers: TaskBlocker[] }
@@ -2382,7 +2389,8 @@ export class TaskRepository {
     signal?.throwIfAborted()
     const plansTime = "time_block_start" in fields || "time_block_end" in fields
     const clearsTime = fields.time_block_start === null && fields.time_block_end === null
-    if (plansTime && (!version || (!clearsTime && !parseTaskWorkBlock(fields.time_block_start, fields.time_block_end)))) {
+    const block = plansTime && parseTaskWorkBlock(fields.time_block_start, fields.time_block_end)
+    if (plansTime && (!version || (!clearsTime && !block))) {
       return { ok: false, errorCode: "unavailable" }
     }
     let commandClient = this.forOperation("edit", [id])
@@ -2540,6 +2548,14 @@ export class TaskRepository {
         if ((existingWriter || (typeof original.project_id === "string" && original.project_id)) &&
           !await validateTaskOperation(tx, this.scope, id, { resource: "task", action: "edit" })) {
           return { ok: false, errorCode: "unavailable" }
+        }
+        // Another task can take this slot while the calendar check or writer acquisition awaits.
+        if (block && expectedWorkBlockOverlaps) {
+          await requireBoardWriterIntent(tx, this.scope, { resource: "task", action: "read" })
+          const current = await this.readWorkBlockOverlaps(tx, id, [Date.parse(block.start), Date.parse(block.end)])
+          if (JSON.stringify(current) !== JSON.stringify(expectedWorkBlockOverlaps)) {
+            return { ok: false, errorCode: "work_block_changed" }
+          }
         }
         // The original row and the status transition share the same writer.
         previousStatus = String(original.status ?? "")

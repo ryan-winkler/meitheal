@@ -1,6 +1,6 @@
 import { getPersistenceClient, isWorkBlockEligible, parseTaskWorkBlock, scopePermits, TaskRepository } from "@domains/tasks"
 import { withBoardScope } from "@lib/board-http"
-import { workBlockContext, workBlockReport } from "@lib/work-block-planning"
+import { checkWorkBlock } from "@lib/work-block-planning"
 import { apiProblem } from "@lib/api-response"
 import { readWithinLimit } from "@lib/bounded-body"
 
@@ -36,11 +36,9 @@ export const POST = withBoardScope({ resource: "task", action: "edit" }, async (
   const task = params.id ? await repo.findById(params.id) : null
   if (!task) return failure("Task not found", 404)
   if (!isWorkBlockEligible(task)) return failure("Select an open task that has not been deferred.", 409)
-  const snapshot = await workBlockContext(scope, request, locals, task.id, block)
-  const report = await workBlockReport(scope, block, snapshot, request.signal)
-  const latest = await workBlockContext(scope, request, locals, task.id, block)
-  if (latest.context !== snapshot.context) {
-    return Response.json({ code: "TASK_WORK_BLOCK_CONTEXT_CHANGED", timezone: latest.timezone }, { status: 409, headers })
+  const { report, timezone } = await checkWorkBlock(scope, request, locals, task.id, block)
+  if (!report) {
+    return Response.json({ code: "TASK_WORK_BLOCK_CONTEXT_CHANGED", timezone }, { status: 409, headers })
   }
   return Response.json(report, { headers })
 })

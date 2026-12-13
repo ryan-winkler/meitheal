@@ -1763,6 +1763,7 @@ const paths = {
   "/api/tasks/{id}/work-block-conflicts": {
     post: {
       operationId: "checkTaskWorkBlock",
+      security: ingressSession,
       tags: ["Tasks"],
       summary: "Check planned hours against visible tasks and authorized calendars",
       description: "Requires a signed-in Board editor. Returns times without titles. Incomplete coverage does not indicate free time.",

@@ -50,7 +50,7 @@ function restoreTodayFocus() {
       section.tabIndex = -1
       section.focus()
     }
-    showToast(msg(saved ? "confirmed" : "cleared"))
+    if (saved !== undefined) showToast(msg(saved ? "confirmed" : "cleared"))
   } catch { /* browser storage may be unavailable */ }
 }
 
@@ -77,7 +77,10 @@ pageLifecycle.onPageLoad(signal => {
   let timezone = resolveTimezone(window.mSettings?.timezone)
   get("zone").textContent = timezone
   const locale = window.mI18n?.locale === "ga" ? "ga-IE" : "en-IE"
-  type Session = { id: string, opener: HTMLElement, lifetime: AbortController, context: TaskApiContext }
+  type Session = {
+    id: string, opener: HTMLElement, lifetime: AbortController, context: TaskApiContext,
+    before?: WorkBlockTask, refresh?: boolean
+  }
   let session: Session | undefined
   let task: WorkBlockTask | null = null
   let report: AbortController | undefined
@@ -177,6 +180,21 @@ pageLifecycle.onPageLoad(signal => {
     status.textContent = msg(reason)
   }
 
+  function publish(active: Session, updated: WorkBlockTask, previousVersion?: number, saved?: boolean) {
+    const today = Boolean(document.getElementById("today-work"))
+    const detail = active.opener.id === "td-work-block"
+    if (today) {
+      try {
+        sessionStorage.setItem(FOCUS_KEY, JSON.stringify({
+          id: active.id, board: active.context.boardId, actor: active.context.actorKey, saved,
+        }))
+      } catch { /* Focus restoration is optional when storage is disabled. */ }
+      refreshAfterDetail = detail
+    }
+    active.refresh = today && !detail
+    document.dispatchEvent(new CustomEvent("meitheal:work-block-current", { detail: { task: updated, previousVersion } }))
+  }
+
   async function load(initial: boolean) {
     const active = session
     if (!active) return
@@ -195,9 +213,13 @@ pageLifecycle.onPageLoad(signal => {
       const due = calendarDayFromInput(data.due_date, timezone)
       get("due").textContent = due ? msg("due").replace("{date}", due) : ""
       task = data
-      if (!initial) {
-        // A lost save reply can leave the underlying Inspector showing the old interval.
-        document.dispatchEvent(new CustomEvent("meitheal:work-block-current", { detail: { task: data } }))
+      const before = active.before
+      if (before && before.task_version !== data.task_version) {
+        // Only rebase the Inspector if both detail reads agree outside the planned interval.
+        const fields = (row: WorkBlockTask) => JSON.stringify({
+          ...row, updated_at: null, task_version: null, time_block_start: null, time_block_end: null,
+        })
+        publish(active, data, fields(before) === fields(data) ? before.task_version : undefined)
       }
       const saved = parseTaskWorkBlock(data.time_block_start, data.time_block_end)
       clear.hidden = data.time_block_start == null && data.time_block_end == null
@@ -307,6 +329,7 @@ pageLifecycle.onPageLoad(signal => {
     status.textContent = msg("saving")
     controls()
     try {
+      active.before = task
       const previousVersion = task.task_version
       const times = { time_block_start: block?.start ?? null, time_block_end: block?.end ?? null }
       const updated = await send<WorkBlockTask>(active, "PUT", {
@@ -317,20 +340,9 @@ pageLifecycle.onPageLoad(signal => {
       if (updated.id !== active.id || updated.board_id !== active.context.boardId ||
           !Number.isSafeInteger(updated.task_version) || updated.time_block_start !== times.time_block_start ||
           updated.time_block_end !== times.time_block_end) return requireReload("save_failed")
-      const today = Boolean(document.getElementById("today-work"))
-      const detail = active.opener.id === "td-work-block"
-      if (today) {
-        try {
-          sessionStorage.setItem(FOCUS_KEY, JSON.stringify({
-            id: active.id, board: active.context.boardId, actor: active.context.actorKey, saved: !!block,
-          }))
-        } catch { /* Focus restoration is optional when storage is disabled. */ }
-        refreshAfterDetail = detail
-      }
-      document.dispatchEvent(new CustomEvent("meitheal:work-block-current", { detail: { task: updated, previousVersion } }))
+      publish(active, updated, previousVersion, !!block)
       dialog?.close()
-      if (detail || !today) showToast(block ? msg("saved").replace("{time}", intervalLabel(block)) : msg("cleared"))
-      document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", { detail: { action: "work-block", dataOnly: detail || !today } }))
+      if (!active.refresh) showToast(block ? msg("saved").replace("{time}", intervalLabel(block)) : msg("cleared"))
     } catch {
       if (live(active)) requireReload("save_failed")
     } finally {
@@ -371,14 +383,20 @@ pageLifecycle.onPageLoad(signal => {
   dialog.addEventListener("cancel", event => { if (saving) event.preventDefault() }, { signal })
   dialog.addEventListener("close", () => {
     if (dialog.open) return
+    const refresh = session && sameTaskApiContext(session.context, currentTaskApiContext()) ? session.refresh : undefined
     session?.lifetime.abort()
     session?.opener.focus()
     session = undefined
     unavailable()
+    // Keep the draft open during recovery, including when Today must reload.
+    if (refresh !== undefined) document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", {
+      detail: { action: "work-block", dataOnly: !refresh },
+    }))
   }, { signal })
   for (const type of ["meitheal:board-hidden", "meitheal:board-revoked"]) {
     document.addEventListener(type, () => {
       refreshAfterDetail = false
+      if (session) session.refresh = undefined
       if (dialog.open) dialog.close()
     }, { signal })
   }

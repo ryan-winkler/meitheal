@@ -1,5 +1,5 @@
 import { isWorkBlockEligible, parseTaskWorkBlock } from "@domains/tasks"
-import { workBlockContext } from "@lib/work-block-planning"
+import { checkWorkBlock } from "@lib/work-block-planning"
 import { scopePermits, type BoardScope } from "@domains/tasks/board-scope"
 import { taskHttpProjection, taskDetailHttpProjection } from "@lib/task-http-projection"
 import { readCurrentHARole } from "@domains/ha/current-admin"
@@ -485,22 +485,25 @@ export const PUT: APIRoute = withBoardScope({ resource: "task", action: "edit" }
     }
   }
 
+  let checkedPlan: Awaited<ReturnType<typeof checkWorkBlock>> | undefined
   if (plansTime) {
     const block = parseTaskWorkBlock(body.time_block_start, body.time_block_end)
     if (!block && (body.time_block_start !== null || body.time_block_end !== null)) {
       return apiError("Choose both UTC times between one minute and 24 hours apart, or clear both times.", 400)
     }
     if (block) {
-      const current = await repo.findTaskForCommand(resolvedId, "edit")
-      if (!current || !isWorkBlockEligible(current) || body.task_kind === "calendar_event" ||
-          (typeof body.status === "string" && !isWorkBlockEligible({ status: body.status }))) {
+      const current = currentTaskForEdit ?? await repo.findTaskForCommand(resolvedId, "edit")
+      if (!current || !isWorkBlockEligible(current) || !isWorkBlockEligible({
+        status: typeof sanitized.status === "string" ? sanitized.status : current.status,
+        task_kind: typeof sanitized.task_kind === "string" ? sanitized.task_kind : current.task_kind,
+      })) {
         return apiError("Select an open task that has not been deferred.", 409)
       }
       if ("work_block_context" in body || "work_block_timezone" in body) {
         if (!canReadTask || agentToken) return apiError("Check planned times from the Board.", 403)
-        const latest = await workBlockContext(scope, request, locals, resolvedId, block)
-        if (body.work_block_context !== latest.context || body.work_block_timezone !== latest.timezone) {
-          return Response.json({ code: "TASK_WORK_BLOCK_CONTEXT_CHANGED", timezone: latest.timezone }, { status: 409 })
+        checkedPlan = await checkWorkBlock(scope, request, locals, resolvedId, block)
+        if (!checkedPlan.report || body.work_block_context !== checkedPlan.report.context || body.work_block_timezone !== checkedPlan.timezone) {
+          return Response.json({ code: "TASK_WORK_BLOCK_CONTEXT_CHANGED", timezone: checkedPlan.timezone }, { status: 409 })
         }
       }
     }
@@ -646,6 +649,7 @@ export const PUT: APIRoute = withBoardScope({ resource: "task", action: "edit" }
       activity: resolveRecentActivityActor(locals, request),
       ...(requestId ? { activityRequestId: requestId } : {}),
       ...(version ? { version } : {}),
+      ...(checkedPlan ? { expectedWorkBlockOverlaps: checkedPlan.local } : {}),
       ...(expectedChecklists !== undefined ? { expectedChecklists } : {}),
       ...(expectedAssignedTo !== undefined ? { expectedAssignedTo } : {}),
       ...(reassignmentReceipt ? { reassignmentReceipt } : {}),
@@ -671,6 +675,9 @@ export const PUT: APIRoute = withBoardScope({ resource: "task", action: "edit" }
     return apiError("Could not save task completion. Try again.", 500)
   }
   if (!update.ok) {
+    if (update.errorCode === "work_block_changed") {
+      return Response.json({ code: "TASK_WORK_BLOCK_CONTEXT_CHANGED", timezone: checkedPlan?.timezone }, { status: 409 })
+    }
     if (update.errorCode === "assignee_mismatch") {
       return (await replayedAgentReassignment(repo, agentToken, resolvedId, body, expectedActor, scope.boardId)) ??
         apiError("Agent can only update tasks assigned to it", 403)

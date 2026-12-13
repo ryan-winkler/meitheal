@@ -610,6 +610,10 @@ test("planned time counts once per day and checks only the selected Board and ap
     version: { updatedAt: Number(planned.updated_at) },
   })
   expect(update.ok).toBe(true)
+  const stale = await repo.updateTask(neighbor.id, pair, {
+    version: { updatedAt: Number(neighbor.updated_at) }, expectedWorkBlockOverlaps: [],
+  })
+  expect(stale).toEqual({ ok: false, errorCode: "work_block_changed" })
   const counts = await repo.getCalendarTaskCounts("2026-10-01", "2026-10-31", zone)
   expect(counts[due]?.count).toBe(1)
   expect(counts["2026-10-25"]?.count).toBe(1)
@@ -633,6 +637,10 @@ test("planned time counts once per day and checks only the selected Board and ap
   expect(report.overlaps.map(row => row.kind)).toEqual(["task", "calendar"])
   expect(report.allDay).toEqual([{ kind: "calendar", start: "2026-10-25", end: "2026-10-26" }])
   expect(JSON.stringify(report)).not.toMatch(/Private event|Birthday|Other task|Personal/)
+  ha.setCalendarEvents([])
+  const changed = await workBlockReport(work, bounds, snapshot, req.signal)
+  expect(changed.context).not.toBe(report.context)
+  expect(changed.overlaps).toEqual([{ kind: "task", ...bounds }])
   const hidden = await workBlockContext(work, req, {} as App.Locals, planned.id, bounds)
   expect(hidden.sources).toBeNull()
   const restricted = await workBlockReport(work, bounds, hidden, req.signal)

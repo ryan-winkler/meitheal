@@ -384,7 +384,7 @@ function setupEventDelegation(container: HTMLElement, refreshReopened: ReturnTyp
         closeSnoozePopover()
         const item = document.querySelector(`.tli[data-id="${CSS.escape(id)}"]`) as HTMLElement | null
         // Moving the deadline can leave the task in Planned work or Promoted.
-        if (item?.querySelector(".tli__planned")) {
+        if (item?.querySelector(".tli__planned") && !isClosedStatus(item.dataset.status ?? "")) {
           refreshReopened(id, item.dataset.status ?? "pending", true)
           container.dispatchEvent(new CustomEvent("meitheal:today-deadline-changed"))
           return

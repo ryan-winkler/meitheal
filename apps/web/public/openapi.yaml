@@ -4840,6 +4840,7 @@ paths:
   /api/tasks/{id}/work-block-conflicts:
     post:
       operationId: checkTaskWorkBlock
+      security: *a9
       tags:
         - Tasks
       summary: Check planned hours against visible tasks and authorized calendars

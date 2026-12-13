@@ -12,6 +12,8 @@ Use an editable test task with a deadline. Set a block for the preceding day. Ve
 
 If availability is incomplete, check the selected Board, administrator status, Calendar binding and Core connection. Retry after an access or timezone change. A changed task requires a fresh read before another save. Check the original task after a lost response.
 
+Check the same free slot for two different tasks. Save both. The second save should return 409 and require a new check. Repeat with a new event on an approved calendar between check and save. Verify that the event stays unchanged and the user can review the overlap.
+
 For API updates, send `time_block_start` and `time_block_end` together as UTC timestamps with milliseconds. Set `updated_at` to the current `task_version`. Send two nulls to clear the block. A partial interval or missing version returns 400. A stale version returns 409. The browser uses `POST /api/tasks/{id}/work-block-conflicts` to check a proposal before saving.
 
 ## Check an overdue notification
