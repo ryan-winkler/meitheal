@@ -255,6 +255,8 @@ test("snoozing a completed row with retained planned hours removes it from Today
   await row.locator(".tli__snooze-btn").press("Enter")
   await page.locator('.snooze-option[data-snooze="1"]').press("Enter")
   await expect(row).toHaveCount(0)
+  await expect(page.locator("#today-due-list-count")).toHaveText("0")
+  await expect(page.locator("[data-today-due-empty]")).toBeVisible()
   const saved = await (await request.get("/api/tasks/" + id, { headers })).json()
   expect(saved.status).toBe("complete")
   expect(saved.due_date > day).toBe(true)

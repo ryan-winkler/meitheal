@@ -384,15 +384,19 @@ function setupEventDelegation(container: HTMLElement, refreshReopened: ReturnTyp
         closeSnoozePopover()
         const item = document.querySelector(`.tli[data-id="${CSS.escape(id)}"]`) as HTMLElement | null
         // Moving the deadline can leave the task in Planned work or Promoted.
+        container.dispatchEvent(new CustomEvent("meitheal:today-deadline-changed"))
         if (item?.querySelector(".tli__planned") && !isClosedStatus(item.dataset.status ?? "")) {
           refreshReopened(id, item.dataset.status ?? "pending", true)
-          container.dispatchEvent(new CustomEvent("meitheal:today-deadline-changed"))
           return
         }
         if (item) {
           item.style.opacity = "0"
           item.style.transition = "opacity 0.3s"
-          setTimeout(() => item.remove(), 300)
+          setTimeout(() => {
+            const list = item.closest<HTMLElement>("[data-today-task-list]")
+            item.remove()
+            if (list) updateTodaySection(container, list)
+          }, 300)
         }
       } catch {
         showToast("common.failed", "error")
@@ -1002,6 +1006,17 @@ function todayScopeParams(container: HTMLElement): URLSearchParams {
   return params
 }
 
+function updateTodaySection(container: HTMLElement, list: HTMLElement) {
+  const section = list.closest<HTMLElement>(".today-section")
+  if (!section) return
+  const openCount = list.querySelectorAll(".tli:not(.tli--done)").length
+  const count = section.querySelector(".today-section__count")
+  if (count) count.textContent = String(openCount)
+  if (list.id !== "today-due-list") section.hidden = !list.querySelector(".tli")
+  list.querySelector("[data-today-due-empty]")?.toggleAttribute("hidden", openCount > 0)
+  if (list.id === "today-carried-list") container.querySelector("[data-today-carried-empty]")?.toggleAttribute("hidden", Boolean(openCount))
+}
+
 function setupReopenedTodayTasks(
   container: HTMLElement,
   restoreFocusCard: (id: string, row?: HTMLElement) => void,
@@ -1071,12 +1086,7 @@ function setupReopenedTodayTasks(
             list.append(row)
             mountRow(row)
           }
-          const openCount = list.querySelectorAll(".tli:not(.tli--done)").length
-          const count = section.querySelector(".today-section__count")
-          if (count) count.textContent = String(openCount)
-          if (list.id !== "today-due-list") section.hidden = !list.querySelector(".tli")
-          list.querySelector("[data-today-due-empty]")?.toggleAttribute("hidden", openCount > 0)
-          if (list.id === "today-carried-list") container.querySelector("[data-today-carried-empty]")?.toggleAttribute("hidden", Boolean(openCount))
+          updateTodaySection(container, list)
         }
         for (const id of reopened) restoreFocusCard(id, focusRows.get(id))
         const unscheduled = container.querySelector<HTMLElement>("#section-unscheduled")

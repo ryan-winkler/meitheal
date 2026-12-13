@@ -68,6 +68,8 @@ The plan is visible to people who can read the task. The calendar check stays pr
 
 A task planned for Tuesday and due on Friday appears on both days. On Tuesday, look in **Work → Planned work**. A promoted, overdue or due task shows its plan on the existing row. A block that ends exactly at midnight ends on the previous day. **Unscheduled** lists work without a deadline or a valid plan.
 
+**Snooze** changes the deadline. An open task with time reserved for today can stay in **Planned work**. Snoozing a completed row removes it from the list and updates the section count. If no tasks are due, the list shows its empty state.
+
 ### Read the daily counters
 
 **Due Today** and **Carried Fwd** reflect their respective sections. **Remaining** counts each task once across these sections, **Promoted** and **Planned work**. **Completed** counts tasks in this view marked Complete and last updated on the current date in the household timezone. Open **Pinned tasks** from the sidebar to see your personal pins.
