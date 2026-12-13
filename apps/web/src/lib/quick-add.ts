@@ -153,13 +153,13 @@ export function quickAddPayload(
   return { payload, parsed, unresolvedAssignee }
 }
 
-export function formatQuickAddPreviewText(text: string, users: readonly QuickAddUserCandidate[]): string {
+export function formatQuickAddPreviewText(text: string, users: readonly QuickAddUserCandidate[], labels?: DOMStringMap): string {
   const parsed = parseQuickTask(text)
   const { displayName } = resolveQuickAddAssignee(parsed.assignee, users)
   return [
-    parsed.dueDate && `Due ${parsed.dueDate}`,
+    parsed.dueDate && `${labels?.due ?? "Due"} ${parsed.dueDate}`,
     parsed.priority && `P${parsed.priority}`,
     ...parsed.labels.map(l => `#${l}`),
-    parsed.assignee && (displayName ? `@${displayName}` : `@${parsed.assignee} (unassigned)`),
+    parsed.assignee && (displayName ? `@${displayName}` : `@${parsed.assignee} (${labels?.unassigned ?? "unassigned"})`),
   ].filter(Boolean).join(" · ")
 }

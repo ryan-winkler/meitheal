@@ -53,7 +53,7 @@ export async function openQuickAdd(trigger: HTMLElement | undefined, signal: Abo
   const updatePreview = () => {
     if (!preview) return
     const text = input.value.trim()
-    const summary = text ? formatQuickAddPreviewText(text, users) : ""
+    const summary = text ? formatQuickAddPreviewText(text, users, preview.dataset) : ""
     preview.textContent = summary
     preview.hidden = !summary
   }

@@ -36,7 +36,7 @@ const { locale } = Astro.props as { locale: Locale }
           {t("setup.quick_submit", locale)}
         </button>
       </div>
-      <p class="qa-parse-preview" data-quick-add-preview role="status" aria-live="polite" hidden></p>
+      <p class="qa-parse-preview" data-quick-add-preview data-due={t("quick_help.due", locale)} data-unassigned={t("quick_help.unassigned", locale)} role="status" aria-live="polite" hidden></p>
       <p class="sr-only" role="status" data-quick-add-saving hidden>{t("setup.quick_saving", locale)}</p>
       <p
         class="qa-dialog-error"

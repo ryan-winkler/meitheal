@@ -614,23 +614,24 @@ function setupQuickAdd(container: HTMLElement, refreshRow: (id: string, status: 
       }
 
       const parsed = parseQuickTask(val)
+      const copy = quickFeedback?.dataset
       const parts: Array<[IconName, string]> = []
 
-      if (parsed.dueDate) parts.push(["calendar-event", `Due: ${parsed.dueDate}`])
-      if (parsed.priority) parts.push(["alert-triangle", `Priority: P${parsed.priority}`])
+      if (parsed.dueDate) parts.push(["calendar-event", `${copy?.due}: ${parsed.dueDate}`])
+      if (parsed.priority) parts.push(["alert-triangle", `${copy?.priority}: P${parsed.priority}`])
       if (parsed.labels.length > 0) parts.push(["tag", parsed.labels.join(", ")])
       if (parsed.assignee) parts.push(["user", parsed.assignee])
 
       if (/^shopping:/i.test(val)) {
         const count = val.replace(/^shopping:\s*/i, "").split(",").filter(s => s.trim()).length
-        parts.push(["shopping-cart", `Shopping list (${count} items)`])
+        parts.push(["shopping-cart", `${copy?.shopping} (${count})`])
       }
       if (/^errand:/i.test(val)) {
         const count = val.replace(/^errand:\s*/i, "").split(",").filter(s => s.trim()).length
-        parts.push(["pin", `Errand list (${count} items)`])
+        parts.push(["pin", `${copy?.errand} (${count})`])
       }
 
-      if (!parts.length) parts.push(["calendar-event", "Due: Today (default)"])
+      if (!parts.length) parts.push(["calendar-event", copy?.defaultDue ?? ""])
 
       if (quickFeedback) {
         quickFeedback.replaceChildren(...parts.map(([icon, text]) => {

@@ -31,6 +31,7 @@ import UnifiedBar from "../components/layout/UnifiedBar.astro"
 import EmptyState from "../components/ui/EmptyState.astro"
 import InlineHelper from "../components/ui/InlineHelper.astro"
 import TaskListItem from "../components/tasks/TaskListItem.astro"
+import { t } from "../i18n/translations"
 import QuickAddHelpPopover from "../components/tasks/QuickAddHelpPopover.astro"
 import StatusBadge from "../components/ui/StatusBadge.astro"
 import { taskSurface } from "../lib/task-surface"
@@ -227,6 +228,7 @@ function unscheduledLink(page: number): string {
 const remainingCount = carriedForwardTasks.length + todayTasks.length + pinnedTasks.length
 const todayHeroSignal = `${todayTasks.length} due today · ${carriedForwardTasks.length} carried forward`
 const locale = Astro.cookies.get("meitheal-locale")?.value === "ga" ? "ga-IE" : "en-IE"
+const language = locale === "ga-IE" ? "ga" : "en"
 const todayDateLabel = formatDayHeading(todayDate, locale, todayTimeZone)
 const completionPercent = todayCompletionPercent(completedTodayCount, remainingCount)
 ---
@@ -327,22 +329,28 @@ const completionPercent = todayCompletionPercent(completedTodayCount, remainingC
       )}
       {canCreate && <div class="card today-shell__capture-card">
         <form id="quick-add-form" class="quick-add-form">
-          <label class="sr-only" for="quick-add-input">Add a task for today</label>
+          <label class="sr-only" for="quick-add-input">{t("quick_help.today", language)}</label>
           <input
             type="text"
             id="quick-add-input"
             class="form-input flex-1 quick-add-input"
-            placeholder="Add a task for today…"
+            placeholder={t("quick_help.today", language) + "…"}
             autocomplete="off"
           />
           <QuickAddHelpPopover targetInputId="quick-add-input" align="right" />
           <button type="submit" class="btn btn-primary quick-add-submit">
-            Add
+            {t("dashboard.add", language)}
           </button>
         </form>
-        <p class="quick-add-hint">Dates and lists work here too. Try “call dentist tomorrow” or “shopping: milk, eggs”.</p>
+        <p class="quick-add-hint">{t("quick_help.hint", language)}</p>
         <div
           id="quick-add-feedback"
+          role="status"
+          data-due={t("quick_help.due", language)}
+          data-priority={t("quick_help.priority", language)}
+          data-shopping={t("quick_help.shopping_list", language)}
+          data-errand={t("quick_help.errand_list", language)}
+          data-default-due={t("quick_help.default_due", language)}
           style="display: none; font-size: 11px; color: var(--text-muted); margin-top: 4px; padding-left: 2px;"
         ></div>
       </div>}

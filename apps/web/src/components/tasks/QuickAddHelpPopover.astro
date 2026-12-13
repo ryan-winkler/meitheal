@@ -10,6 +10,7 @@
  *
  * @domain tasks
  */
+import { t } from "../../i18n/translations"
 import Icon from "../ui/Icon.astro"
 
 interface Props {
@@ -18,6 +19,9 @@ interface Props {
 }
 
 const { targetInputId, align = "right" } = Astro.props
+const locale = Astro.cookies.get("meitheal-locale")?.value === "ga" ? "ga" : "en"
+const label = (key: string) => t("quick_help." + key, locale)
+const examples = ["task", "shopping", "errand"].map(label)
 const popoverId = `qa-help-popover-${targetInputId}`
 ---
 
@@ -26,10 +30,10 @@ const popoverId = `qa-help-popover-${targetInputId}`
     type="button"
     class="btn btn-ghost btn-icon qa-help-trigger"
     data-qa-help-toggle
-    aria-label="Quick add examples"
+    aria-label={label("examples")}
     aria-expanded="false"
     aria-controls={popoverId}
-    title="Quick add examples"
+    title={label("examples")}
   >
     <Icon name="help" size={16} sprite />
   </button>
@@ -41,19 +45,19 @@ const popoverId = `qa-help-popover-${targetInputId}`
     data-qa-target={targetInputId}
     popover="manual"
     role="dialog"
-    aria-label="Quick add examples"
+    aria-label={label("examples")}
     hidden
   >
     <div class="qa-help-popover__header">
       <div class="qa-help-popover__title">
         <Icon name="help" size={15} sprite />
-        <span>Quick add examples</span>
+        <span>{label("examples")}</span>
       </div>
       <button
         type="button"
         class="btn btn-ghost btn-icon qa-help-popover__close"
         data-qa-help-close
-        aria-label="Close quick add guide"
+        aria-label={label("close")}
       >
         <Icon name="x" size={14} sprite />
       </button>
@@ -61,60 +65,46 @@ const popoverId = `qa-help-popover-${targetInputId}`
 
     <div class="qa-help-popover__body">
       <p class="qa-help-popover__lead">
-        Include a date or priority in the title. Start with <strong>shopping:</strong> or <strong>errand:</strong> for a list.
+        <span data-qa-parsing>{label("intro")}</span>
+        <span data-qa-literal hidden>{label("literal")}</span>
+        {label("list_intro")} <strong>shopping:</strong> {label("or")} <strong>errand:</strong>
       </p>
 
       <dl class="qa-help-list">
-        <div class="qa-help-row">
-          <dt><Icon name="calendar" size={13} sprite /> Dates</dt>
+        <div class="qa-help-row" data-qa-parsing>
+          <dt><Icon name="calendar" size={13} sprite /> {label("dates")}</dt>
           <dd>
             <code>today</code>, <code>tomorrow</code>, <code>next monday</code>, <code>in 3 days</code>, <code>Jan 15</code>
           </dd>
         </div>
-        <div class="qa-help-row">
-          <dt><Icon name="flame" size={13} sprite /> Priority</dt>
+        <div class="qa-help-row" data-qa-parsing>
+          <dt><Icon name="flame" size={13} sprite /> {label("priority")}</dt>
           <dd>
-            <code>!!</code> (Critical P1), <code>!</code> (High P2), or <code>p1</code>–<code>p5</code>
+            <code>!!</code> (P1), <code>!</code> (P2), {label("or")} <code>p1</code>–<code>p5</code>
+          </dd>
+        </div>
+        <div class="qa-help-row" data-qa-parsing>
+          <dt><Icon name="tag" size={13} sprite /> {label("people")}</dt>
+          <dd>
+            <code>#label</code> {label("tag")} · <code>@name</code> {label("assign")}
           </dd>
         </div>
         <div class="qa-help-row">
-          <dt><Icon name="tag" size={13} sprite /> Labels &amp; People</dt>
+          <dt><Icon name="shopping-cart" size={13} sprite /> {label("lists")}</dt>
           <dd>
-            <code>#label</code> to tag · <code>@name</code> to assign
-          </dd>
-        </div>
-        <div class="qa-help-row">
-          <dt><Icon name="shopping-cart" size={13} sprite /> Instant Lists</dt>
-          <dd>
-            <code>shopping: 2x milk, eggs</code> · <code>errand: post office, bank</code>
+            <code>shopping:</code> · <code>errand:</code>
           </dd>
         </div>
       </dl>
 
       <div class="qa-help-examples">
-        <span class="qa-help-examples__label">Try an example in an empty field</span>
+        <span class="qa-help-examples__label">{label("try")}</span>
         <div class="qa-help-examples__chips">
-          <button
-            type="button"
-            class="qa-help-chip"
-            data-qa-help-example="Call dentist tomorrow !! #health @alex"
-          >
-            Call dentist tomorrow !! #health @alex
-          </button>
-          <button
-            type="button"
-            class="qa-help-chip"
-            data-qa-help-example="shopping: 2x milk, eggs, sourdough"
-          >
-            shopping: 2x milk, eggs, sourdough
-          </button>
-          <button
-            type="button"
-            class="qa-help-chip"
-            data-qa-help-example="errand: post office, dry cleaner friday p2"
-          >
-            errand: post office, dry cleaner friday p2
-          </button>
+          {examples.map((example, index) => (
+            <button type="button" class="qa-help-chip" data-qa-parsing={index === 0 || undefined} data-qa-help-example={example}>
+              {example}
+            </button>
+          ))}
         </div>
       </div>
     </div>
@@ -161,6 +151,10 @@ const popoverId = `qa-help-popover-${targetInputId}`
         if (!opening) return
         const guide = document.getElementById(toggle.getAttribute("aria-controls")!)
         if (!guide) return
+        const literal = window.__featureFlags?.nlp_parser === false
+        for (const row of guide.querySelectorAll<HTMLElement>("[data-qa-parsing], [data-qa-literal]")) {
+          row.hidden = row.hasAttribute("data-qa-parsing") ? literal : !literal
+        }
         trigger = toggle
         panel = guide
         const field = document.getElementById(guide.dataset.qaTarget!) as HTMLInputElement
@@ -262,6 +256,7 @@ const popoverId = `qa-help-popover-${targetInputId}`
     transform-origin: top left;
   }
 
+  .qa-help-popover [hidden],
   .qa-help-popover[hidden] {
     display: none !important;
   }
@@ -343,7 +338,7 @@ const popoverId = `qa-help-popover-${targetInputId}`
     gap: 5px;
     font-weight: 600;
     color: var(--text-primary);
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
 
   .qa-help-row dd {

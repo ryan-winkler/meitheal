@@ -10,7 +10,7 @@ Under **Settings → Tasks & Boards**, set **New task opens** to **Quick add** a
 
 With **Smart Task Parsing** enabled, type `Call dentist tomorrow !! #health` to set the due date to tomorrow in the household time zone, priority to 1 and the tag to health. Check the preview before you press Enter. If it is missing, check **Smart Task Parsing**. When it is off, dates, priority marks, tags and names stay in ordinary task titles. List prefixes still create lists, with these words kept in the list items. To assign someone, include a unique handle such as `@alex`. If more than one person matches or the directory is unavailable, the text stays in the title. Choose the person in the full form.
 
-Try `shopping: 2x milk, eggs` to make a shopping list with a quantity of two for milk. Use `errand: post office, bank` for a checklist. The **?** button opens examples. Clear the field before choosing one. Escape closes the guide and returns focus to the button.
+Try `shopping: 2x milk, eggs` to make a shopping list with a quantity of two for milk. Use `errand: post office, bank` for a checklist. The **?** button opens examples in the interface language. The Irish guide keeps command words such as `tomorrow` and `shopping:` in English so the parser can read them. With Smart Task Parsing off, the guide offers list examples only. Clear the field before choosing one. Escape closes the guide and returns focus to the button.
 
 Choose **Open full task form** to check dates, priority, tags, assignment and individual list items before saving. To save directly from Quick Add, choose **Add task** or press Enter.
 
