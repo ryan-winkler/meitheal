@@ -1,5 +1,6 @@
-import type { Client } from "@libsql/client"
 import { createHash } from "node:crypto"
+import type { Client } from "@libsql/client"
+import { commentOwnerKey } from "../../lib/comment-owner"
 
 export type WorkResource =
   | "board"
@@ -250,11 +251,11 @@ export function scopeIntakeSubmission(scope: BoardScope): ScopeState["intakeSubm
 export function scopeCommentOwnerKey(scope: BoardScope): string | null {
   requireBoardScope(scope)
   if (scope.principal.kind === "local_operator" && principalProof(scope.principal)?.checkSession) {
-    return createHash("sha256").update(`comment-owner:local:${scope.principal.id}`).digest("hex")
+    return commentOwnerKey("local", scope.principal.id)
   }
   if (scope.principal.kind !== "ha_user" && scope.principal.kind !== "agent") return null
   const kind = scope.principal.kind === "ha_user" ? "home-assistant" : "automation"
-  return createHash("sha256").update(`comment-owner:${kind}:${scope.principal.id}`).digest("hex")
+  return commentOwnerKey(kind, scope.principal.id)
 }
 
 export function scopeMentionRecipientKey(scope: BoardScope): string | null {

@@ -4,7 +4,8 @@ import {
   LocalAccountError, accountWrite, codeDigest, issueCode, localHandle, recordAccountEvent,
   revokeAccountAccess, startRecovery,
 } from "../../../scripts/local-account-codes.mjs"
-import { canDisableBoardOwner, enrollOperatorBoards } from "../../../scripts/local-board-enrollment.mjs"
+import { adoptOperatorReactions, canDisableBoardOwner, enrollOperatorBoards } from "../../../scripts/local-board-enrollment.mjs"
+import { commentOwnerKey } from "../../lib/comment-owner"
 import { isLocalSessionActive } from "./browser-sessions"
 
 export { LocalAccountError }
@@ -129,6 +130,7 @@ export async function redeemLocalCode(
       if (!label || label.length > 64 || /[\p{Cc}\p{Bidi_Control}]/u.test(label)) throw new LocalAccountError("invalid_display_name")
       const first = grant.purpose === "setup"
       const id = first ? await enrollOperatorBoards(tx) : randomUUID()
+      if (first) await adoptOperatorReactions(tx, commentOwnerKey("local", id))
       await tx.execute({
         sql: "INSERT INTO local_accounts(id, handle, display_name, is_admin, password_hash) VALUES (?, ?, ?, ?, ?)",
         args: [id, name, label, Number(first), passwordHash],

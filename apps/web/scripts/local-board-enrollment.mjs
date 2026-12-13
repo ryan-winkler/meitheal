@@ -33,3 +33,12 @@ export async function canDisableBoardOwner(tx, accountId) {
   })
   return rows.length === 0
 }
+
+// Only after the verified operator redeems the setup code, in the same writer.
+export async function adoptOperatorReactions(tx, owner) {
+  const { rows } = await tx.execute("SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name='task_reactions'")
+  if (rows.length) await tx.execute({
+    sql: "UPDATE task_reactions SET owner_key=? WHERE owner_key='local:standalone'",
+    args: [owner],
+  })
+}

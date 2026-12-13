@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto"
+import { createHash, randomBytes } from "node:crypto"
 import { mkdtemp, readdir, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -291,4 +291,16 @@ test("host retirement reserves the lost login and requires fresh proofs for a re
   await linkLocalIdentity(db, fresh!, current, replacement)
   expect(await findLocalIdentity(db, original)).toBeNull()
   expect(await findLocalIdentity(db, replacement)).toMatchObject({ id: sam.id })
+})
+
+test("only the first administrator adopts existing operator reactions", async () => {
+  await db.execute("INSERT INTO tasks (id,title,status,idempotency_key,request_id,created_at,updated_at) VALUES ('old','Before setup','active','old','old',1,1)")
+  await db.execute("INSERT INTO task_reactions (task_id,owner_key,content,author) VALUES ('old','local:standalone','👍','Operator'),('old','automation','👍','Automation')")
+  const { owner, sid } = await setup()
+  const invite = await issueLocalInvite(db, owner.id, "sam", sid)
+  await redeemLocalCode(db, invite.code, "sam", "Sam", freshPassword())
+  const rows = await db.execute("SELECT owner_key FROM task_reactions ORDER BY id")
+  expect(rows.rows.map(row => row.owner_key)).toEqual([
+    createHash("sha256").update("comment-owner:local:" + owner.id).digest("hex"), "automation",
+  ])
 })

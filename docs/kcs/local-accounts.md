@@ -8,9 +8,11 @@ description: "Create a standalone administrator, invite household members and re
 
 Use these steps on the **standalone** service. Home Assistant controls its own sign-in. Its App rejects these host commands.
 
+For a durable installation from source, set the mode and address before the first migration. The default development server uses disposable, unbound data. Standalone mode refuses a database with a missing installation binding.
+
 ## Set up the first administrator
 
-1. Start the standalone service once to create or upgrade its database. Confirm the direct HTTPS address and the volume. If you already used Meitheal locally, verify which person controlled the original operator and review that person's Board grants before continuing. The first administrator inherits that operator's identity and history. Stop if the ownership is uncertain.
+1. Start the standalone service once to create or upgrade its database. Confirm the direct HTTPS address and the volume. If you already used Meitheal locally, verify which person controlled the original operator and review that person's Board grants before continuing. The first administrator inherits that operator's identity, history and reactions. Stop if the ownership is uncertain.
 2. Open a private terminal on the host. Run the command as the service user, with the same mode, origin, database and Board marker as the standalone server. This example uses the packaged image and the default marker. Substitute your own container name, address and handle.
 
    ```sh
