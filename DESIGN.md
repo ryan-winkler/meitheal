@@ -100,3 +100,15 @@ This file is the canonical design-engineering specification and `learn-taste` le
 | Kanban resting color fills, intra-lane order, & move flash | Scoped `.kanban-card` overrides stripped resting `[data-task-color]` fills, native drag only moved lane-to-lane, and moves flashed `Loading board…` | Restore theme-aware resting `.kanban-card[data-task-color]` fills, replace native drag with SortableJS supporting exact intra-lane and cross-lane drop positioning with GPU settle feedback, and suppress `aria-busy` / `Loading board…` on background move syncs | Preserves color coding across every view and delivers calm, buttery-smooth spatial feedback without jarring flashes (Gestalt Similarity, Interaction Craft) |
 | Curated light themes & Table SortableJS alignment | Only one light theme existed; Table header/row checkboxes were misaligned and clipped, `#bulk-bar` wrapped onto 2 lines, and grouped rows blocked drag-and-drop | Add 4 WCAG AA light themes (`Zen Paper`, `Catppuccin Latte`, `Nordic Frost`, `Solarized Dawn`) with `96×64` Tabler SVG tiles; align `.col-checkbox` (`68px`) with a drag-handle spacer + Tabler SVG checkmarks; tighten filter/bulk bars; add `.is-selected` Tabler highlighting and SortableJS flat + nested cross-group row dragging | Eliminates alignment/wrapping defects, honors user environment preferences, and brings unified direct-manipulation sorting to grouped and flat tables (Gestalt Alignment, Tabler First, Nielsen #4/#7) |
 | Plan time on a phone | The shared dialog hid the borders of inactive fields. The main action wrapped onto a short row. | Keep the time and duration fields visible at rest. Give the primary action a full row on small screens. | A person can identify editable values without a pointer and distinguish saving from checking again. |
+
+### Comments and reactions
+
+- **Before** The composer smile button toggled task reactions, and the same click dismissed the panel.
+- **After** The picker sits beside the draft. It inserts at the caret and returns focus to the text field. Each reaction stays with the item it changes.
+- **Why** A person can add an emoji while writing without publishing anything or losing their place.
+
+### Task details on phones and larger screens
+
+- **Before** A second scroll container could move Close out of reach. An empty label list reserved a row and ordinary tasks showed a blank event form.
+- **After** Only the reading column scrolls. Kind shares the properties grid. An empty description starts short, with mode controls visible. Event details opens for saved dates, a location or an event.
+- **Why** Keep the title, shopping list and due date easy to find. Leave room for full dates and assignments on a narrow phone.

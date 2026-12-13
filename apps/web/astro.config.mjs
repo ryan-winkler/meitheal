@@ -31,6 +31,19 @@ writeFileSync(
   JSON.stringify({ version: MEITHEAL_VERSION, generatedAt: new Date().toISOString() })
 );
 
+// A dynamic import runs after its host and all static imports have loaded.
+// Vite handles CSS separately. Keep the original order of all other preloads.
+const staticImports = new Map()
+
+function resolvePreloads(_target, dependencies, { hostId, hostType }) {
+  if (hostType !== "js" || !staticImports.has(hostId)) return dependencies
+  const loaded = new Set([hostId])
+  for (const file of loaded) {
+    for (const dependency of staticImports.get(file) ?? []) loaded.add(dependency)
+  }
+  return dependencies.filter(file => !loaded.has(file))
+}
+
 export default defineConfig({
   site: process.env.SITE_URL || "http://localhost:3000",
   output: "server",
@@ -112,6 +125,25 @@ export default defineConfig({
     plugins: [
       // Tailwind CSS v4 — replaces @astrojs/tailwind integration
       tailwindcss(),
+      {
+        name: "client-static-imports",
+        apply: "build",
+        // Astro sets modulePreload when it creates the Vite environments.
+        // Merge with that policy after creation and only for the browser.
+        configEnvironment(name) {
+          if (name === "client") return { build: { modulePreload: { resolveDependencies: resolvePreloads } } }
+        },
+        generateBundle: {
+          order: "pre",
+          handler(_, bundle) {
+            if (this.environment.name !== "client") return
+            staticImports.clear()
+            for (const chunk of Object.values(bundle)) {
+              if (chunk.type === "chunk") staticImports.set(chunk.fileName, chunk.imports)
+            }
+          },
+        },
+      },
       // Fix font 404s in HA ingress: @fontsource CSS embeds absolute
       // url(/_astro/font.woff2) paths. Static CSS files bypass middleware
       // rewriting, so browsers resolve against HA root → 404.
