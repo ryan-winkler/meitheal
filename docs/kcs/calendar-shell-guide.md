@@ -37,9 +37,10 @@ Select **Check for overlaps**. If the time occurs twice, choose the UTC offset w
 
 - With a full check, use **Save time** for an open slot. If times overlap, change the proposal or choose **Save anyway**.
 - With a partial check, review any known overlaps and retry or choose **Save without a full check**. This option takes precedence even if times overlap. Limited access, unavailable calendars, more than five calendars, or more than 25 entries in either results list can limit the check.
-- If the check fails, retry before saving. Check again if the schedule or household timezone changes. If the task changes or a save is uncertain, choose **Reload task**, compare the saved plan with your proposal and check again if you still need to save.
+- If the check fails, retry before saving. Check again if the schedule or household timezone changes. Home Assistant results reflect the displayed check time. If calendar entries may have changed, choose **Check again** before saving.
+- After a stale or unconfirmed save, use **Reload task** when offered. Compare the saved plan with your proposal and check again if you still need to save. If the task is unavailable, close the dialog and check whether it remains open, accessible and editable.
 
-A task can have one block. The day drawer shows planned time and the separate deadline. Both can fall on the same day without counting the task twice. A block crossing midnight appears on both days unless it ends exactly at midnight. To remove it, choose **Move time** and **Clear time**. Anyone who can read the task can see its planned hours. Planning does not reserve a slot in Home Assistant.
+A task can have one block. On each day the block overlaps, the day drawer shows the planned hours and any deadline. On a separate deadline day, the drawer shows the task without the planned hours. Both can fall on the same day without counting the task twice. A block crossing midnight appears on both days unless it ends exactly at midnight. To remove it, choose **Move time** and **Clear time**. Anyone who can read the task can see its planned hours. Planning does not reserve a slot in Home Assistant.
 
 ### Open a day drawer and create follow-up work
 
