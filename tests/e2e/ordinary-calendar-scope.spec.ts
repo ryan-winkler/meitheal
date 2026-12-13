@@ -534,7 +534,12 @@ test("manual Calendar reconciliation cannot complete work through a child's serv
     { uid: "remaining", summary: "Other event", start: today, end: shiftCalendarDay(today, 1) }
   ])
   const result = await syncFromHA(binding.id, childWork, { resource: "task", action: "edit" })
-  expect(result.failed).toBeTruthy()
+  // An omission no longer requests a completion. The child can import the
+  // new event but still cannot use the service grant to complete the old one.
+  expect(result.failed).toBeUndefined()
+  expect(result.created).toBe(1)
+  const denied = await resolveIntegrationScope(db, binding.id, 1, { resource: "task", action: "complete" }, childWork)
+  expect(denied.ok).toBe(false)
   expect((await new TaskRepository(db, await scope(owner, id)).findById(item.id))?.status).toBe(
     "pending"
   )
