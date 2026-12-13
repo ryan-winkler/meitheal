@@ -258,6 +258,14 @@ Use a disposable Board and a synthetic CalDAV profile. Run the [calendar setup](
 
 For a missing source, verify the current Board, destination and permissions. Review the encrypted profile after changing the installation key. For incomplete sync, check the selected collection paths and access, then retry the affected source. Never log passwords or household event details.
 
+### Verify calendar schedule changes
+
+1. Hold two Home Assistant calendar requests. Change a queued source to **Manual only** and keep another scheduled. Release both requests. Only the unchanged scheduled calendar should start automatically.
+2. Reconnect Home Assistant during calendar startup. Verify a single initial import. Check that a saved 30-second interval now runs once a minute and an explicit zero waits for **Sync now**.
+3. Change the selected CalDAV collection during an active request. The new schedule must start once that request finishes. Repeat with **Manual only** and check that no new request starts.
+4. Interrupt a settings read before the second Board. Verify that its existing import remains active. After a successful refresh, a removed profile or approval must stop the corresponding jobs.
+5. Add an unselected collection with a query string. The approved imports must remain healthy. Remove a selected collection and verify that sync reports the missing calendar.
+
 ### Calendar Sync Loop & Ticket Details Check
 
 Use this after changing `calendar-bridge.ts`, `calendar-event-identity.ts`, `due-date-reminders.ts`, or `cleanup-corrupt-titles.ts`.

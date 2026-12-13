@@ -484,6 +484,68 @@ test("an unavailable HA socket cannot block or repeat an approved CalDAV import"
   }
 })
 
+test("unsupported discovery entries never count as an import failure unless an approved path is missing", async ({
+  environment: { dav }
+}) => {
+  dav.calendars = ["good", "archive/?view=shared"]
+  dav.events.good = ["selected"]
+  const { id, generation } = fixture.binding
+  await startCalDAVSync(origin, 0, { bindingId: id, generation }, [collectionId(origin, "/good/")])
+  expect(await syncCalDAVEvents(id)).toEqual({ created: 1, updated: 0, total: 1 })
+  expect(dav.reports).toBe(1)
+  dav.calendars = ["archive/?view=shared"]
+  expect((await syncCalDAVEvents(id)).failed).toBeTruthy()
+  expect(dav.reports).toBe(1)
+})
+
+for (const manual of [false, true]) {
+  test(`CalDAV honours the latest ${manual ? "manual" : "scheduled"} selection after an earlier report finishes`, async ({
+    environment: { db, dav }
+  }) => {
+    const { saveCalDAVApproval, readWorkDestinations } = await import("../../apps/web/src/domains/tasks")
+    const { currentBoardScope } = await import("../helpers/current-board-scope")
+    const { refreshCalDAV } = await import("../../apps/web/src/domains/calendar")
+    const { id, generation } = fixture.binding
+    dav.events.good = ["old"]
+    dav.events.bad = ["new"]
+    await startCalDAVSync(origin, 0, { bindingId: id, generation }, [collectionId(origin, "/good/")])
+    let release!: () => void
+    const blocked = new Promise<void>(resolve => { release = resolve })
+    const fetch = globalThis.fetch
+    globalThis.fetch = (async (input, init) => {
+      const response = await fetch(input, init)
+      if (init?.method === "REPORT") await blocked
+      return response
+    }) as typeof globalThis.fetch
+    const previous = syncCalDAVEvents(id)
+    const select = async (intervalMs: number) => {
+      const binding = (await readWorkDestinations(db))!.bindings.find(item => item.id === id)!
+      const scope = await currentBoardScope(db, "household", fixture.scope.principal, { resource: "board", action: "manage" })
+      expect(await saveCalDAVApproval(db, scope, binding,
+        { intervalMs, collections: [collectionId(origin, "/bad/")] })).toBe(true)
+      await refreshCalDAV()
+    }
+    try {
+      await expect.poll(() => dav.reports).toBe(1)
+      await select(300_000)
+      if (manual) await select(0)
+      expect(dav.reports).toBe(1)
+    } finally {
+      globalThis.fetch = fetch
+      release()
+      await previous
+    }
+    if (manual) {
+      expect(await syncCalDAVEvents(id)).toMatchObject({ created: 1 })
+    } else {
+      await expect.poll(async () => (await getCalendarSyncStatus()).entities[0]?.lastSuccessAt,
+        { timeout: 1_500 }).toBeTruthy()
+    }
+    expect(dav.reports).toBe(2)
+    expect((await db.execute("SELECT title FROM tasks")).rows).toEqual([{ title: "new" }])
+  })
+}
+
 test("each Board sees only its selected collection and one pause leaves the other import active", async ({
   environment: { db, dav }
 }) => {
@@ -508,6 +570,16 @@ test("each Board sees only its selected collection and one pause leaves the othe
   await refreshCalDAV()
   expect((await getCalendarSyncStatus(await scope(home))).entityCount).toBe(1)
   expect((await getCalendarSyncStatus(await scope(family))).entityCount).toBe(1)
+  const execute = db.execute.bind(db)
+  db.execute = async statement => {
+    if (typeof statement !== "string" && Array.isArray(statement.args) &&
+      statement.args.includes("caldav:approval:" + other.binding.id)) throw new Error("Approval read interrupted")
+    return execute(statement)
+  }
+  try {
+    await expect(refreshCalDAV()).rejects.toThrow("Approval read interrupted")
+  } finally { db.execute = execute }
+  expect((await getCalendarSyncStatus(await scope(family))).active).toBe(true)
   expect((await integrationRoute(manualSync, "/api/integrations/calendar/sync?board_id=household", {
     action: "discover", binding_id: other.binding.id, generation: other.binding.generation + 1,
   })).status).toBe(404)
@@ -525,6 +597,9 @@ test("each Board sees only its selected collection and one pause leaves the othe
   expect((await getCalendarSyncStatus(await scope(home))).active).toBe(false)
   expect((await getCalendarSyncStatus(await scope(family))).active).toBe(true)
   expect(await syncCalDAVEvents(other.binding.id)).toMatchObject({ updated: 1 })
+  await db.execute("DELETE FROM settings WHERE key='caldav_url'")
+  await refreshCalDAV()
+  expect((await getCalendarSyncStatus(await scope(family))).active).toBe(false)
 })
 
 test("an explicit CalDAV series survives retry, an invalid neighbor and a window with one extra date", async ({

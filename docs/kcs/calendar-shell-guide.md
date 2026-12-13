@@ -82,6 +82,10 @@ For CalDAV, select each collection once. If some calendars are missing, check th
 
 ### Calendar sync reports incomplete work or stops retrying
 
+If you change a schedule during an import, Meitheal waits for the current request to finish before starting the new schedule. Switching to **Manual only** cancels the queued start. When you upgrade, an older Home Assistant interval shorter than one minute runs once a minute. An explicit zero remains manual.
+
+A new CalDAV collection with an unsupported address does not interrupt other imports. If a selected collection disappears or its address changes, review the selection and approve its current path.
+
 Open **Settings → Connected Services → Calendar Sync** and check the selected entity and its last sync error. A failed event import or stale-event reconciliation keeps the entity in an error state. Manual sync returns an incomplete result (HTTP 502), including counts for imports already saved; those saved tasks remain available.
 
 Clearing all selected Home Assistant calendars also stops the App from picking up an older saved calendar after a restart. Choose a current source to resume its sync.

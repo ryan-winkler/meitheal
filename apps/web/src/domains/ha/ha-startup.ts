@@ -51,6 +51,7 @@ async function getDB() {
 
 let initialized = false;
 let initializing = false;
+let stopCalendarListener: (() => void) | undefined
 const UNCONFIGURED_RETRY_MS = 5_000
 let unconfiguredStartup: {
   client: Awaited<ReturnType<typeof getDB>>
@@ -152,11 +153,8 @@ export async function initHAIntegrations(): Promise<void> {
     // Step 3: Read saved todo sync settings and auto-start
     await autoStartTodoSync();
 
-    // Step 4: Read saved calendar sync settings and auto-start
-    await autoStartCalendarSync("ha")
-    onHAConnectionStatus(state => {
-      if (state === "connected") void autoStartCalendarSync("ha")
-    })
+    // Step 4: Start calendar registration and keep one reconnect listener.
+    stopCalendarListener ??= await watchHACalendars()
 
     // Step 5: Auto-start Grocy sync from persisted settings
     await autoStartGrocySync();
@@ -276,6 +274,16 @@ async function autoStartTodoSync(): Promise<void> {
       message: `Failed to auto-start todo sync: ${err}`,
     });
   }
+}
+
+/** Subscribe before the first status read. The serialized refresh keeps an
+ * unchanged registration if the socket reconnects during startup. */
+export async function watchHACalendars() {
+  const unsubscribe = onHAConnectionStatus(state => {
+    if (state === "connected") void autoStartCalendarSync("ha")
+  })
+  await autoStartCalendarSync("ha")
+  return unsubscribe
 }
 
 /** Local CalDAV starts after Board checks even when the HA socket is unavailable. */

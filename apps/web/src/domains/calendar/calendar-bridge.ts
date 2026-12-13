@@ -1,4 +1,4 @@
-import { collectionId, readCalDAVProfile } from "./caldav-collections"
+import { selectableCollectionId, readCalDAVProfile } from "./caldav-collections"
 import { serializeCalendarDelivery } from "./calendar-delivery"
 import { hasCalendarSyncOptOut, ticketDetailsEnabled } from "./calendar-policy"
 import { createHash } from "node:crypto"
@@ -192,8 +192,18 @@ async function ensureSchemaOnce() {
   await mod.ensureSchema()
 }
 
-/** Concurrency guard — prevents overlapping syncs for the same entity */
-const syncingEntities = new Set<string>()
+/** Manual requests and timer ticks skip a busy source. A new registration can
+ * wait for its predecessor to release the binding without polling the provider. */
+const syncingEntities = new Map<string, Promise<void>>()
+
+function beginImport(running: Map<string, Promise<void>>, id: string) {
+  let finish!: () => void
+  running.set(id, new Promise<void>(resolve => { finish = resolve }))
+  return () => {
+    running.delete(id)
+    finish()
+  }
+}
 
 /** Debounce timers — stored separately so stopSingleEntitySync can cancel them */
 const debounceTimers = new Map<string, ReturnType<typeof setTimeout>>()
@@ -283,13 +293,13 @@ export async function startMultiCalendarSync(configs: CalendarSyncConfig[], opti
   for (const id of activeSyncs.keys()) {
     if (!capped.some(config => config.bindingId === id)) stopSingleEntitySync(id)
   }
-  const changed = capped.filter(config => {
+  const changed: EntitySyncState[] = []
+  for (const config of capped) {
     const current = activeSyncs.get(config.bindingId)
-    if (current && JSON.stringify(current.config) === JSON.stringify(config)) return false
+    if (current && JSON.stringify(current.config) === JSON.stringify(config)) continue
     stopSingleEntitySync(config.bindingId)
-    startSingleEntitySync(config, true)
-    return true
-  })
+    changed.push(startSingleEntitySync(config, true))
+  }
 
   logger.log("info", {
     event: "calendar.sync.multi_started",
@@ -300,10 +310,10 @@ export async function startMultiCalendarSync(configs: CalendarSyncConfig[], opti
     metadata: { entities: capped.map((c) => c.entityId) }
   })
 
-  const inboundConfigs = changed.filter((c) => c.syncMode !== "export" && c.syncIntervalMs > 0)
-  const firstPass = runWithConcurrency(inboundConfigs, CALENDAR_MAX_CONCURRENCY, async (config) => {
+  const inbound = changed.filter(({ config }) => config.syncMode !== "export" && config.syncIntervalMs > 0)
+  const firstPass = runWithConcurrency(inbound, CALENDAR_MAX_CONCURRENCY, async state => {
     try {
-      await syncEntityFromHA(config.bindingId)
+      await firstHAImport(state)
     } catch (err) {
       logger.log("error", {
         event: "calendar.sync.initial_failed",
@@ -360,6 +370,7 @@ function armPendingEntityIntervals(): void {
       continue
     }
     state.timer = setInterval(() => {
+      if (activeSyncs.get(entityId) !== state) return
       syncEntityFromHA(entityId).catch((err) => {
         logger.log("error", {
           event: "calendar.sync.interval_error",
@@ -373,8 +384,16 @@ function armPendingEntityIntervals(): void {
   }
 }
 
+async function firstHAImport(state: EntitySyncState) {
+  const { bindingId } = state.config
+  const previous = syncingEntities.get(bindingId)
+  if (previous) await previous
+  if (activeSyncs.get(bindingId) !== state || state.config.syncIntervalMs <= 0) return
+  await syncEntityFromHA(bindingId)
+}
+
 /** Internal: start sync for a single entity */
-function startSingleEntitySync(config: CalendarSyncConfig, deferInitialSync = false): void {
+function startSingleEntitySync(config: CalendarSyncConfig, deferInitialSync = false): EntitySyncState {
   const state: EntitySyncState = {
     config,
     timer: null,
@@ -393,6 +412,7 @@ function startSingleEntitySync(config: CalendarSyncConfig, deferInitialSync = fa
     // Subscribe to state changes — debounced to avoid sync churn from frequent entity updates
     const [debouncedSync, cancelDebounce] = debounceWithCancel(
       async () => {
+        if (activeSyncs.get(config.bindingId) !== state) return
         logger.log("info", {
           event: "calendar.sync.entity_changed",
           domain: "calendar",
@@ -425,7 +445,7 @@ function startSingleEntitySync(config: CalendarSyncConfig, deferInitialSync = fa
 
   // Initial inbound sync (skipped for export-only via mode guard in syncEntityFromHA)
   if (!deferInitialSync && config.syncMode !== "export" && config.syncIntervalMs > 0) {
-    syncEntityFromHA(config.bindingId).catch((err) => {
+    firstHAImport(state).catch((err) => {
       logger.log("error", {
         event: "calendar.sync.initial_failed",
         domain: "calendar",
@@ -449,6 +469,7 @@ function startSingleEntitySync(config: CalendarSyncConfig, deferInitialSync = fa
       interval_ms: config.syncIntervalMs
     }
   })
+  return state
 }
 
 /**
@@ -552,7 +573,7 @@ async function syncEntityFromHA(
     return { created: 0, updated: 0, total: 0, skipped: "sync already running" }
   }
   if (state && manualRetry) state.consecutiveFailures = 0
-  syncingEntities.add(bindingId)
+  const finish = beginImport(syncingEntities, bindingId)
   let timeout: ReturnType<typeof setTimeout> | undefined
 
   try {
@@ -598,7 +619,7 @@ async function syncEntityFromHA(
     throw err
   } finally {
     clearTimeout(timeout)
-    syncingEntities.delete(bindingId)
+    finish()
   }
 }
 
@@ -2450,7 +2471,7 @@ interface CalDAVSyncState {
 }
 
 const caldavSyncStates = new Map<string, CalDAVSyncState>()
-const syncingCalDAVBindings = new Set<string>()
+const syncingCalDAVBindings = new Map<string, Promise<void>>()
 
 /**
  * Start periodic CalDAV sync. Independent error boundary — CalDAV
@@ -2488,12 +2509,14 @@ export async function startCalDAVSync(
   caldavSyncStates.set(binding.bindingId, state)
   // Zero registers the source for explicit manual requests only.
   if (intervalMs > 0) {
-    void syncCalDAVFromServer(binding.bindingId).catch(() => {})
-    state.timer = setInterval(() => {
-      syncCalDAVFromServer(binding.bindingId).catch(() => {
-        /* logged inside */
-      })
-    }, intervalMs)
+    const run = () => {
+      if (caldavSyncStates.get(state.bindingId) !== state || state.intervalMs <= 0) return
+      void syncCalDAVFromServer(state.bindingId).catch(() => {})
+    }
+    const previous = syncingCalDAVBindings.get(state.bindingId)
+    if (previous) void previous.then(run)
+    else run()
+    state.timer = setInterval(run, intervalMs)
   }
 
   logger.log("info", {
@@ -2541,13 +2564,15 @@ async function caldavContext(
     originatingActor,
     originatingOperation
   )
+  if (!resolved.ok && (resolved.errorCode === "continuity_locked" || resolved.errorCode === "stale"))
+    throw new BoardOperationError(resolved.errorCode)
   if (
     !resolved.ok ||
     resolved.value.binding.purpose !== "calendar.sync" ||
     resolved.value.binding.integration !== "caldav" ||
     resolved.value.binding.sourceId !== "configured-caldav"
   )
-    throw new Error("CalDAV binding is unavailable")
+    throw new BoardOperationError("unavailable", "CalDAV binding is unavailable")
   return resolved.value
 }
 async function syncCalDAVFromServer(
@@ -2563,7 +2588,7 @@ async function syncCalDAVFromServer(
   if (manualRetry) state.consecutiveFailures = 0
   if (state.consecutiveFailures >= 5)
     return { created: 0, updated: 0, total: 0, skipped: "CalDAV sync is in failure backoff" }
-  syncingCalDAVBindings.add(bindingId)
+  const finish = beginImport(syncingCalDAVBindings, bindingId)
   try {
     const context = await caldavContext(state, originatingActor, originatingOperation)
     const result = await importCalDAVEvents(state, context)
@@ -2584,7 +2609,7 @@ async function syncCalDAVFromServer(
     state.consecutiveFailures++
     return { created: 0, updated: 0, total: 0, failed: state.lastSyncError }
   } finally {
-    syncingCalDAVBindings.delete(bindingId)
+    finish()
   }
 }
 
@@ -2651,8 +2676,9 @@ async function importCalDAVEvents(
 
     const remaining = new Set(state.collections)
     for (const cal of calendars) {
+      const id = selectableCollectionId(config.url, cal.href)
+      if (!id || !remaining.delete(id)) continue
       try {
-        if (!remaining.delete(collectionId(config.url, cal.href))) continue
         const calendarKey = normalizeCalDAVCalendarKey(config.url, cal.href)
         const legacyCalendarName = calendarNames.get(cal.displayName) === 1 ? cal.displayName : null
         const { events: listed, skippedSeries } = await listCalDAVEvents(
