@@ -6,6 +6,10 @@ import { boardScopeResponse, resolveBoardPageScope } from "../../lib/board-http"
 
 // A missing/private permalink must not ask a nested workspace to return an HTTP response.
 const ticketScope = await resolveBoardPageScope(Astro)
+if (ticketScope.ok && ticketScope.currentTicket) {
+  const path = `${Astro.locals.ingressPath || ""}/tickets/${encodeURIComponent(ticketScope.currentTicket)}`
+  return new Response(null, { status: 302, headers: { Location: path + Astro.url.search, "Cache-Control": "private, no-store" } })
+}
 if (!ticketScope.ok) {
   Astro.response.status = boardScopeResponse(ticketScope.errorCode).status
   Astro.response.headers.set("Cache-Control", "private, no-store")

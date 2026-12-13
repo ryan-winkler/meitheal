@@ -1598,7 +1598,7 @@ function renderGantt(
       const nextMonth = new Date(hCursor.getFullYear(), hCursor.getMonth() + 1, 1)
       const colW = Math.max(40, daysBetween(hCursor, nextMonth) * pxPerDay)
       const lower = svgEl("text", {
-        x: x + colW / 2, y: HEADER_HEIGHT - 10,
+        x: x + colW / 2, y: HEADER_HEIGHT - 6,
         "text-anchor": "middle", fill: "var(--text-muted)", "font-size": 11, "font-family": "inherit",
       })
       lower.textContent = SHORT_MONTHS[hCursor.getMonth()] ?? config.headerFormat(hCursor)
@@ -1608,7 +1608,7 @@ function renderGantt(
       if (upperText !== lastUpper) {
         lastUpper = upperText
         const upper = svgEl("text", {
-          x: x + 4, y: 18, "text-anchor": "start",
+          x: x + 4, y: 15, "text-anchor": "start",
           fill: "var(--text-primary)", "font-size": 12, "font-weight": 600, "font-family": "inherit",
         })
         upper.textContent = upperText
@@ -1621,7 +1621,7 @@ function renderGantt(
       const date = addDays(rangeStart, d)
       const x = d * pxPerDay
       const lower = svgEl("text", {
-        x: x + config.columnWidth / 2, y: HEADER_HEIGHT - 10,
+        x: x + config.columnWidth / 2, y: HEADER_HEIGHT - 6,
         "text-anchor": "middle", fill: "var(--text-muted)", "font-size": 11, "font-family": "inherit",
       })
       lower.textContent = config.headerFormat(date)
@@ -1631,7 +1631,7 @@ function renderGantt(
       if (upperText !== lastUpper) {
         lastUpper = upperText
         const upper = svgEl("text", {
-          x: x + 4, y: 18, "text-anchor": "start",
+          x: x + 4, y: 15, "text-anchor": "start",
           fill: "var(--text-primary)", "font-size": 12, "font-weight": 600, "font-family": "inherit",
         })
         upper.textContent = upperText
@@ -1659,15 +1659,16 @@ function renderGantt(
     todayHeaderClone = svgEl("g", { class: "gantt-today" })
     todayHeaderClone.appendChild(
       svgEl("polygon", {
-        points: `${todayX},4 ${todayX + 6},12 ${todayX},20 ${todayX - 6},12`,
+        points: `${todayX},23 ${todayX + 5},28 ${todayX},33 ${todayX - 5},28`,
         fill: "#EF4444",
       }),
     )
+    // Use the space between the two date rows, including at the chart edges.
+    const placeBefore = todayX + 48 > totalWidth
     const todayLabel = svgEl("text", {
-      x: todayX, y: HEADER_HEIGHT - 2,
-      "text-anchor": "middle", fill: "#EF4444",
+      x: todayX + (placeBefore ? -9 : 9), y: 32,
+      "text-anchor": placeBefore ? "end" : "start", fill: "var(--danger-text)",
       "font-size": 10, "font-weight": 700, "font-family": "inherit",
-      opacity: 0.95,
     })
     todayLabel.textContent = "Today"
     todayHeaderClone.appendChild(todayLabel)

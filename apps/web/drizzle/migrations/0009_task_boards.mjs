@@ -1,3 +1,4 @@
+import { BOARD_BOOKMARKS_SCHEMA_VERSION, bookmarkTriggers } from "./0019_board_bookmarks.mjs"
 import { assertBoardStorageWriter, assertNoInboundReferences, matchesSql, moveBoardStorageTables, normalizeSql, tableDefinitions } from "./board-storage-schema.mjs"
 import { storageEncodingColumn } from "./0016_ordinary_boards.mjs"
 import { customBoardKeyObjects, CUSTOM_BOARD_KEYS_SCHEMA_VERSION } from "./0017_custom_board_keys.mjs"
@@ -182,6 +183,7 @@ export async function validateTaskBoardStorage(db, allowedObjects = []) {
     board_members: memberTableSql,
     kanban_lanes: taskExperience ? scopedLaneSql.replace(/\bUNIQUE\s*\(/, "color TEXT, UNIQUE (") : scopedLaneSql,
     ...scopedObjects,
+    ...(Number(version?.value) >= BOARD_BOOKMARKS_SCHEMA_VERSION ? bookmarkTriggers : {}),
     ...(customKeys ? { task_boards_identity_guard: customBoardKeyObjects.task_boards_identity_guard } : {}),
   }
   const names = Object.keys(objects)

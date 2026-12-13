@@ -21,6 +21,17 @@ test.describe("Timeline on a phone", () => {
         if (r.method() !== "GET" && r.url().includes("/api/tasks/")) writes.push(r.method())
       })
       await page.goto("/tasks?view=timeline&search=tiles#timeline")
+      const marker = page.locator(".gantt-today").filter({ hasText: "Today" })
+      await expect(marker).toBeVisible()
+      const clearOfDates = await marker.evaluate(group => {
+        const bounds = group.getBoundingClientRect()
+        const dates = group.parentElement!.querySelectorAll(".gantt-header text")
+        return dates.length > 0 && [...dates].every(date => {
+          const label = date.getBoundingClientRect()
+          return label.bottom <= bounds.top || label.top >= bounds.bottom
+        })
+      })
+      expect(clearOfDates).toBe(true)
       const popup = page.locator(".gantt-popup")
       for (const kind of ["milestone", "bar"]) {
         const target = page.locator(`.gantt-${kind}[data-task-id="${ids[kind === "bar" ? 1 : 0]}"]`)

@@ -20,6 +20,14 @@ The selected Board stays with Dashboard, Today, Upcoming, Tasks, planning and pr
 
 Hierarchy controls use the current Board and record permissions. Before restricting a Board or disabling shared administrator management, retain an active explicit owner so it stays manageable.
 
+## Share a Board or task
+
+Open **Boards** and select the link icon on the Board card. To share one task, open it and select **Copy task link**. If the browser blocks clipboard access, copy the selected text. In a standalone installation the links look like `/boards/HOME` and `/tickets/HOME-1`. In Home Assistant, share the copied panel address. If Meitheal cannot find the panel address, reopen the App in Home Assistant and try again. The recipient signs in with their own account and needs access to the Board.
+
+Changing the Board name leaves its key alone. If you change the key from `HOME` to `HOUSE`, `/boards/HOME` still opens that Board. A bookmark for `HOME-1` opens the same task as `HOUSE-1`. Only tickets that existed under the old key get those links. Another Board cannot take the old key. Update automations to use the current key or the permanent task ID.
+
+Meitheal saves this history from schema 29 onward. If the key changed before this upgrade or the restored backup lacks the change history, ask the sender for a fresh link. A link cannot restore deleted work or grant access.
+
 ## Organize and connect work
 
 Planning and Progress show the current Board and any selected Area or Project above the content. Open the Board name to switch to another Board you can access. The section stays open and filters from the previous Board clear. In Progress, choose **Personal & Household** to return to the view that includes your own Pillars. The **Back to Board** link opens Kanban with the current Board, Area, or Project.

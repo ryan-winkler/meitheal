@@ -337,3 +337,65 @@ base("real Household Astro swaps retain the sidebar and update its scoped destin
   await expect(page.locator("#goals-tab-root")).toHaveAttribute("data-area-id", area.id)
   await expect(page.locator("#sidebar")).toHaveAttribute("data-continuity-probe", "retained")
 })
+
+test("Board bookmarks keep the same authorized task across two key changes", async ({ boards }) => {
+  const { page, app, member, headers, origin } = boards
+  const { id } = await post(boards, "/boards", { name: "Household repairs", ticketPrefix: "HOME" })
+  const scoped = { ...boards, headers: { ...headers, "x-meitheal-board-id": id } }
+  const task = await post(scoped, "/tasks", { title: "Choose the kitchen paint" })
+  expect(task.ticket_key).toBe("HOME-1")
+  const change = async (ticketPrefix: string, expectedStatus = 200) => {
+    const url = app + "/api/boards/" + id
+    const { board } = await (await member.request.get(url)).json()
+    const result = await member.request.patch(url, {
+      headers: scoped.headers, data: { action: "ticket-prefix", ticketPrefix, revision: board.revision },
+    })
+    expect(result.status(), await result.text()).toBe(expectedStatus)
+  }
+  await change("HOUSE")
+  await change("PAINT")
+  const newTask = await post(scoped, "/tasks", { title: "Paint the hall" })
+  expect(newTask.ticket_key).toBe("PAINT-2")
+  const duplicate = await member.request.post(app + "/api/boards", { headers, data: { name: "Elsewhere", ticketPrefix: "home" } })
+  expect(duplicate.status()).toBe(409)
+  const other = await post(boards, "/boards", { name: "Home" })
+  expect(other.ticketPrefix).not.toBe("HOME")
+  await change(other.ticketPrefix, 409)
+
+  await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", { value: undefined }))
+  await page.route("**/api/health", route => route.fulfill({ json: { supervisor_reachable: true, addon_slug: "local_meitheal_canary" } }))
+  await page.goto(app + "/boards")
+  await page.getByRole("button", { name: "Copy link to Household repairs" }).press("Enter")
+  const manual = page.getByLabel("Link to Household repairs", { exact: true })
+  await expect(manual).toBeFocused()
+  await expect(manual).toHaveValue(origin + "/local_meitheal_canary?meitheal=/boards/PAINT")
+  await expect(page.locator(`[data-board-card="${id}"] .board-name`)).toHaveAttribute("href", new URL(app).pathname + "/boards/PAINT")
+  for (const address of ["HOME", "house", "PAINT", id]) {
+    const response = await page.goto(app + "/boards/" + address)
+    expect(response?.status(), address).toBe(200)
+    await expect(page.locator('meta[name="meitheal-work-board"]')).toHaveAttribute("content", id)
+    await expect(page.locator(`.kanban-card[data-id="${task.id}"]`).first()).toBeVisible()
+    await expect.poll(async () => new URL((await page.locator('#sidebar [data-page="today"]').first().getAttribute("href"))!, app).searchParams.get("board_id")).toBe(id)
+  }
+  for (const path of ["/tickets/home-001", "/t/HOUSE-1", "/home-1", "/tickets/PAINT-1"]) {
+    await page.goto(app + path)
+    await expect(page.locator("#td-title")).toHaveValue(task.title)
+    await expect(page).toHaveURL(app + "/tickets/PAINT-1")
+  }
+  const old = await member.request.get(app + "/tickets/HOME-1?comment=7", { maxRedirects: 0 })
+  expect(old.headers().location).toBe(new URL(app).pathname + "/tickets/PAINT-1?comment=7")
+  expect(old.headers()["cache-control"]).toContain("no-store")
+  for (const path of ["/tickets/HOME-2", "/boards/HOME?board_id=household", "/tickets/HOME-1?board=household",
+    `/boards/HOME?board=${id}&board=${id}`, "/tickets/HOME-1?board_id="]) {
+    const response = await member.request.get(app + path, { maxRedirects: 0 })
+    expect(response.status(), path).toBe(404)
+    expect(response.headers().location).toBeUndefined()
+  }
+  await member.addCookies([{ name: "feedback-fixture", value: "member-two", url: origin }])
+  for (const path of ["/boards/HOME", "/tickets/HOME-1"]) {
+    const response = await member.request.get(app + path, { maxRedirects: 0 })
+    expect(response.status()).toBe(404)
+    expect(response.headers().location).toBeUndefined()
+    expect(await response.text()).not.toContain(task.title)
+  }
+})

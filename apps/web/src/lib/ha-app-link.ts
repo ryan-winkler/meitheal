@@ -1,5 +1,6 @@
 import { getPersistenceClient } from "@domains/tasks"
 import { normalizeTaskLocatorKey } from "./board-request-context"
+import { panelWorkPath } from "./work-link"
 import { supervisorFetch } from "./supervisor-fetch"
 
 /** Readable ticket key (`MTH-4`) for a task on this Board, or null when it has none. */
@@ -16,11 +17,6 @@ async function boardTicketKey(boardId: string, taskId: string): Promise<string |
   } catch {
     return null
   }
-}
-
-/** Keep `/` readable in the panel route; the value stays a single query parameter. */
-function panelRouteParam(route: string): string {
-  return encodeURIComponent(route).replace(/%2F/gi, "/")
 }
 
 /**
@@ -40,6 +36,6 @@ export async function homeAssistantWorkLink(boardId: string, taskId?: string): P
     const work = key
       ? `/tickets/${key}`
       : `/boards/${encodeURIComponent(boardId)}${taskId ? `?open=${encodeURIComponent(taskId)}` : ""}`
-    return `/${slug}?meitheal=${panelRouteParam(work)}`
+    return panelWorkPath(slug, work)
   } catch { return null }
 }

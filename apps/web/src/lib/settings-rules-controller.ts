@@ -26,65 +26,77 @@ interface RuleApiResponse {
   message?: string
 }
 
-/** Preset definitions — mirrors the 5 built-in presets from domain-strategy */
-const PRESET_DEFINITIONS: Record<string, {
-  label: string
-  description: string
-  rules: Array<{
-    name: string
-    taskTypes: string[]
-    lensIds: string[]
-    aiScope: Record<string, boolean | string>
-  }>
-}> = {
+const presetRuleNames = {
+  epic: "Epic Default",
+  story: "Story Default",
+  task: "Task Default",
+  documentation: "Doc Default",
+}
+
+// The Settings editor has one rule per task type. Keep every AI permission opt-in.
+function presetRule(
+  taskType: keyof typeof presetRuleNames,
+  lensIds: string[] = [],
+  ai: "off" | "score" | "prioritize" = "off",
+  name = presetRuleNames[taskType],
+) {
+  return {
+    name,
+    taskTypes: [taskType],
+    lensIds,
+    aiScope: {
+      canAutoScore: ai !== "off",
+      canAutoClose: false,
+      canChangePriority: ai === "prioritize",
+      canSuggestLabels: ai !== "off",
+    },
+  }
+}
+
+const PRESET_DEFINITIONS: Record<string, { label: string, rules: ReturnType<typeof presetRule>[] }> = {
   strategic: {
     label: "Strategic",
-    description: "RICE + DDD for epics, RICE + KCS for stories",
     rules: [
-      { name: "Epic Default", taskTypes: ["epic"], lensIds: ["rice", "ddd"], aiScope: { canAutoScore: true, canAutoClose: false, canChangePriority: false, canSuggestLabels: true } },
-      { name: "Story Default", taskTypes: ["story"], lensIds: ["rice", "kcs"], aiScope: { canAutoScore: true, canAutoClose: false, canChangePriority: false, canSuggestLabels: true } },
-      { name: "Task Default", taskTypes: ["task"], lensIds: [], aiScope: { canAutoScore: false, canAutoClose: false, canChangePriority: false, canSuggestLabels: false } },
-      { name: "Doc Default", taskTypes: ["documentation"], lensIds: ["kcs"], aiScope: { canAutoScore: true, canAutoClose: false, canChangePriority: false, canSuggestLabels: true } },
+      presetRule("epic", ["rice", "ddd"], "score"),
+      presetRule("story", ["rice", "kcs"], "score"),
+      presetRule("task"),
+      presetRule("documentation", ["kcs"], "score"),
     ],
   },
   "ux-focused": {
     label: "UX-Focused",
-    description: "HEART + DDD for epics, HEART + KCS for stories",
     rules: [
-      { name: "Epic Default", taskTypes: ["epic"], lensIds: ["heart", "ddd"], aiScope: { canAutoScore: true, canAutoClose: false, canChangePriority: false, canSuggestLabels: true } },
-      { name: "Story Default", taskTypes: ["story"], lensIds: ["heart", "kcs"], aiScope: { canAutoScore: true, canAutoClose: false, canChangePriority: true, canSuggestLabels: true } },
-      { name: "Task Default", taskTypes: ["task"], lensIds: [], aiScope: { canAutoScore: false, canAutoClose: false, canChangePriority: false, canSuggestLabels: false } },
-      { name: "Doc Default", taskTypes: ["documentation"], lensIds: ["kcs", "heart"], aiScope: { canAutoScore: true, canAutoClose: false, canChangePriority: false, canSuggestLabels: true } },
+      presetRule("epic", ["heart", "ddd"], "score"),
+      presetRule("story", ["heart", "kcs"], "prioritize"),
+      presetRule("task"),
+      presetRule("documentation", ["kcs", "heart"], "score"),
     ],
   },
   simple: {
     label: "Simple",
-    description: "No frameworks — lightweight task management",
     rules: [
-      { name: "Epic Default", taskTypes: ["epic"], lensIds: [], aiScope: { canAutoScore: false, canAutoClose: false, canChangePriority: false, canSuggestLabels: false } },
-      { name: "Story Default", taskTypes: ["story"], lensIds: [], aiScope: { canAutoScore: false, canAutoClose: false, canChangePriority: false, canSuggestLabels: false } },
-      { name: "Task Default", taskTypes: ["task"], lensIds: [], aiScope: { canAutoScore: false, canAutoClose: false, canChangePriority: false, canSuggestLabels: false } },
-      { name: "Doc Default", taskTypes: ["documentation"], lensIds: [], aiScope: { canAutoScore: false, canAutoClose: false, canChangePriority: false, canSuggestLabels: false } },
+      presetRule("epic"),
+      presetRule("story"),
+      presetRule("task"),
+      presetRule("documentation"),
     ],
   },
   "agile-delivery": {
     label: "Agile Delivery",
-    description: "WSJF for epics, ICE for stories — SAFe-inspired",
     rules: [
-      { name: "Epic WSJF", taskTypes: ["epic"], lensIds: ["wsjf", "ddd"], aiScope: { canAutoScore: true, canAutoClose: false, canChangePriority: true, canSuggestLabels: true } },
-      { name: "Story ICE", taskTypes: ["story"], lensIds: ["ice", "kcs"], aiScope: { canAutoScore: true, canAutoClose: false, canChangePriority: false, canSuggestLabels: true } },
-      { name: "Task Default", taskTypes: ["task"], lensIds: ["kcs"], aiScope: { canAutoScore: false, canAutoClose: false, canChangePriority: false, canSuggestLabels: false } },
-      { name: "Doc Default", taskTypes: ["documentation"], lensIds: ["kcs"], aiScope: { canAutoScore: true, canAutoClose: false, canChangePriority: false, canSuggestLabels: true } },
+      presetRule("epic", ["wsjf", "ddd"], "prioritize", "Epic WSJF"),
+      presetRule("story", ["ice", "kcs"], "score", "Story ICE"),
+      presetRule("task", ["kcs"]),
+      presetRule("documentation", ["kcs"], "score"),
     ],
   },
   balanced: {
     label: "Balanced",
-    description: "MoSCoW for epics, RICE for stories — strategic + tactical",
     rules: [
-      { name: "Epic MoSCoW", taskTypes: ["epic"], lensIds: ["moscow", "ddd"], aiScope: { canAutoScore: true, canAutoClose: false, canChangePriority: false, canSuggestLabels: true } },
-      { name: "Story RICE", taskTypes: ["story"], lensIds: ["rice", "kcs"], aiScope: { canAutoScore: true, canAutoClose: false, canChangePriority: false, canSuggestLabels: true } },
-      { name: "Task Default", taskTypes: ["task"], lensIds: ["rice"], aiScope: { canAutoScore: false, canAutoClose: false, canChangePriority: false, canSuggestLabels: false } },
-      { name: "Doc Default", taskTypes: ["documentation"], lensIds: ["kcs"], aiScope: { canAutoScore: true, canAutoClose: false, canChangePriority: false, canSuggestLabels: true } },
+      presetRule("epic", ["moscow", "ddd"], "score", "Epic MoSCoW"),
+      presetRule("story", ["rice", "kcs"], "score", "Story RICE"),
+      presetRule("task", ["rice"]),
+      presetRule("documentation", ["kcs"], "score"),
     ],
   },
 }
@@ -115,7 +127,7 @@ let defaultRuleIds: string[] = []
 let ruleWriteUncertain = false
 let rulesLoaded = false
 let loadGeneration = 0
-const DEFAULT_NAMES = new Set(["Epic Default", "Story Default", "Task Default", "Doc Default", "Documentation Default", "Epic WSJF", "Story ICE", "Epic MoSCoW", "Story RICE"])
+const DEFAULT_NAMES = new Set([...Object.values(presetRuleNames), "Documentation Default", "Epic WSJF", "Story ICE", "Epic MoSCoW", "Story RICE"])
 
 async function replaceRuleSet(rules: unknown[], replaceIds?: string[]): Promise<void> {
   if (replaceIds !== undefined && ruleWriteUncertain) {

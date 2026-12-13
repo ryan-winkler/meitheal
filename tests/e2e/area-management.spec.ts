@@ -43,7 +43,7 @@ test("Area options open the editor and save within Home Assistant ingress", asyn
     const boardLink = board.getByRole("link", { name: "Household", exact: true })
     await expect(boardLink).toBeVisible()
     await boardLink.press("Enter")
-    await expect(page).toHaveURL(url => url.pathname === prefix + "/boards/household")
+    await expect(page).toHaveURL(appUrl + "/boards/MTH#kanban")
     const editorUrl = `${appUrl}/boards/household?area=${areaId}&view=groups#group-settings`
     await page.goto(`${appUrl}/areas/${areaId}#settings`)
     await expect(page).toHaveURL(editorUrl)

@@ -43,7 +43,7 @@ const currentPath = Astro.url.pathname
 const workNavigation = Astro.props.workNavigation
 const selectedScope = workNavigation ? { ok: true as const, scope: workNavigation.scope } : await resolveBoardPageScope(Astro).catch(() => null)
 const captureDenied = selectedScope?.ok === true && !scopePermits(selectedScope.scope, { resource: "task", action: "create" })
-const boardContext = readBoardNavigationContext(Astro.url) ?? (selectedScope?.ok ? { boardId: selectedScope.scope.boardId } : undefined)
+const boardContext = selectedScope?.ok ? { ...readBoardNavigationContext(Astro.url), boardId: selectedScope.scope.boardId } : undefined
 const boardLinks = boardContext ? boardNavigationLinks(boardContext) : undefined
 const settingsHref = boardContext?.boardId ? `/settings?board_id=${encodeURIComponent(boardContext.boardId)}` : "/settings"
 
