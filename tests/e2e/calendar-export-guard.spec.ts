@@ -1,5 +1,4 @@
 import { expect, test } from "@playwright/test"
-import { calendarToday } from "../../apps/web/src/lib/date"
 import { currentBoardWriteHeaders } from "../helpers/current-board-http"
 
 test.skip(process.env.MEITHEAL_TEST_BROWSER !== "1", "Requires the disposable Meitheal browser fixture")
@@ -10,12 +9,12 @@ for (const outcome of ["uncertain", "partial", "reminder"] as const) {
     const title = `Check ${outcome} calendar delivery`
     const message = outcome === "reminder" ? "A due reminder already covers" : outcome === "partial" ? "Some calendars may be missing this event" : "won’t retry"
     const headers = await currentBoardWriteHeaders(request, "household", {})
-    const created = await request.post("/api/tasks", { headers, data: { title, due_date: calendarToday() } })
+    const created = await request.post("/api/tasks", { headers, data: { title, due_date: "2032-03-15" } })
     expect(created.status()).toBe(201)
-    const { id } = await created.json()
+    const { id, ticket_key } = await created.json()
     let receipt = ""
     let sends = 0
-    await page.route(url => url.pathname === "/api/tasks/" + id, async route => {
+    await page.route(url => ["/api/tasks/" + id, "/api/tasks/" + ticket_key].includes(url.pathname), async route => {
       const response = await route.fetch()
       const detail = await response.json()
       await route.fulfill({ response, json: { ...detail, calendar_push: receipt ? undefined : "minimal", calendar_export: receipt } })
@@ -31,11 +30,10 @@ for (const outcome of ["uncertain", "partial", "reminder"] as const) {
     try {
       await page.emulateMedia({ reducedMotion: "reduce" })
       await page.setViewportSize({ width: 390, height: 840 })
-      await page.goto("/today#today-work")
-      const open = page.locator(`#today-due-list .tli[data-id="${id}"]`).getByRole("link", { name: title })
+      const open = () => page.goto("/tickets/" + ticket_key)
       const push = page.locator("#td-push-calendar-btn")
       const status = page.locator("#td-calendar-status")
-      await open.click()
+      await open()
       await expect(status).toContainText("title, dates")
       await expect(status).not.toContainText("notes")
       await push.press("Enter")
@@ -43,13 +41,12 @@ for (const outcome of ["uncertain", "partial", "reminder"] as const) {
       await expect(push).toBeHidden()
       const close = page.getByRole("button", { name: "Close detail" })
       await close.click()
-      await page.reload()
-      await open.click()
+      await open()
       await expect(status).toContainText(message)
       await expect(push).toBeHidden()
       await close.click()
       receipt = "created"
-      await open.click()
+      await open()
       await expect(status).toContainText("Edit or delete it in Home Assistant")
       await expect(push).toBeHidden()
       expect(sends).toBe(1)

@@ -78,3 +78,12 @@ test("CalDAV retains one-off durations, handles clock transitions and flags malf
     ["fold", "2026-10-25T00:30:00Z", "2026-10-25T01:30:00Z"],
   ])
 })
+
+test("calendar export accepts the same timestamp separators as the task editor", () => {
+  for (const suffix of ["", "Z", "+02:00"]) {
+    const value = "2032-07-12T09:00:00" + suffix
+    const expected = windowFor(value)
+    expect(expected).not.toBeNull()
+    expect(windowFor(value.replace("T", "t"))).toEqual(expected)
+  }
+})

@@ -161,54 +161,62 @@ function decryptWithKey(encoded: string, key: Buffer): string {
   return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8")
 }
 
-function migrateLegacyStoredPassword(legacyEncoded: string, reencrypted: string): void {
-  try {
-    const client = getPersistenceClient()
-    void client.execute({
-      sql: "UPDATE settings SET value = ?, updated_at = ? WHERE key = 'caldav_password_enc' AND (value = ? OR value = ?)",
-      args: [reencrypted, Date.now(), legacyEncoded, JSON.stringify(legacyEncoded)],
-    }).catch(() => {
-      logApiWarn("caldav-credentials", "Failed to persist migrated CalDAV credential; will retry on next read")
-    })
-  } catch {
-    // Non-fatal if persistence is not open during an isolated unit call.
-  }
+async function migrateLegacyStoredPassword(legacyEncoded: string, reencrypted: string): Promise<boolean> {
+  const result = await getPersistenceClient().execute({
+    sql: "UPDATE settings SET value = ?, updated_at = ? WHERE key = 'caldav_password_enc' AND (value = ? OR value = ?)",
+    args: [reencrypted, Date.now(), legacyEncoded, JSON.stringify(legacyEncoded)],
+  })
+  return result.rowsAffected === 1
 }
 
-function readPassword(encoded: string, primaryKey: Buffer, migrateLegacy: boolean): string {
-  try {
-    return decryptWithKey(encoded, primaryKey)
-  } catch {
-    if (!hasHaToken()) {
-      try {
-        const plaintext = decryptWithKey(encoded, deriveLegacyMigrationKey())
-        if (migrateLegacy) migrateLegacyStoredPassword(encoded, encryptWithKey(plaintext, primaryKey))
-        return plaintext
-      } catch {
-        // Fall through to actionable error below.
-      }
+function readPassword(encoded: string, primaryKey: Buffer | undefined) {
+  if (primaryKey) {
+    try {
+      return { value: decryptWithKey(encoded, primaryKey), legacy: false }
+    } catch {
+      // Only a standalone install can have an old local profile.
     }
-    throw new Error("The saved CalDAV password cannot be decrypted with this install's key; enter it again in Settings → Integrations")
   }
+  if (!hasHaToken()) {
+    try {
+      return { value: decryptWithKey(encoded, deriveLegacyMigrationKey()), legacy: true }
+    } catch {
+      // Fall through to the recovery instructions.
+    }
+  }
+  throw new Error("The saved CalDAV password cannot be decrypted with this install's key. Please enter it again in Settings → Integrations")
 }
 
 /** @internal — Plan time must never create a key or migrate saved credentials. */
 export function decryptCalDAVPassword(encoded: string, options: { readOnly?: boolean } = {}): string {
-  return readPassword(encoded, deriveKey(options.readOnly), !options.readOnly)
+  let key: Buffer | undefined
+  try {
+    key = deriveKey(options.readOnly)
+  } catch (error) {
+    if (!options.readOnly || hasHaToken() || !isErrnoCode(error, "ENOENT")) throw error
+  }
+  const saved = readPassword(encoded, key)
+  if (saved.legacy && key && !options.readOnly) {
+    void migrateLegacyStoredPassword(encoded, encryptWithKey(saved.value, key)).catch(() => {
+      logApiWarn("caldav-credentials", "Failed to persist migrated CalDAV credential. Will retry on next read")
+    })
+  }
+  return saved.value
 }
 
-// Comparing a save must never migrate or write credentials outside the approved transaction.
-function matchesPassword(encoded: string, password: string, key: Buffer): boolean {
+// Comparing a save must never migrate credentials before the writer checks the approval.
+function passwordMatch(encoded: string, password: string, key: Buffer): "current" | "legacy" | null {
   try {
-    const saved = Buffer.from(readPassword(encoded, key, false), "utf8")
+    const stored = readPassword(encoded, key)
+    const saved = Buffer.from(stored.value, "utf8")
     const submitted = Buffer.from(password, "utf8")
-    // Compare the full submitted length even when the saved password is shorter.
     const expected = Buffer.alloc(submitted.length)
     saved.copy(expected)
-    return timingSafeEqual(expected, submitted) && saved.length === submitted.length
+    if (!timingSafeEqual(expected, submitted) || saved.length !== submitted.length) return null
+    return stored.legacy ? "legacy" : "current"
   } catch {
     // A replacement password can recover a profile encrypted with a lost key.
-    return false
+    return null
   }
 }
 
@@ -305,14 +313,18 @@ export const POST: APIRoute = async ({ locals, request }) => {
     // only after verification. The writer rechecks the approved profile and all Board grants.
     const saved = await readCalDAVProfile()
     const key = deriveKey()
-    const unchanged = saved?.url === url && saved.username === username && matchesPassword(saved.encrypted, password, key)
+    const match = saved?.url === url && saved.username === username ? passwordMatch(saved.encrypted, password, key) : null
     if (!await saveWorkIntegrationSettings(db, principal, [
       { key: "caldav_url", value: url },
       { key: "caldav_username", value: username },
-      { key: "caldav_password_enc", value: unchanged ? saved.encrypted : encryptWithKey(password, key) },
+      { key: "caldav_password_enc", value: saved && match ? saved.encrypted : encryptWithKey(password, key) },
     ], approval)) return deniedSave()
 
-    if (!unchanged) stopCalDAVSync()
+    // A key upgrade preserves source identity. The conditional write cannot replace a newer credential.
+    if (saved && match === "legacy" && !await migrateLegacyStoredPassword(saved.encrypted, encryptWithKey(password, key))) {
+      return deniedSave()
+    }
+    if (!match) stopCalDAVSync()
     return new Response(JSON.stringify({
       ok: true, message: "CalDAV credentials saved securely",
     }), { status: 200, headers: { "Content-Type": "application/json", "Cache-Control": "private, no-store" } })

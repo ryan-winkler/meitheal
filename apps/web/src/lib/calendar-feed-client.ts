@@ -42,8 +42,12 @@ export async function loadCalendarRange(
   const from = shiftCalendarDay(start, -1) + "T00:00:00Z"
   const through = shiftCalendarDay(end, 1) + "T00:00:00Z"
   const results = await Promise.allSettled(entities.slice(0, limit).map(async entity => {
+    if (typeof entity !== "string" || !/^calendar\.[a-z0-9_]+$/.test(entity)) throw new Error("Invalid calendar source")
+    // Only the query varies. Keep the path relative for the Home Assistant ingress wrapper.
     const query = new URLSearchParams({ entity_id: entity, start: from, end: through })
-    const response = await fetch(`/api/ha/events?${query}`, { signal, mode: "same-origin", redirect: "error" })
+    const response = await window.fetch("/api/ha/events?" + query, {
+      signal, mode: "same-origin", redirect: "error", cache: "no-store",
+    })
     if (!response.ok) throw new Error("Calendar feed unavailable")
     const data = await response.json() as { events?: Array<Omit<CalendarEventRecord, "entity">> }
     if (!Array.isArray(data.events)) throw new Error("Invalid calendar feed")

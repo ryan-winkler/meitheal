@@ -2955,7 +2955,7 @@ const paths = {
   // ── Home Assistant ──
   "/api/ha/connection": { get: { operationId: "getHAConnection", tags: ["HomeAssistant"], summary: "Get HA WebSocket connection status", responses: { 200: { description: "Connection status" } } } },
   "/api/ha/calendars": { get: {
-    operationId: "getHACalendars", tags: ["HomeAssistant"], summary: "List HA calendar entities",
+    operationId: "getHACalendars", security: ingressSession, tags: ["HomeAssistant"], summary: "List HA calendar entities",
     description: "Administrators can discover calendars for setup. Board members see only approved inbound sources. Include entity_id, start and end together for an administrator preview.",
     parameters: [
       { name: "configured", in: "query", schema: { type: "integer", enum: [1] }, description: "Return only readable calendar IDs for the current Board." },
@@ -2964,7 +2964,7 @@ const paths = {
     responses: { 200: { description: "Calendars or a preview" }, 403: { description: "Access denied" }, 404: { description: "Source unavailable" } },
   } },
   "/api/ha/events": { get: {
-    operationId: "getHAEvents", tags: ["HomeAssistant"], summary: "List events from an approved HA calendar",
+    operationId: "getHAEvents", security: ingressSession, tags: ["HomeAssistant"], summary: "List events from an approved HA calendar",
     description: "Requires a household user or local operator with full visibility of the selected Board. Use an enabled inbound source and ISO dates or timestamps.",
     parameters: ["entity_id", "start", "end"].map(name => ({ name, in: "query", required: true, schema: { type: "string" } })),
     responses: {
@@ -3036,7 +3036,7 @@ const paths = {
       },
     },
   },
-  "/api/integrations/calendar/status": { get: { operationId: "getCalendarSyncStatus", tags: ["Integrations"], summary: "Get calendar sync status", responses: { 200: { description: "Current Board registrations. sync.capacityReached indicates that this Board has an approved destination waiting for a Home Assistant sync slot." }, 403: { description: "Administrator access required" } } } },
+  "/api/integrations/calendar/status": { get: { operationId: "getCalendarSyncStatus", security: ingressSession, tags: ["Integrations"], summary: "Get calendar sync status", responses: { 200: { description: "Current Board registrations. sync.capacityReached indicates that this Board has an approved destination waiting for a Home Assistant sync slot." }, 403: { description: "Administrator access required" } } } },
   "/api/integrations/n8n/health": { get: { operationId: "getN8nHealth", tags: ["Integrations"], summary: "Check n8n connectivity", responses: { 200: { description: "Health" } } } },
   "/api/integrations/n8n/workflows": { get: { operationId: "listN8nWorkflows", tags: ["Integrations"], summary: "List n8n workflows", responses: { 200: { description: "Workflows" } } } },
   "/api/integrations/nodered/status": { get: { operationId: "getNodeRedStatus", tags: ["Integrations"], summary: "Check Node-RED connectivity", responses: { 200: { description: "Status" } } } },

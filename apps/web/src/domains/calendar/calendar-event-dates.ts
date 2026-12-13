@@ -5,7 +5,7 @@ const dayOnly = /^\d{4}-\d{2}-\d{2}$/
 
 /** Preserve explicit instants. Only send a floating household time when it identifies one instant. */
 function exportTime(value: string, timezone: string): string | null {
-  const local = value.replace(" ", "T")
+  const local = value.replace(/^([0-9-]{10})[ t]/, "$1T")
   if (!calendarDayFromInput(local.slice(0, 10)) || !/T(?:[01]\d|2[0-3]):/.test(local)) return null
   if (/(?:Z|[+-]\d{2}:\d{2})$/i.test(local)) return local
   if (!isValidTimezone(timezone)) return null

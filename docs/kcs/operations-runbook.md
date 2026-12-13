@@ -290,6 +290,9 @@ To check a moved occurrence, create a weekly CalDAV event with two dates. Move t
 2. Change the appointment after the check. Saving must require a new check. Save, move and clear the block. The deadline, calendar events, import history and manual frequency must stay unchanged.
 3. Add a Home Assistant calendar that returns the same busy interval. Check both calendars and verify one busy entry. Make one source unavailable or use an unsupported repeat rule. Confirm the partial warning and check count. Stall a source for more than three seconds and verify that other results remain available. Remove access during a read and verify that the late result stays hidden.
 
+4. Return a valid event followed by an unclosed CalDAV response, then try a daily series with an invalid exclusion date. **Plan time** must show incomplete coverage for each case. With an unsupported repeat rule and a second collection that cannot be read, **Sync now** must report both problems.
+5. On a standalone upgrade, use **Plan time** with a legacy credential before the first sync. Check that the read leaves the credential and key directory unchanged. Save the same profile. Verify that the installation key now protects the password and the previous selection remains active.
+
 For a missing source, verify the current Board, destination and permissions. Review the encrypted profile after changing the installation key. For incomplete sync, check the selected collection paths and access, then retry the affected source. Never log passwords or household event details.
 
 ### Verify calendar schedule changes
@@ -315,7 +318,7 @@ For a missing live feed, check the selected Board, source direction, destination
 
 ### Check a Home Assistant export
 
-Use a disposable Board and a synthetic calendar. Run `pnpm --filter @meitheal/tests test unit/calendar-bridge-delivery.spec.ts e2e/ordinary-calendar-scope.spec.ts`. Check [the export settings](calendar-shell-guide.md#send-a-task-to-home-assistant) before a local Home Assistant test.
+Use a disposable Board and a synthetic calendar. Run `pnpm --filter @meitheal/tests test e2e/calendar-bridge-delivery.spec.ts e2e/ordinary-calendar-scope.spec.ts`. Check [the export settings](calendar-shell-guide.md#send-a-task-to-home-assistant) before a local Home Assistant test.
 
 1. Approve one writable and one read-only calendar. Disable task details. Save a dated test task with sample notes. Check that the preview excludes notes and only the writable calendar receives a single `calendar.create_event` request. An accepted create can return no event ID.
 2. Check `POST /api/integrations/calendar/push`. The response shows the new event count, prior deliveries, skipped calendars and uncertain attempts. A partial response can have HTTP 200. Check `status` and `ok`. A local receipt always has `linked: false`.
@@ -539,7 +542,9 @@ Task activity and timeline reads return `Cache-Control: private, no-store`. They
 
 When a recurring task is completed, the next occurrence starts with every readable step unchecked. The completed task retains its checklist and completion marks. The new occurrence keeps existing unique step IDs and assigns IDs where older data lacks one.
 
-Recurrence uses the date written in the due field, including dates supplied in Home Assistant timestamps. Weekday, day and month changes use that calendar date across time zones and daylight-saving transitions. A rolling recurrence or a task without a due date starts from the UTC date of completion.
+Recurrence uses the date written in the due field, including dates supplied in Home Assistant timestamps. Weekday, day and month changes use that calendar date across time zones and daylight-saving transitions. A rolling repeat or a task without a scheduled date starts from the completion day in the household time zone. If the setting is missing or invalid, Meitheal uses Europe/Dublin.
+
+For a Routine created on 6 March with `FREQ=DAILY;INTERVAL=2`, verify that 7 March shows the same check-in and that 8 March starts a new one.
 
 To check a repeat limit, create a temporary Task in a Board and Area with `FREQ=DAILY;COUNT=2`. Complete it and check that exactly one new Task appears in the same Area for the following day. It must show `COUNT=1`. Complete that Task and check that no third Task appears. For an older series, [review the remaining count](routine-scheduling-and-recurrence.md) before completing the open Task.
 

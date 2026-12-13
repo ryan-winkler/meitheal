@@ -8966,6 +8966,7 @@ paths:
   /api/ha/calendars:
     get:
       operationId: getHACalendars
+      security: *a9
       tags:
         - HomeAssistant
       summary: List HA calendar entities
@@ -9001,6 +9002,7 @@ paths:
   /api/ha/events:
     get:
       operationId: getHAEvents
+      security: *a9
       tags:
         - HomeAssistant
       summary: List events from an approved HA calendar
@@ -9278,6 +9280,7 @@ paths:
   /api/integrations/calendar/status:
     get:
       operationId: getCalendarSyncStatus
+      security: *a9
       tags:
         - Integrations
       summary: Get calendar sync status

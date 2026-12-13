@@ -772,9 +772,10 @@ export function parseVEvents(ical: string, eventHref: string, busyOnly = false):
           const exIsDate = prop.params.VALUE?.toUpperCase() === "DATE"
           for (const item of prop.value.split(",")) {
             const trimmed = item.trim()
-            if (!trimmed) continue
-            const itemAllDay = exIsDate || (/^\d{8}$/.test(trimmed) && !trimmed.includes("T"))
-            exdates.push(formatICalDate(trimmed, prop.params.TZID, itemAllDay))
+            const itemAllDay = exIsDate || /^\d{8}$/.test(trimmed)
+            const excluded = explicitTimestamp(trimmed, itemAllDay, prop.params.TZID)
+            if (excluded) exdates.push(excluded)
+            else recurrenceIssue ??= "date"
           }
           break
         }
@@ -1338,8 +1339,17 @@ export async function listCalDAVEvents(
     if (options.busyOnly) {
       const root = extractTagContents(text, "multistatus")
       const body = root[0] ?? ""
+      const lower = asciiLower(body)
+      let openings = 0
+      let cursor = 0
+      while (cursor < lower.length) {
+        const response = findNextOpenTag(lower, "response", cursor)
+        if (!response) break
+        openings++
+        cursor = response.contentStart
+      }
       if ((root.length !== 1 && !findNextOpenTag(asciiLower(text), "multistatus", 0)?.selfClosing) ||
-        (findNextOpenTag(asciiLower(body), "response", 0) && !responses.length) ||
+        openings !== responses.length ||
         extractTagContents(body, "response").length !== responses.length ||
         extractTagContents(text, "status").some(status => !/^HTTP\/\S+\s+2\d\d\b/i.test(status.trim()))) skippedSeries++
     }

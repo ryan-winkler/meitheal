@@ -1,4 +1,4 @@
-import { calendarModeForEntity, ticketDetailsEnabled } from "@domains/calendar"
+import { CALENDAR_ENTITY_SETTINGS, calendarModeForEntity, configuredCalendarEntityIds, ticketDetailsEnabled } from "@domains/calendar"
 import type { Client } from "@libsql/client"
 import { localReaderCacheToken } from "../../scripts/database-client.mjs"
 import type { CalendarPushPolicySettings } from "./calendar-push-policy"
@@ -193,15 +193,15 @@ export async function readCachedCalendarPushPolicy(
     if (cached && cached.generation === state.token) return { ...cached.value }
   }
   const { rows } = await db.execute(
-    "SELECT key, value FROM settings WHERE key IN ('calendar_manual_push_enabled','calendar_sync_enabled','calendar_sync_mode','calendar_write_back','calendar_sync_interval_ms','calendar_sync_modes','calendar_write_ticket_details','calendar_entities')",
+    `SELECT key, value FROM settings WHERE key IN ('calendar_manual_push_enabled','calendar_sync_enabled','calendar_sync_mode','calendar_write_back','calendar_sync_interval_ms','calendar_sync_modes','calendar_write_ticket_details','${CALENDAR_ENTITY_SETTINGS.join("','")}')`,
   )
   const map: Record<string, unknown> = {}
   for (const row of rows) {
     const key = String(row.key ?? "")
     if (key) map[key] = decodeSettingScalar(row.value)
   }
-  const hasExport = Array.isArray(map.calendar_entities) && map.calendar_entities.some(entity =>
-    typeof entity === "string" && ["export", "bidirectional"].includes(calendarModeForEntity(map, entity) ?? ""))
+  const hasExport = configuredCalendarEntityIds(map).some(entity =>
+    ["export", "bidirectional"].includes(calendarModeForEntity(map, entity) ?? ""))
   const value: CachedCalendarPushPolicy = {
     ...(hasExport && (map.calendar_sync_enabled === true || map.calendar_sync_enabled === "true")
       ? { calendar_new_export: ticketDetailsEnabled(JSON.stringify(map.calendar_write_ticket_details)) ? "details" : "minimal" } : {}),
