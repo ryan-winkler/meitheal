@@ -514,6 +514,7 @@ try {
   import { createClientLogger } from "@lib/client-logger";
   import { pageLifecycle } from "@lib/page-lifecycle";
   import { createFocusTrap } from "@lib/focus-trap"
+  import { confirmDialog } from "@lib/confirm-dialog"
   import { privateIngressScope } from "@lib/network-only-worker"
   import { taskDraftText } from "@lib/task-draft-copy"
   import type { connectTaskDrafts } from "@lib/task-draft-controller"
@@ -1390,10 +1391,10 @@ try {
         cfAddBtn?.setAttribute("aria-expanded", "false")
       }, { signal });
     });
-    let calendarCaptureTask: string | undefined
-    function queueCreatedTask(taskId: string) {
+    let taskToOpen: string | undefined
+    function openCreatedTask(taskId: string) {
       if (document.querySelector("#calendar-shell[data-calendar-ready='true']")) {
-        calendarCaptureTask = taskId
+        openTaskDetailHandoff(taskId)
         return
       }
       const nextLocation = new URL(window.location.href)
@@ -1419,35 +1420,31 @@ try {
         focusTrap.deactivate()
         if (!unconfirmedAttempt || recoveredTaskId) clearCapture()
         captureContinues = Boolean(unconfirmedAttempt)
-        if (calendarCaptureTask) {
-          const taskId = calendarCaptureTask
-          calendarCaptureTask = undefined
-          openTaskDetailHandoff(taskId)
+        if (unconfirmedAttempt) {
+          resumeOriginTaskId = undefined
+          return
         }
-        if (captureNeedsRefresh && !unconfirmedAttempt) {
+        // Keep the page and its URL intact until the last editor closes.
+        const stacked = suspended.pop()
+        if (stacked) {
+          window.openNewTaskModal?.()
+          if (!overlay.classList.contains("active")) return
+          contextDue = stacked.contextDue
+          contextKind = stacked.contextKind
+          contextParent = stacked.parentContext
+          contextPlacement = stacked.snapshot.placement
+          applyParentContext(contextParent)
+          restoreCapture(stacked.snapshot)
+          resumeOriginTaskId = stacked.resumeOriginTaskId
+          titleInput?.focus()
+          return
+        }
+        if (taskToOpen) openCreatedTask(taskToOpen)
+        else if (resumeOriginTaskId) window.openTaskDetail?.(resumeOriginTaskId)
+        taskToOpen = resumeOriginTaskId = undefined
+        if (captureNeedsRefresh) {
           captureNeedsRefresh = false
           document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", { detail: { action: "created" } }))
-        }
-        if (!calendarCaptureTask && !unconfirmedAttempt) {
-          const stacked = suspended.pop()
-          if (stacked) {
-            window.openNewTaskModal?.()
-            if (!overlay.classList.contains("active")) return
-            contextDue = stacked.contextDue
-            contextKind = stacked.contextKind
-            contextParent = stacked.parentContext
-            contextPlacement = stacked.snapshot.placement
-            applyParentContext(contextParent)
-            restoreCapture(stacked.snapshot)
-            resumeOriginTaskId = stacked.resumeOriginTaskId
-            titleInput?.focus()
-          } else if (resumeOriginTaskId) {
-            const originId = resumeOriginTaskId
-            resumeOriginTaskId = undefined
-            window.openTaskDetail?.(originId)
-          }
-        } else {
-          resumeOriginTaskId = undefined
         }
       }
       if (reducedMotion) { finishClose(); return; }
@@ -1486,7 +1483,7 @@ try {
     }, { signal });
 
     document.addEventListener("meitheal:before-task-refresh", event => {
-      if (captureContinues || submitting) {
+      if (overlay.classList.contains("active") || unconfirmedAttempt) {
         event.preventDefault()
         captureNeedsRefresh = true
       }
@@ -1501,7 +1498,7 @@ try {
       refreshOnRestore = captureNeedsRefresh || submitting
       captureOptionsRequest?.abort()
       captureSession++
-      calendarCaptureTask = undefined
+      taskToOpen = undefined
       submitting = captureContinues = captureNeedsRefresh = draftLoading = false
       drafts?.close()
       overlay.classList.remove("active", "closing")
@@ -1528,6 +1525,7 @@ try {
       captureSession++
       captureOptionsRequest?.abort()
       drafts?.close()
+      taskToOpen = undefined
       suspended.length = 0
       clearCapture()
       focusTrap.deactivate(false)
@@ -2340,7 +2338,7 @@ try {
         if (addAnother) prepareNextCapture()
       },
       openTask(receipt) {
-        queueCreatedTask(receipt.taskId)
+        taskToOpen = receipt.taskId
         captureNeedsRefresh = true
         closeNewTaskModal()
       },
@@ -2408,7 +2406,7 @@ try {
     }, { signal })
     checkSave?.addEventListener("click", async () => {
       if (recoveredTaskId) {
-        queueCreatedTask(recoveredTaskId)
+        taskToOpen = recoveredTaskId
         closeNewTaskModal()
         return
       }
@@ -2764,7 +2762,7 @@ try {
           }
           const afterAction = afterCreateSelect?.value ?? readWorkspacePreferences().afterTaskCreate
           if (created && afterAction === "open" && created.task_kind !== "quick_capture") {
-            queueCreatedTask(created.id)
+            taskToOpen = created.id
           }
           submitting = false
           closeNewTaskModal()
@@ -2863,7 +2861,7 @@ try {
             const ctx = currentTaskApiContext()
             const parentRes = await fetch(`/api/tasks/${encodeURIComponent(prefill.parentId)}`, {
               cache: "no-store",
-              signal,
+              signal: AbortSignal.any([signal, AbortSignal.timeout(7000)]),
               ...(ctx ? { headers: taskApiHeaders(ctx) } : {}),
             })
             if (parentRes.ok) {
@@ -2875,26 +2873,29 @@ try {
                 area_id?: unknown
                 project_id?: unknown
               } | null
-              if (parentData && typeof parentData === "object") {
+              if (parentData?.id === prefill.parentId) {
                 resolvedParent = {
-                  parentId: String(parentData.id ?? prefill.parentId),
+                  parentId: prefill.parentId,
                   parentTitle: typeof parentData.title === "string" && parentData.title.trim()
                     ? parentData.title.trim()
-                    : prefill.parentId.slice(0, 8),
+                    : "Parent task",
                   parentTicketKey: typeof parentData.ticket_key === "string" ? parentData.ticket_key : null,
                   parentType: normalizeEditableTaskType(parentData.task_type),
                   areaId: typeof parentData.area_id === "string" ? parentData.area_id : null,
                   projectId: typeof parentData.project_id === "string" ? parentData.project_id : null,
                 }
               }
-            } else if (!signal.aborted) {
-              showToast("Parent task could not be loaded — opening standalone task", "warning")
             }
-          } catch {
-            if (!signal.aborted) {
-              showToast("Parent task could not be loaded — opening standalone task", "warning")
-            }
-          }
+          } catch { /* Ask before changing the requested relationship. */ }
+        }
+        if (url.searchParams.has("parent_id") && !resolvedParent) {
+          if (document.body.dataset.workPaused || !await confirmDialog({
+            title: "Parent task unavailable",
+            message: "Open this link again to retry, or start a separate task on this Board.",
+            confirmText: "Open without parent",
+            variant: "warning",
+            signal,
+          })) return
         }
         if (signal.aborted) return
         requestAnimationFrame(() => {

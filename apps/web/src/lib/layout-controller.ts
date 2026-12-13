@@ -420,7 +420,8 @@
           document.addEventListener("meitheal:tasks-changed", event => {
             // Calendar already refreshes its month and open day on this event.
             if (document.querySelector("#calendar-shell[data-calendar-ready='true']")) return
-            if (!(event as CustomEvent<{ dataOnly?: boolean }>).detail?.dataOnly) reloadOnEvent()
+            if ((event as CustomEvent<{ dataOnly?: boolean }>).detail?.dataOnly) return
+            if (document.dispatchEvent(new Event("meitheal:before-task-refresh", { cancelable: true }))) reloadOnEvent()
           }, { signal })
           document.addEventListener("meitheal:navigation-changed", reloadOnEvent, { signal })
         })

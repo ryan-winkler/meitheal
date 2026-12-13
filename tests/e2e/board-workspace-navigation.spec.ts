@@ -342,6 +342,28 @@ test("repeat capture shares a prefill through the HA panel and publishes a draft
   await expect(page.locator("#submit-new-task-another")).toContainText("Create and add another")
 })
 
+test("a missing parent needs a decision before opening a separate task", async ({ boards }) => {
+  const { page, app } = boards
+  const { board } = await namedWorkspace(boards)
+  let writes = 0
+  page.on("request", request => {
+    if (request.method() === "POST" && request.url() === app + "/api/tasks") writes++
+  })
+  const url = app + "/boards/" + board.ticketPrefix + "?create=1&title=New+lamp&parent_id=unavailable"
+  const open = page.getByRole("button", { name: "Open without parent" })
+  await page.goto(url)
+  await expect(open).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(open).toBeHidden()
+  await expect(page.locator("#new-task-overlay")).toBeHidden()
+  await page.goto(url)
+  await open.click()
+  await expect(page.locator("#new-task-title-input")).toHaveValue("New lamp")
+  await expect(page.locator("#new-task-parent-id")).toHaveValue("")
+  expect(new URL(page.url()).searchParams.has("parent_id")).toBe(false)
+  expect(writes).toBe(0)
+})
+
 test("repeat capture restores a suspended editor only on its original page", async ({ boards }) => {
   const { page, app } = boards
   const { board, project } = await namedWorkspace(boards)
@@ -368,6 +390,66 @@ test("repeat capture restores a suspended editor only on its original page", asy
   await page.keyboard.press("Escape")
   await expect(overlay).toBeHidden()
 })
+
+for (const addAnother of [false, true]) {
+  test(`repeat capture restores the first editor after a nested save${addAnother ? " and add another" : ""}`, async ({ boards }) => {
+    const { page, app, member } = boards
+    const { board, area, project } = await namedWorkspace(boards)
+    await page.goto(app + "/boards/" + board.ticketPrefix)
+    const overlay = page.locator("#new-task-overlay")
+    await expect(overlay).toHaveAttribute("data-new-task-controller", "ready")
+    const title = page.locator("#new-task-title-input")
+    const placement = page.locator("#new-task-project")
+    let creates = 0
+    let navigations = 0
+    page.on("request", request => {
+      if (request.isNavigationRequest() && request.frame() === page.mainFrame()) navigations++
+      if (request.method() === "POST" && request.url() === app + "/api/tasks") creates++
+    })
+    await page.evaluate(projectId => window.openNewTaskModal?.("standard_action", { projectId }), project.id)
+    await title.fill("Keep the first task")
+    await expect(placement).toHaveValue(project.id)
+    await page.evaluate(areaId => window.openNewTaskModal?.("checklist", {
+      title: "Check the light", checklistItems: ["Lamp", "Plug"], areaId,
+    }), area.id)
+    await expect(title).toHaveValue("Check the light")
+    await expect(page.locator(addAnother ? "#submit-new-task-another" : "#submit-new-task-btn")).toBeEnabled()
+    const saved = page.waitForResponse(response => response.request().method() === "POST" && response.url() === app + "/api/tasks")
+    await title.press(addAnother ? "Control+Shift+Enter" : "Control+Enter")
+    const response = await saved
+    expect(response.status()).toBe(201)
+    const task = await response.json()
+    expect(task).toMatchObject({ title: "Check the light", area_id: area.id, project_id: null })
+    const headers = response.request().headers()
+    expect(headers["x-meitheal-board-id"]).toBe(board.id)
+    const receipt = await member.request.get(app + "/api/tasks?captureReceipt=1", { headers: {
+      ...boards.headers, "x-meitheal-board-id": board.id,
+      "x-meitheal-capture-attempt": headers["x-meitheal-capture-attempt"]!,
+    } })
+    expect(receipt.status()).toBe(200)
+    expect(await receipt.json()).toMatchObject({ id: task.id })
+    if (addAnother) {
+      await expect(title).toHaveValue("")
+      await expect(title).toBeFocused()
+      await page.keyboard.press("Escape")
+    }
+    await expect(title).toHaveValue("Keep the first task")
+    await expect(placement).toHaveValue(project.id)
+    await expect(title).toBeFocused()
+    await page.evaluate(() => document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", {
+      detail: { action: "child-created" },
+    })))
+    await title.press("End")
+    await page.keyboard.type(" here")
+    await expect(title).toHaveValue("Keep the first task here")
+    await expect(placement).toHaveValue(project.id)
+    expect(navigations).toBe(0)
+    await page.keyboard.press("Escape")
+    await expect(overlay).toBeHidden()
+    await expect(page.locator(`.kanban-card[data-id="${task.id}"]`)).toHaveCount(1)
+    expect(creates).toBe(1)
+  })
+}
 
 test("repeat capture keeps later edits when checking a lost reply", async ({ boards }) => {
   const { page, app } = boards

@@ -37,6 +37,8 @@ Start a network trace before opening the App. Use disposable data in the Home As
 
 Run the built App browser cases in `planning-ingress.spec.ts`, `named-board-verification.spec.ts`, `pwa-board-capture.spec.ts`, `organization-labels.spec.ts` and `task-draft-browser.spec.ts`. After an update, save work before reopening old tabs to load the new behavior. Rolling back to a build with session probes restores those requests.
 
+Check `board-workspace-navigation.spec.ts` and `ordinary-sidebar-hierarchy-actions.spec.ts` for interrupted task entry. Save a second task while the first form is open. The first title and Project should return before a page refresh. A shared link with an unavailable parent must request a decision. A sidebar title on the current Board should return only to the same account, Board, Area and Project after verification. Check that the retry uses the original key and that revocation removes the form.
+
 ### Standalone Home Assistant startup
 
 When Home Assistant is unconfigured, startup checks retry at most once every five seconds for the same database, settings revision and environment. Normal settings saves, an environment change or a different database admit a new check immediately. An external database edit is discovered on the next request after that pause. Local due-date reminders start independently; configured connection failures retain the existing next-request retry.
