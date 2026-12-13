@@ -127,6 +127,55 @@ test("Quick add keeps the unsent title on resume without a Supervisor probe or a
   expect(validations).toEqual([])
 })
 
+test("Quick add keeps the original attempt if the first receipt is unavailable", async ({ page, request }) => {
+  await page.goto("/?view=dashboard")
+  await page.evaluate(() => localStorage.setItem("meitheal-workspace-v1:" + document.documentElement.dataset.workspaceScope, JSON.stringify({ capture: "quick" })))
+  await page.locator("#dashboard-bar-new-task").click()
+  const input = page.locator("#workspace-quick-title")
+  await input.fill("errand: post office, bank tomorrow")
+  const attempts: Array<{ key: string | undefined, payload: string | null }> = []
+  await page.route("**/api/tasks?captureReceipt=1", route => route.fulfill({ status: 503 }), { times: 1 })
+  await page.route("**/api/tasks", async route => {
+    const outgoing = route.request()
+    if (outgoing.method() !== "POST") return route.continue()
+    attempts.push({ key: outgoing.headers()["x-meitheal-capture-attempt"], payload: outgoing.postData() })
+    if (attempts.length > 1) return route.continue()
+    expect((await route.fetch()).status()).toBe(201)
+    await route.abort()
+  })
+  await input.press("Enter")
+  await expect(page.locator("[data-quick-add-error]")).toBeVisible()
+  await expect(input).not.toBeEditable()
+  await expect(page.locator("[data-quick-add-full]")).toBeDisabled()
+  await page.locator("#workspace-quick-add button[type=submit]").click()
+  await expect(input).toHaveCount(0)
+  expect(attempts).toHaveLength(2)
+  expect(attempts[0]?.key).toBeTruthy()
+  expect(attempts[1]).toEqual(attempts[0])
+  expect((await (await request.get("/api/tasks")).json()).total).toBe(1)
+})
+
+test("a form without receipt support cannot submit an uncertain save again", async ({ page }) => {
+  await page.goto("/boards/MTH")
+  const overlay = page.locator("#new-task-overlay")
+  await expect(overlay).toHaveAttribute("data-new-task-controller", "ready")
+  await overlay.evaluate(node => node.removeAttribute("data-capture-receipt"))
+  await page.evaluate(() => window.openNewTaskModal?.())
+  let attempts = 0
+  await page.route("**/api/tasks", route => {
+    if (route.request().method() !== "POST") return route.continue()
+    attempts++
+    return route.abort()
+  })
+  await page.locator("#new-task-title-input").fill("Check the hinges")
+  await page.locator("#submit-new-task-btn").click()
+  await expect(page.locator("#nt-check-tasks")).toBeVisible()
+  await expect(page.locator("#nt-check-save")).toBeHidden()
+  await expect(page.locator("#submit-new-task-btn")).toBeDisabled()
+  await expect(page.locator("#submit-new-task-another")).toBeDisabled()
+  expect(attempts).toBe(1)
+})
+
 test("a task shortcut keeps its Board through a kind change and opens the saved ticket inside ingress", async ({ household, request, page }) => {
   const validations = watchIngressValidation(household.context)
   let posts = 0
