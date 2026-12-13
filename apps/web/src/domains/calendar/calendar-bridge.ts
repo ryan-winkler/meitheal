@@ -2838,7 +2838,7 @@ async function importCalDAVEvents(
             domain: "calendar",
             component: "calendar-bridge",
             request_id: SYS_REQ,
-            message: "Some CalDAV series reached the recurrence scan limit",
+            message: "Some CalDAV series contain unsupported dates or exceed the scan limit",
             metadata: { skipped_series: skippedSeries }
           })
         }
