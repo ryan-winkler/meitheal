@@ -139,3 +139,20 @@ for (const status of [403, 409]) {
     expect(result.queue[0].payload).toContain("Keep input")
   })
 }
+
+for (const [operation, entityId] of [["unknown", "HOME-42"], ["update", ""], ["delete", "delete-completed"], ["update", "two/parts"]]) {
+  test("sync keeps an invalid " + operation + " for " + (entityId || "a missing ID") + " without a request", async ({ page }) => {
+    const writes: string[] = []
+    page.on("request", request => writes.push(request.method()))
+    const result = await page.evaluate(async command => {
+      const api = (window as any).ordinaryOffline
+      api.registerBoardVerification("home", async () => true, new AbortController().signal)
+      await api.enqueueSyncOp({ ...command, table: "tasks", payload: '{"title":"Keep input"}' })
+      const sync = await api.processSyncQueue()
+      return { sync, queue: await api.getSyncQueue() }
+    }, { operation, entityId })
+    expect(writes).toEqual([])
+    expect(result.sync).toMatchObject({ processed: 0, failed: 1 })
+    expect(result.queue).toMatchObject([{ operation, entityId, retryCount: 0 }])
+  })
+}

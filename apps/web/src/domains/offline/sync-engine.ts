@@ -3,7 +3,7 @@ import { currentTaskApiContext, taskApiHeaders, verifyOfflineBoard } from "@lib/
  * Sync Engine — Background sync for offline operations
  *
  * Processes pending_sync queue FIFO, one-at-a-time.
- * Conflict resolution: last-write-wins based on server updatedAt.
+ * Keep unconfirmed edits in order until the original Board can accept them.
  * SyncManager registration for reliable background delivery.
  * Fallback: 30s periodic sync when SyncManager unavailable.
  *
@@ -99,6 +99,11 @@ export async function processSyncQueue(): Promise<SyncResult> {
         emitSyncEvent({ type: "sync-error", deferred: partition, interrupted: signal.aborted, error: "Verify access to the original Board before syncing. Offline changes remain saved." })
         break
       }
+      if (!replayable(op)) {
+        result.failed++
+        emitSyncEvent({ type: "sync-error", error: "This saved edit has an unknown action or task ID. It remains saved for review." })
+        break
+      }
       result.processed++
       try {
         const response = await executeOperation(op, signal)
@@ -157,24 +162,35 @@ export async function processSyncQueue(): Promise<SyncResult> {
   return result
 }
 
+// Stored browser data can outlive the version that wrote it. Only replay a
+// supported command for one task, never an action on the entire collection.
+const collectionRoutes = new Set(["clear-completed", "create", "delete-completed", "reaction-counts", "reorder", "today-counts"])
+
+function replayable(op: PendingSyncOperation): boolean {
+  if (op.table !== "tasks" || typeof op.id !== "string" || !op.id) return false
+  if (op.operation === "create") return true
+  return (op.operation === "update" || op.operation === "delete") &&
+    typeof op.entityId === "string" && /^[a-zA-Z0-9_-]+$/.test(op.entityId) && !collectionRoutes.has(op.entityId)
+}
+
 async function executeOperation(op: PendingSyncOperation, signal: AbortSignal): Promise<Response> {
   assertOfflinePartition(op.partition)
   const context = currentTaskApiContext()
   if (!context || context.actorKey !== op.partition.actorKey || context.boardId !== op.partition.boardId) {
     throw new Error("The original offline account and Board are unavailable.")
   }
-  if (op.table !== "tasks") return new Response(null, { status: 404 })
-  const url = op.operation === "create" ? "/api/tasks" : `/api/tasks/${encodeURIComponent(op.entityId)}`
   const headers = taskApiHeaders(context, { "content-type": "application/json" })
   if (op.operation === "create") headers.set("Idempotency-Key", op.id)
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
   try {
-    return await fetch(url, {
+    const options: RequestInit = {
       method: op.operation === "create" ? "POST" : op.operation === "update" ? "PUT" : "DELETE",
       headers, ...(op.operation === "delete" ? {} : { body: op.payload }),
       signal: AbortSignal.any([signal, controller.signal]), cache: "no-store", redirect: "error", mode: "same-origin",
-    })
+    }
+    if (op.operation === "create") return await fetch("/api/tasks", options)
+    return await fetch(`/api/tasks/${encodeURIComponent(op.entityId)}`, options)
   } finally { clearTimeout(timeout) }
 }
 
