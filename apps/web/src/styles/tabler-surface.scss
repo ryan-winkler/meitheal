@@ -1,5 +1,9 @@
 @use "sass:meta";
-@use "@tabler/core/scss/config" as tabler;
+// Modal sizing uses sm and the empty state uses md. Other breakpoints
+// generate fullscreen dialog variants that TablerModal does not offer.
+@use "@tabler/core/scss/config" as tabler with (
+  $grid-breakpoints: (sm: 576px, md: 768px)
+);
 
 /* Scope official Tabler partials to their owning UI. */
 .tabler-surface {

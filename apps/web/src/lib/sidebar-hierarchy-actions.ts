@@ -532,8 +532,8 @@ export function bindSidebarHierarchyActions(nav: HTMLElement, pageSignal: AbortS
         saveCollapsed()
       }
       if (button.hasAttribute("data-area-add")) addProjectToArea(button)
-      if (button.hasAttribute("data-area-menu")) showAreaMenu(button, event.detail === 0)
-      if (button.hasAttribute("data-project-menu")) showProjectMenu(button, event.detail === 0)
+      if (button.hasAttribute("data-area-menu")) showEntityMenu("area", button, event.detail === 0)
+      if (button.hasAttribute("data-project-menu")) showEntityMenu("project", button, event.detail === 0)
       if (button.hasAttribute("data-task-add-project")) {
         event.preventDefault()
         event.stopPropagation()
@@ -585,33 +585,65 @@ export function bindSidebarHierarchyActions(nav: HTMLElement, pageSignal: AbortS
       )
     }
 
-    async function showAreaMenu(btn: HTMLButtonElement, focusManage: boolean) {
-      if (!areaMenuDropdown) return
+    function showColorIcon(kind: "area" | "project", entityId: string) {
+      ctrl.hide()
+      if (!colorIconPopover) return
+      const triggerBtn = nav.querySelector<HTMLButtonElement>(`[data-${kind}-menu="${entityId}"]`)
+      const currentIcon = (kind === "area" ? triggerBtn?.dataset.areaIcon : triggerBtn?.dataset.projectIconValue) || "📋"
+      const currentColor = (kind === "area" ? triggerBtn?.dataset.areaColor : triggerBtn?.dataset.projectColor) || "#146C4E"
+      // Sync icon preview + hidden input
+      const iconInput = colorIconPopover.querySelector<HTMLInputElement>("#entity-icon-input")
+      const iconPreview = colorIconPopover.querySelector<HTMLSpanElement>("#entity-icon-preview")
+      if (iconInput) iconInput.value = currentIcon
+      if (iconPreview) renderIconOrCustomEmoji(iconPreview, currentIcon, "folders", 18)
+      // Sync swatch selection
+      colorIconPopover.querySelectorAll<HTMLButtonElement>("[data-swatch-color]").forEach((s) => s.classList.toggle("selected", s.dataset.swatchColor === currentColor))
+      // Reset emoji tab to first
+      colorIconPopover.querySelectorAll<HTMLButtonElement>("[data-emoji-tab]").forEach((t, i) => t.classList.toggle("active", i === 0))
+      colorIconPopover.querySelectorAll<HTMLElement>("[data-emoji-panel]").forEach((p, i) => p.classList.toggle("hidden", i !== 0))
+      if (triggerBtn) {
+        ctrl.show(colorIconPopover, triggerBtn)
+        colorIconPopover.querySelector<HTMLElement>(".stree__emoji-tab")?.focus()
+      }
+    }
+
+    async function showEntityMenu(kind: "area" | "project", btn: HTMLButtonElement, focusManage: boolean) {
+      const area = kind === "area"
+      const menu = area ? areaMenuDropdown : projectMenuDropdown
+      if (!menu) return
+      const menuKey = area ? "areaMenu" : "projectMenu"
       try {
-        const response = await entityCommand("area", btn.dataset.areaMenu ?? "")
+        const response = await entityCommand(kind, btn.dataset[menuKey] ?? "")
         if (!response.ok) throw new Error("Unavailable")
         const record = await response.json() as { icon?: string; color?: string }
         if (!btn.isConnected || areaActions.signal.aborted) return
-        btn.dataset.areaIcon = record.icon ?? "📋"
-        btn.dataset.areaColor = record.color ?? "#146C4E"
+        btn.dataset[area ? "areaIcon" : "projectIconValue"] = record.icon ?? "📋"
+        btn.dataset[area ? "areaColor" : "projectColor"] = record.color ?? "#146C4E"
       } catch { showToast("This work is unavailable. Refresh the Board to try again.", "error"); return }
 
-      const isVisible = ctrl.isShowing(areaMenuDropdown) && activeEntityId === btn.dataset.areaMenu && activeEntityType === "area"
+      const isVisible = ctrl.isShowing(menu) && activeEntityId === btn.dataset[menuKey] && activeEntityType === kind
       ctrl.hideAll()
       if (isVisible) return
-      activeEntityType = "area"
-      activeEntityOwner = ownerFor("area", btn.dataset.areaMenu ?? "")
-      activeEntityId = btn.dataset.areaMenu!
-      activeEntityName = btn.dataset.areaName || ""
-      const manageLink = areaMenuDropdown.querySelector<HTMLAnchorElement>("[data-action='manage']")
-      if (manageLink) manageLink.href = safeIngressHref(boardWorkspaceHref(entityBoard("area", activeEntityId), { area: activeEntityId, groups: true }, "group-settings"))
-      const deletion = areaMenuDropdown.querySelector<HTMLButtonElement>("[data-action='delete']")
-      if (deletion) deletion.style.display = ""
-      for (const item of areaMenuDropdown.querySelectorAll<HTMLElement>("[data-action]")) {
-        const action = item.dataset.action
-        item.hidden = action !== "manage" && !allowed("area", activeEntityId, action === "delete" ? "delete" : "edit")
+      activeEntityType = kind
+      activeEntityOwner = ownerFor(kind, btn.dataset[menuKey] ?? "")
+      activeEntityId = btn.dataset[menuKey]!
+      activeEntityName = btn.dataset[area ? "areaName" : "projectTitle"] || ""
+      const manageLink = menu.querySelector<HTMLAnchorElement>("[data-action='manage']")
+      if (manageLink) {
+        const board = entityBoard(kind, activeEntityId)
+        manageLink.href = safeIngressHref(area
+          ? boardWorkspaceHref(board, { area: activeEntityId, groups: true }, "group-settings")
+          : boardWorkspaceHref(board, { project: activeEntityId, groups: true }, "project-settings"))
       }
-      ctrl.show(areaMenuDropdown, btn)
+      if (area) {
+        const deletion = menu.querySelector<HTMLButtonElement>("[data-action='delete']")
+        if (deletion) deletion.style.display = ""
+      }
+      for (const item of menu.querySelectorAll<HTMLElement>("[data-action]")) {
+        const action = item.dataset.action
+        item.hidden = action !== "manage" && !allowed(kind, activeEntityId, action === "delete" ? "delete" : "edit")
+      }
+      ctrl.show(menu, btn)
       if (focusManage) manageLink?.focus()
     }
 
@@ -658,27 +690,7 @@ export function bindSidebarHierarchyActions(nav: HTMLElement, pageSignal: AbortS
           container.querySelector<HTMLElement>("[data-area-menu]"),
         )
       }
-      if (action === "color-icon") {
-        ctrl.hide()
-        if (!colorIconPopover) return
-        const triggerBtn = nav.querySelector<HTMLButtonElement>(`[data-area-menu="${entityId}"]`)
-        const currentIcon = triggerBtn?.dataset.areaIcon || "\ud83d\udccb"
-        const currentColor = triggerBtn?.dataset.areaColor || "#146C4E"
-        // Sync icon preview + hidden input
-        const iconInput = colorIconPopover.querySelector<HTMLInputElement>("#entity-icon-input")
-        const iconPreview = colorIconPopover.querySelector<HTMLSpanElement>("#entity-icon-preview")
-        if (iconInput) iconInput.value = currentIcon
-        if (iconPreview) renderIconOrCustomEmoji(iconPreview, currentIcon, "folders", 18)
-        // Sync swatch selection
-        colorIconPopover.querySelectorAll<HTMLButtonElement>("[data-swatch-color]").forEach((s) => s.classList.toggle("selected", s.dataset.swatchColor === currentColor))
-        // Reset emoji tab to first
-        colorIconPopover.querySelectorAll<HTMLButtonElement>("[data-emoji-tab]").forEach((t, i) => t.classList.toggle("active", i === 0))
-        colorIconPopover.querySelectorAll<HTMLElement>("[data-emoji-panel]").forEach((p, i) => p.classList.toggle("hidden", i !== 0))
-        if (triggerBtn) {
-          ctrl.show(colorIconPopover, triggerBtn)
-          colorIconPopover.querySelector<HTMLElement>(".stree__emoji-tab")?.focus()
-        }
-      }
+      if (action === "color-icon") showColorIcon("area", entityId)
       if (action === "delete") {
         ctrl.hideAll()
         const areaRow = nav.querySelector(`[data-area-toggle="${entityId}"]`)?.closest<HTMLElement>(".stree__area-row")
@@ -706,33 +718,6 @@ export function bindSidebarHierarchyActions(nav: HTMLElement, pageSignal: AbortS
     }, { signal: areaActions.signal })
 
     // ── 5. Project ⋯ menu ──
-    async function showProjectMenu(btn: HTMLButtonElement, focusEdit: boolean) {
-      if (!projectMenuDropdown) return
-      try {
-        const response = await entityCommand("project", btn.dataset.projectMenu ?? "")
-        if (!response.ok) throw new Error("Unavailable")
-        const record = await response.json() as { icon?: string; color?: string }
-        if (!btn.isConnected || areaActions.signal.aborted) return
-        btn.dataset.projectIconValue = record.icon ?? "📋"
-        btn.dataset.projectColor = record.color ?? "#146C4E"
-      } catch { showToast("This work is unavailable. Refresh the Board to try again.", "error"); return }
-
-      const isVisible = ctrl.isShowing(projectMenuDropdown) && activeEntityId === btn.dataset.projectMenu && activeEntityType === "project"
-      ctrl.hideAll()
-      if (isVisible) return
-      activeEntityType = "project"
-      activeEntityOwner = ownerFor("project", btn.dataset.projectMenu ?? "")
-      activeEntityId = btn.dataset.projectMenu!
-      activeEntityName = btn.dataset.projectTitle || ""
-      const editLink = projectMenuDropdown.querySelector<HTMLAnchorElement>("[data-action='manage']")
-      if (editLink) editLink.href = safeIngressHref(boardWorkspaceHref(entityBoard("project", activeEntityId), { project: activeEntityId, groups: true }, "project-settings"))
-      for (const item of projectMenuDropdown.querySelectorAll<HTMLElement>("[data-action]")) {
-        const action = item.dataset.action
-        item.hidden = action !== "manage" && !allowed("project", activeEntityId, action === "delete" ? "delete" : "edit")
-      }
-      ctrl.show(projectMenuDropdown, btn)
-      if (focusEdit) editLink?.focus()
-    }
     projectMenuDropdown?.addEventListener("click", async (e) => {
       const target = (e.target as HTMLElement).closest<HTMLElement>("[data-action]")
       if (!target || !activeEntityId || activeEntityType !== "project") return
@@ -779,27 +764,7 @@ export function bindSidebarHierarchyActions(nav: HTMLElement, pageSignal: AbortS
           container.querySelector<HTMLElement>("[data-project-menu]"),
         )
       }
-      if (action === "color-icon") {
-        ctrl.hide()
-        if (!colorIconPopover) return
-        const triggerBtn = nav.querySelector<HTMLButtonElement>(`[data-project-menu="${entityId}"]`)
-        const currentIcon = triggerBtn?.dataset.projectIconValue || "\ud83d\udccb"
-        const currentColor = triggerBtn?.dataset.projectColor || "#146C4E"
-        // Sync icon preview + hidden input
-        const iconInput = colorIconPopover.querySelector<HTMLInputElement>("#entity-icon-input")
-        const iconPreview = colorIconPopover.querySelector<HTMLSpanElement>("#entity-icon-preview")
-        if (iconInput) iconInput.value = currentIcon
-        if (iconPreview) renderIconOrCustomEmoji(iconPreview, currentIcon, "folders", 18)
-        // Sync swatch selection
-        colorIconPopover.querySelectorAll<HTMLButtonElement>("[data-swatch-color]").forEach((s) => s.classList.toggle("selected", s.dataset.swatchColor === currentColor))
-        // Reset emoji tab to first
-        colorIconPopover.querySelectorAll<HTMLButtonElement>("[data-emoji-tab]").forEach((t, i) => t.classList.toggle("active", i === 0))
-        colorIconPopover.querySelectorAll<HTMLElement>("[data-emoji-panel]").forEach((p, i) => p.classList.toggle("hidden", i !== 0))
-        if (triggerBtn) {
-          ctrl.show(colorIconPopover, triggerBtn)
-          colorIconPopover.querySelector<HTMLElement>(".stree__emoji-tab")?.focus()
-        }
-      }
+      if (action === "color-icon") showColorIcon("project", entityId)
       if (action === "delete") {
         ctrl.hideAll()
         const projRow = nav.querySelector(`.stree__project [data-project-id="${entityId}"]`)?.closest(".stree__project") as HTMLElement | null
