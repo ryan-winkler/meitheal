@@ -12,13 +12,10 @@ import { exportFilename } from "@lib/export-filename"
 import { showToast } from "@lib/toast"
 import { currentTaskApiContext, taskApiHeaders } from "@lib/task-api"
 import {
-  CUSTOM_FIELD_TYPE_LABELS,
-  VALID_CUSTOM_FIELD_TYPES,
   fetchBoardCustomFieldDefs,
   normalizeCustomFieldDefs,
   updateBoardCustomFieldDefs,
   type CustomFieldDef,
-  type CustomFieldType,
 } from "@lib/custom-field-defs"
 import { flushRulesSave, withConfigurationMutation, withRulesReplacement } from "@lib/settings-rules-controller"
 import { byId, domEl, downloadBlob, log } from "@lib/settings-utils"
@@ -42,45 +39,35 @@ function updateCustomFields(update: (fields: CustomField[]) => CustomField[]): P
   }).then(() => undefined)
 }
 
+function customFieldEditor() {
+  const template = byId<HTMLTemplateElement>("custom-field-template")!
+  const row = template.content.firstElementChild!.cloneNode(true) as HTMLElement
+  return {
+    row,
+    nameInput: row.querySelector("input")!,
+    typeSelect: row.querySelector("select")!,
+    optionsInput: row.querySelector<HTMLInputElement>(".cf-options-input")!,
+    saveButton: row.querySelector<HTMLButtonElement>(".custom-field-save")!,
+    removeBtn: row.querySelector<HTMLButtonElement>(".btn-ghost")!,
+  }
+}
+
 function renderCustomFieldRows(fields: CustomField[]): void {
   const list = byId("custom-fields-list")
   if (!list) return
   list.querySelectorAll('[data-cf-saved-row="true"]').forEach(el => el.remove())
   for (const field of fields) {
-    const row = domEl("div", "custom-field-row")
+    const { row, nameInput, typeSelect, optionsInput, saveButton, removeBtn } = customFieldEditor()
     row.dataset.cfSavedRow = "true"
-
-    const nameInput = domEl("input")
-    nameInput.type = "text"
-    nameInput.className = "form-input"
-    nameInput.setAttribute("aria-label", "Field name")
     nameInput.value = field.name
     nameInput.disabled = true
-
-    const typeSelect = domEl("select", "form-select")
-    typeSelect.setAttribute("aria-label", `${field.name} field type`)
+    typeSelect.value = field.type
     typeSelect.disabled = true
-    const opt = domEl("option")
-    opt.value = field.type
-    opt.selected = true
-    opt.textContent = field.type.charAt(0).toUpperCase() + field.type.slice(1)
-    typeSelect.appendChild(opt)
-
-    const savedSpan = domEl("span")
-    savedSpan.style.color = "var(--text-muted)"
-    savedSpan.style.fontSize = "12px"
-    savedSpan.textContent = "Saved"
-
-    const removeBtn = domEl("button")
-    removeBtn.type = "button"
-    removeBtn.className = "btn btn-ghost"
-    removeBtn.style.padding = "4px 8px"
-    removeBtn.style.color = "var(--danger)"
+    typeSelect.setAttribute("aria-label", `${field.name} field type`)
+    optionsInput.remove()
+    saveButton.replaceWith(domEl("span", "text-muted settings-text-xs", "Saved"))
     removeBtn.title = "Remove field definition (data on existing tasks is preserved)"
     removeBtn.setAttribute("aria-label", `Remove ${field.name}`)
-    removeBtn.textContent = "×"
-
-    row.append(nameInput, typeSelect, savedSpan, removeBtn)
     pageLifecycle.on(removeBtn, "click", async () => {
       removeBtn.disabled = true
       try {
@@ -201,97 +188,40 @@ export function initDataSettings(): void {
 
   // Add custom field
   const addFieldBtn = byId("add-custom-field")
-  if (addFieldBtn) {
-    pageLifecycle.on(addFieldBtn, "click", () => {
+  if (addFieldBtn) pageLifecycle.on(addFieldBtn, "click", () => {
     const list = byId("custom-fields-list")
     if (!list) return
-    const row = domEl("div", "custom-field-row")
-    const nameInput = domEl("input")
-    nameInput.type = "text"
-    nameInput.className = "form-input"
-    nameInput.setAttribute("aria-label", "Field name")
-    nameInput.placeholder = "Field name"
-
-    const typeSelect = domEl("select", "form-select cf-type-select")
-    typeSelect.setAttribute("aria-label", "Field type")
-    for (const val of VALID_CUSTOM_FIELD_TYPES) {
-      typeSelect.add(new Option(CUSTOM_FIELD_TYPE_LABELS[val as CustomFieldType] ?? val, val))
-    }
-
-    const optionsInput = domEl("input")
-    optionsInput.type = "text"
-    optionsInput.className = "form-input cf-options-input"
-    optionsInput.setAttribute("aria-label", "Field options")
-    optionsInput.placeholder = "Options (comma-separated)"
-    optionsInput.style.cssText = "display:none;flex:2;"
-
-    const saveBtnEl = domEl("button")
-    saveBtnEl.type = "button"
-    saveBtnEl.className = "btn btn-primary custom-field-save"
-    saveBtnEl.style.cssText = "padding:4px 12px;font-size:12px;"
-    saveBtnEl.textContent = "Save"
-
-    const discardBtn = domEl("button")
-    discardBtn.type = "button"
-    discardBtn.className = "btn btn-ghost"
-    discardBtn.setAttribute("aria-label", "Discard new field")
-    discardBtn.style.cssText = "padding:4px 8px;color:var(--danger);"
-    discardBtn.textContent = "×"
-    pageLifecycle.on(discardBtn, "click", () => row.remove())
-
-    row.append(nameInput, typeSelect, optionsInput, saveBtnEl, discardBtn)
-    list.appendChild(row)
-
+    const { row, nameInput, typeSelect, optionsInput, saveButton, removeBtn } = customFieldEditor()
+    list.append(row)
+    pageLifecycle.on(removeBtn, "click", () => row.remove())
     pageLifecycle.on(typeSelect, "change", () => {
       optionsInput.style.display = typeSelect.value === "select" ? "block" : "none"
     })
-
     nameInput.focus()
-
-    const saveButton = row.querySelector<HTMLButtonElement>(".custom-field-save")
-    if (!saveButton) return
     pageLifecycle.on(saveButton, "click", async () => {
       if (saveButton.disabled) return
-      const nameInput = row.querySelector("input") as HTMLInputElement
-      const typeSelect = row.querySelector(".cf-type-select") as HTMLSelectElement
-      const optionsInput = row.querySelector(".cf-options-input") as HTMLInputElement
-      const name = nameInput?.value?.trim()
-      const type = typeSelect?.value || "text"
-      if (!name) {
-        nameInput?.focus()
-        return
-      }
+      const name = nameInput.value.trim()
+      const type = typeSelect.value || "text"
+      if (!name) return nameInput.focus()
 
-      const fieldDef: { name: string; type: string; options?: string[] } = { name, type }
-      if (type === "select" && optionsInput?.value?.trim()) {
-        fieldDef.options = optionsInput.value
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean)
-          .filter((v, i, a) => a.indexOf(v) === i)
+      const fieldDef: CustomField = { name, type }
+      if (type === "select" && optionsInput.value.trim()) {
+        fieldDef.options = [...new Set(optionsInput.value.split(",").map(value => value.trim()).filter(Boolean))]
       }
 
       saveButton.disabled = true
       try {
-        await updateCustomFields((fields) => [...fields, fieldDef])
-
-        nameInput.disabled = true
-        typeSelect.disabled = true
-        if (optionsInput) optionsInput.disabled = true
-        const saveBtn = row.querySelector(".custom-field-save") as HTMLButtonElement
-        if (saveBtn) {
-          saveBtn.textContent = "✓ Saved"
-          saveBtn.disabled = true
-          saveBtn.style.color = "var(--success)"
-        }
+        await updateCustomFields(fields => [...fields, fieldDef])
+        nameInput.disabled = typeSelect.disabled = optionsInput.disabled = true
+        saveButton.textContent = "✓ Saved"
+        saveButton.style.color = "var(--success)"
         showToast("settings.custom_field_saved")
       } catch {
         saveButton.disabled = false
         showToast("settings.failed_save_field", "error")
       }
     })
-    })
-  }
+  })
 }
 
 
