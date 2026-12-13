@@ -19,6 +19,8 @@
 - [First-time setup](first-time-setup.md) - Choose workspace views, capture and theme and recover failed setup saves.
 - [Save and restore rules and framework settings](settings-persistence.md) - Finish pending edits and recover from rejected saves or imports.
 - [New ticket form](new-ticket-form.md) - Create tickets and preserve checklist and private draft values.
+- [Quick Add](quick-add.md) - Enter a task or list, check the preview and recover an interrupted save.
+- [Eisenhower matrix](eisenhower.md) - Create a task in a quadrant and keep the selected Board, Area and Project.
 - [Settings outline icons](settings-outline-icons.md) - Maintain the build-extracted Tabler icon catalog, SVG sprites, 5-Bucket Emoji Policy, and MIT attribution.
 - [Troubleshooting](troubleshooting.md) - Diagnose common connection, search, and sync problems.
 - [Feedback and support](feedback-and-support.md) - Find GitHub support and preserve older installation reports.
