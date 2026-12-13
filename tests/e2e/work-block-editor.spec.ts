@@ -51,6 +51,10 @@ test("Plan time keeps the Board and deadline, checks time changes and clears one
   const form = dialog.locator("#work-block-form")
   expect(await form.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
   expect(await form.evaluate(el => getComputedStyle(el).backgroundColor)).not.toBe("rgba(0, 0, 0, 0)")
+  for (const field of [start, dialog.locator("#work-block-minutes")]) {
+    expect(await field.evaluate(el => getComputedStyle(el).borderTopColor)).not.toBe("rgba(0, 0, 0, 0)")
+  }
+  expect(await save.evaluate(el => el.clientWidth >= el.parentElement!.clientWidth - 2)).toBe(true)
   await start.fill("2027-03-29T14:10")
   await expect(save).toBeHidden()
   await check.click()

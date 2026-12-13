@@ -55,8 +55,19 @@ const { locale } = Astro.props
     background-color: var(--bg-card);
   }
   #work-block-form > * { flex-shrink: 0; min-width: 0; }
+  #work-block-fields :is(input, select):not(:focus) {
+    border-color: var(--control-border, var(--text-secondary));
+  }
+  #work-block-fields :is(input, select):focus-visible {
+    outline: 2px solid var(--accent-text);
+    outline-offset: 2px;
+  }
   [hidden] { display: none; }
   .btn { white-space: normal; }
+  @media (max-width: 30rem) {
+    .btn { flex: 1 1 auto; }
+    .btn-primary { flex-basis: 100%; }
+  }
 </style>
 
 <script>
