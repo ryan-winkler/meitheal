@@ -70,6 +70,7 @@ retainBoardResponseScope(Astro.request, scope)
 const boardId = scope.boardId
 const session = boardSessionProof(scope.principal.id)
 const authorityKey = boardScopeAuthorityKey(scope)
+const canManageBoard = scopePermits(scope, { resource: "board", action: "manage" })
 const canEdit = scopePermits(scope, { resource: "task", action: "edit" })
 const canCreate = scopePermits(scope, { resource: "task", action: "create" })
 const canComplete = scopePermits(scope, { resource: "task", action: "complete" })
@@ -346,7 +347,7 @@ if (groupByProject) {
     area={(selectedProject?.area_id ?? kanbanFilters.area) ? { id: selectedProject?.area_id ?? kanbanFilters.area!, name: areas.find(area => area.id === (selectedProject?.area_id ?? kanbanFilters.area))?.name ?? organization("group") } : undefined}
     project={selectedProject ? { id: selectedProject.id, name: selectedProject.title } : undefined}
     fromArea={Astro.url.searchParams.get("from") ?? undefined}
-    settingsHref={scopePermits(scope, { resource: "board", action: "manage" }) ? boardWorkspaceHref(boardId, { groups: true }, "settings") : undefined} />
+    settingsHref={canManageBoard ? boardWorkspaceHref(boardId, { groups: true }, "settings") : undefined} />
 
 
   {renderedView === "kanban" && !explicitRequestedView && !compactRefresh && (
@@ -395,10 +396,10 @@ if (groupByProject) {
         aria-label="Customize card fields" aria-controls="kanban-fields-panel" aria-expanded="false">
         <Icon name="layout-grid" size={16} /> Fields
       </button>
-      <button type="button" class="btn btn-outline btn-sm kanban-toolbar-btn" id="manage-lanes-btn"
+      {canManageBoard && <button type="button" class="btn btn-outline btn-sm kanban-toolbar-btn" id="manage-lanes-btn"
         aria-label="Lanes" aria-controls="lane-mgmt" aria-expanded="false">
         <Icon name="list-check" size={16} /> Lanes
-      </button>
+      </button>}
     </div>}
   </div>
 
@@ -424,7 +425,7 @@ if (groupByProject) {
       <CardCustomizer {boardId} {cardFieldNames} />
     </div>
 
-      <div class="lane-mgmt hidden" id="lane-mgmt" role="dialog" aria-modal="true" aria-labelledby="lane-mgmt-title">
+      {canManageBoard && <div class="lane-mgmt hidden" id="lane-mgmt" role="dialog" aria-modal="true" aria-labelledby="lane-mgmt-title">
         <div class="lane-mgmt-inner card">
           <div class="lane-mgmt-header card-header">
             <div class="lane-mgmt-title-group">
@@ -488,7 +489,7 @@ if (groupByProject) {
             </div>
           </div>
         </div>
-      </div>
+      </div>}
 
   <p class="kanban-project-notice" role="status" data-project-catalog-unavailable hidden={!projectCatalogUnavailable}>
     {t("kanban.project_catalog_failed", locale)}

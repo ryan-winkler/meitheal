@@ -157,7 +157,9 @@ Complete → Archive → Delete (selective) → Purge (everything)
 
 ### Inactivity
 
-Open **Tasks → Inactivity** to see open work that is ready to move to Deferred or within seven elapsed days of its cutoff. The rule starts Off. An administrator can set a shared interval and give an Area its own interval, turn the Area Off, or let it inherit. Preview the proposed policy before saving. If an Area or rule changes while you review, preview again before saving. Existing work that is already past the new cutoff can move at the next sweep.
+Open **Tasks → Inactivity** to see open work that is ready to move to Deferred or within seven elapsed days of its cutoff. The rule starts Off. A person with permission to manage the Board can set its default interval and give an Area its own interval, turn the Area Off, or let it inherit. Preview the proposed policy before saving. If an Area or rule changes while you review, preview again before saving. Switching between Inactivity and Deferred keeps the selected Board and Area. Choose **All Areas** to clear the filter.
+
+Saving a policy sets the cutoff. Automatic moves also need an approved **Inactivity rules** source under **Board settings → Integrations and automation**. Check the destination there. An Area or Project destination covers only the work it contains. With an approved source, eligible tasks past the new cutoff can move at the next check.
 
 The cutoff uses the most recent task activity, including comments and a real Resume. Scheduled work, reminders, recurring work, and confirmed calendar links, and active work with open prerequisites are protected. Automatic moves keep the task's workflow status. The Deferred queue identifies automatic moves and offers **Resume**, which starts a fresh inactivity window.
 

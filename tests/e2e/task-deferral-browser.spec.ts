@@ -163,7 +163,7 @@ test("Deferred preserves the Board Area and can widen to all Areas", async ({ pa
   await expect(page.locator(`[data-deferred-card="${local.id}"]`)).toBeVisible()
   await expect(page.locator(`[data-deferred-card="${elsewhere.id}"]`)).toHaveCount(0)
   await expect(page.locator("[data-deferred-count]")).toContainText("1 deferred task")
-  await expect(page.getByRole("navigation", { name: "Task lifecycle views" }).getByRole("link", { name: "Back to Tasks" })).toHaveAttribute("href", `/tasks?area=${areaId}#kanban`)
+  await expect(page.getByRole("navigation", { name: "Task lifecycle views" }).getByRole("link", { name: "Back to Tasks" })).toHaveAttribute("href", `/boards/household?area=${areaId}#kanban`)
   await expect(page.getByRole("link", { name: "Reload Deferred" })).toBeHidden()
 
   await areaFilter.selectOption({ label: "All areas" })
@@ -172,7 +172,7 @@ test("Deferred preserves the Board Area and can widen to all Areas", async ({ pa
   await expect(page.locator(`[data-deferred-card="${elsewhere.id}"]`)).toBeVisible()
   await expect(page.locator(`[data-deferred-card="${local.id}"]`)).toBeVisible()
   await page.getByRole("navigation", { name: "Task lifecycle views" }).getByRole("link", { name: "Back to Tasks" }).click()
-  await expect(page).toHaveURL(/\/tasks\?area=#kanban$/)
+  await expect(page).toHaveURL(/\/boards\/household\?area=#kanban$/)
 
   for (const task of [local, elsewhere]) await request.delete(`/api/tasks/${task.id}`, { headers: boardHeaders, data: {} })
 })

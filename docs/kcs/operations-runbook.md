@@ -548,11 +548,11 @@ Use HTTPS Home Assistant ingress and a current administrator session. An unavail
 
 ### Inactivity Verification
 
-Use a disposable dataset. Confirm the shared policy starts Off and a specific Area can remain Off under an enabled default. Preview a change, verify the ready and upcoming counts, and confirm a stale preview cannot save after another administrator changes the policy. A stale or denied browser session should show a retry state with no preview rows.
+Use a disposable dataset. Confirm the Board default starts Off and a specific Area can remain Off under an enabled default. Preview a change, verify the ready and upcoming counts, and confirm a stale preview cannot save after another Board manager changes the policy. A stale or denied browser session should show a retry state with no preview rows.
 
-Open **Inactivity** from Kanban (under **Board actions** on narrow screens). Confirm the selected Area carries over, then change the Area and use **Back to Tasks** to return to the board with that selection.
+Open **Inactivity** from Kanban (under **Board actions** on narrow screens). Confirm the selected Area carries over, then change the Area and open **Deferred**. Use **Back to Tasks** to return to the same Board with that selection. Repeat with **All Areas** and check that the previous Area stays cleared.
 
-After enabling a policy, restart the App and allow one five-minute sweep. Verify up to 25 eligible cards move and protected or recently edited cards stay in place. Confirm each move has one system audit event and appears in **Deferred** with the inactivity label. Resume one card and confirm its status is preserved and its next inactivity deadline uses the new activity window. App-only SQLite backups retain the policy, including explicit Area inheritance and its revision.
+On a test Board without an approved **Inactivity rules** source, verify that saving a policy alone moves no tasks. In **Board settings → Integrations and automation**, approve **Inactivity rules** for the test destination. Restart the App and allow one five-minute sweep. Verify up to 25 eligible cards move and protected or recently edited cards stay in place. Confirm each move has one system audit event and appears in **Deferred** with the inactivity label. Resume one card and confirm its status is preserved and its next inactivity deadline uses the new activity window. App-only SQLite backups retain the policy, including explicit Area inheritance and its revision.
 
 Use HTTPS for Home Assistant ingress so the browser can send same-origin request metadata. If preview stays unavailable and the database integrity check reports a malformed inactivity policy, restore a verified App backup with a valid policy before re-enabling the rule.
 

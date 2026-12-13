@@ -52,6 +52,8 @@ The board remains usable when reaction counts are unavailable. A denied request 
 
 ### Manage lanes without leaving the board
 
+**Lanes** appears when you can manage the current Board. People who can add or move tasks may still need a Board owner to change the lanes.
+
 1. Open `Kanban`.
 2. Open **Lanes**. On a phone, open **Board actions** first.
 3. Use the controls in each row to rename a lane, change its accent color, or edit its WIP limit. Drag the grip or focus it and press Alt+Up or Alt+Down to reorder lanes. The lane name and status are plain text. Saving a change leaves **Manage Swimlanes** open.
@@ -103,7 +105,7 @@ On mobile, use the Task views below the toolbar actions. Open **More** if a view
 
 Older Tasks bookmarks and sidebar shortcuts that specify a hierarchy type such as `task_type=story` open directly in Table when they omit both the view query and fragment. Plain Tasks still remembers your last view.
 
-On wide screens **New Task**, **Search Meitheal**, and **Ask Home Assistant** sit at the upper right. The row below holds **Deferred**, **Inactivity**, **Fields**, and **Lanes**. On phones, open **Board actions** to reach that group. The first two links carry the current area to their respective views. If an area was deleted, returning from Deferred keeps that scope visible as **Unavailable Area**. Choose an available area or **All Areas** from the area menu before adding a task in a lane.
+On wide screens **New Task**, **Search Meitheal**, and **Ask Home Assistant** sit at the upper right. The row below holds **Deferred**, **Inactivity** and **Fields**. Board managers also see **Lanes**. On phones, open **Board actions** to reach that group. The first two links carry the current area to their respective views. If an area was deleted, returning from Deferred keeps that scope visible as **Unavailable Area**. Choose an available area or **All Areas** from the area menu before adding a task in a lane.
 
 ### Filter and group Timeline
 
@@ -169,6 +171,8 @@ The form keeps the title. Check the area selection and destination lane. If you 
 2. Confirm client fetches are using bare `/api/...` paths and not double-prefixed ingress URLs.
 
 ### Lanes does not open
+
+On a phone, open **Board actions**. If **Lanes** is missing, check that you have management access to the selected Board. If the button is present, check the panel.
 
 1. Confirm `#lane-mgmt` drops the `hidden` class after opening **Lanes**.
 2. If the button responds but the panel stays hidden, capture the browser console and the current filter state.
