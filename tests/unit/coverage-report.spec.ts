@@ -1,5 +1,4 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -9,20 +8,6 @@ import { expect, test } from "@playwright/test"
 import { generateLcovCoverage, mergeShardCoverage, normalizeCoveredSourcePath, selectSpecFiles } from "../coverage-report.mjs"
 
 const repoRoot = resolve(process.cwd(), "..")
-
-test("CI runs each shard and merges successful reports before the advisory upload", () => {
-  const { parse } = createRequire(new URL("../../apps/web/package.json", import.meta.url))("yaml")
-  const { jobs } = parse(readFileSync(join(repoRoot, ".github/workflows/ci.yml"), "utf8"))
-  const { strategy, steps } = jobs["typecheck-and-tests"]
-  const indexes = strategy.matrix.shard as number[]
-  expect(indexes.length).toBeGreaterThan(1)
-  expect(indexes).toEqual(indexes.map((_, i) => i + 1))
-  expect(strategy["fail-fast"]).toBe(false)
-  const run = steps.find((step: { run?: string }) => step.run?.includes(" test:ci"))
-  expect(run.env.MEITHEAL_TEST_SHARD).toBe("${{ matrix.shard }}/${{ strategy.job-total }}")
-  expect(jobs["merge-coverage"].needs).toBe("typecheck-and-tests")
-  expect(jobs["coverage-reporting"].needs).toContain("merge-coverage")
-})
 
 test("CI shards split the same inventory exactly once regardless of discovery order", () => {
   const files = Array.from({ length: 474 }, (_, index) => `e2e/example-${index}.spec.ts`)

@@ -28,7 +28,7 @@ if (!inventory.length || inventory.some(file => typeof file !== "string" || !fil
 
 const shard = env.MEITHEAL_TEST_SHARD
 const files = selectSpecFiles(inventory, shard)
-if (shard) console.log(`CI shard ${shard} runs ${files.length} of ${inventory.length} specs`)
+if (shard) console.log(`This runner will execute ${files.length} of ${inventory.length} specs`)
 
 const output = await mkdtemp(join(tmpdir(), "meitheal-ci-"))
 const v8CoverageDir = coverageOutput ? join(output, "v8-coverage") : null
