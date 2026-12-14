@@ -33,7 +33,7 @@
 
 Open **Tasks → Calendar → Household** to see who needs the car this week. Add a second person to the school run, check for overlaps, reserve time to fix the bike and print the week for the fridge. **Today → Right now** shows what comes next.
 
-Already using CalDAV? Choose collections for each Board in **Settings → Connected Services → Calendar Sync** to resume imports. Home Assistant still signs you into the App automatically.
+Already using CalDAV? Choose collections for each Board in **Settings → Connected Services → Calendar Sync**. Pick a frequency and select **Import selected calendars** to resume imports. Home Assistant still signs you into the App automatically.
 
 [Release notes](CHANGELOG.md) · [Plan a shared week](docs/kcs/household-calendar.md) · [Connect a calendar](docs/kcs/calendar-shell-guide.md) · [Set up standalone sign-in](docs/kcs/local-accounts.md)
 

@@ -8,7 +8,7 @@ Preview new features in Meitheal, the household task manager and shared calendar
 
 ## About Canary
 
-**Current version** shows the first 12 characters of the source commit. Include this version when reporting a problem. See the [Canary changelog](CHANGELOG.md) for highlights and the [Stable releases](https://github.com/ryan-winkler/meitheal/releases) for upgrade instructions.
+**Current version** shows the first 12 characters of the source commit. Include this version when reporting a problem. See the [Canary changelog](https://github.com/ryan-winkler/meitheal-ha-addon/blob/main/meitheal-hub-canary/CHANGELOG.md) for highlights and the [Stable releases](https://github.com/ryan-winkler/meitheal/releases) for upgrade instructions.
 
 Canary is a separate app (`meitheal_canary`). It has its own container and its own data folder. It does not share tasks or settings with the Stable **Meitheal** app.
 

@@ -10,11 +10,11 @@ Meitheal keeps its data in `/data/meitheal.db` on your own hardware. Home Assist
 
 Let pending offline edits sync. In Home Assistant, open **Settings → Apps → Meitheal → Update**. Keep the existing App installed. Open it again after the update and check **Settings → App & Companion → Changelog**.
 
-**Already using CalDAV?** Open **Settings → Connected Services → Calendar Sync** on each Board. Review the destination, choose its collections and select **Sync now**. An older profile waits for this selection before importing. A zero interval leaves imports manual.
+**Already using CalDAV?** Open **Settings → Connected Services → Calendar Sync** on each Board. Choose collections and an import frequency, then select **Import selected calendars**. Older profiles pause imports until you save this choice. For **Manual only**, use **Sync now** beside the saved source.
 
 Home Assistant handles sign-in as before. Under **Settings → People & Notifications → Sign-in & security**, an optional browser timer can pause Meitheal. Anyone at the device can continue. The timer cannot extend a Home Assistant session.
 
-[Release notes](CHANGELOG.md) · [Restore an App backup](https://github.com/ryan-winkler/meitheal/blob/v0.0.6/docs/kcs/home-assistant-backup-and-restore.md)
+[Release notes](https://github.com/ryan-winkler/meitheal-ha-addon/blob/main/meitheal-hub/CHANGELOG.md) · [Restore an App backup](https://github.com/ryan-winkler/meitheal/blob/v0.0.6/docs/kcs/home-assistant-backup-and-restore.md)
 
 ## Examples
 
@@ -52,7 +52,7 @@ Home Assistant handles sign-in as before. Under **Settings → People & Notifica
 In Meitheal, go to **Settings → Connected Services**. There you can:
 
 - Connect Home Assistant calendar entities. Approve the Board and select the sync direction before you start the sync.
-- Choose **External Calendar (CalDAV)** for a direct connection. Approve the destination and select only the collections intended for this Board.
+- Choose **External Calendar (CalDAV)** for a direct connection. Approve the destination and select only the collections intended for this Board. Pick a frequency and select **Import selected calendars**.
 - Connect Home Assistant to-do lists. Then the same checklists show in Meitheal, on your dashboards and on your phone.
 
 ### Plan the week

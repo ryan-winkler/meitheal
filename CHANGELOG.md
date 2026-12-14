@@ -10,7 +10,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [0.0.6] - 2026-12-14 (Stable release)
 
-Plan a week by person, reserve time for a task and review calendar changes before sharing them. If you already use CalDAV, choose collections for each Board in Settings → Connected Services → Calendar Sync to resume imports. Home Assistant users can sign in as usual.
+Plan a week by person, reserve time for a task and review calendar changes before sharing them. If you already use CalDAV, choose collections for each Board in Settings → Connected Services → Calendar Sync. Pick an import frequency and select Import selected calendars to resume imports. Home Assistant users can sign in as usual.
 
 ### Added
 

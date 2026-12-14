@@ -8,9 +8,9 @@ Plan a shared week, keep track of household tasks and check off routines in your
 
 Open **Tasks → Calendar → Household** to see the week by person. Add a second person to a school run, check for clashes and print the week. **Today → Right now** shows what comes next. A separate discreet display hides personal details on shared screens.
 
-**Existing CalDAV users** should choose collections for each Board in **Settings → Connected Services → Calendar Sync** to resume imports. Open the App through Home Assistant as usual.
+**Existing CalDAV users** should choose collections for each Board in **Settings → Connected Services → Calendar Sync**. Pick a frequency and select **Import selected calendars** to resume imports. Open the App through Home Assistant as usual.
 
-[What changed](CHANGELOG.md) · [Setup and upgrade guide](DOCS.md)
+[What changed](https://github.com/ryan-winkler/meitheal-ha-addon/blob/main/meitheal-hub/CHANGELOG.md) · [Setup and upgrade guide](https://github.com/ryan-winkler/meitheal-ha-addon/blob/main/meitheal-hub/DOCS.md)
 
 ## About Meitheal
 
@@ -32,7 +32,7 @@ Meitheal stores tasks locally on your Home Assistant machine. You choose which B
 - **Assist and automations**: The optional Meitheal integration adds the `todo.meitheal_tasks` entity, task sensors and actions such as `meitheal.create_task`. It also adds voice commands for Assist in English and Irish.
 - **API tokens**: Give webhooks, n8n, Node-RED and MCP clients their own tokens, each with limited permissions.
 - **Phone and offline use**: Meitheal works in the Home Assistant Companion app. You can also install it as a PWA. The PWA keeps your changes when you are offline and sends them when you connect again.
-- Home Assistant App backups include the database and Board access records. Keep them together for a complete restore.
+- Before a cold backup, stop Meitheal and check that `meitheal-board-grants-pending` is empty. Before starting a restored App, verify that Board permissions are still current. Follow the [backup and recovery guide](https://github.com/ryan-winkler/meitheal/blob/v0.0.6/docs/kcs/home-assistant-backup-and-restore.md).
 
 ## Examples
 

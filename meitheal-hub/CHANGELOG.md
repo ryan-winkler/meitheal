@@ -6,7 +6,7 @@
 
 ### After updating
 
-- **Already using CalDAV?** Open **Settings → Connected Services → Calendar Sync**. Choose the collections for each Board and select **Sync now**. Older profiles wait for this choice before importing again.
+- **Already using CalDAV?** Open **Settings → Connected Services → Calendar Sync** on each Board. Choose collections and an import frequency, then select **Import selected calendars**. Older profiles pause imports until you save this choice. For **Manual only**, use **Sync now** beside the saved source.
 - **Using Home Assistant?** Open Meitheal as usual. No new login is required. The optional Core integrations are installed separately.
 - **Working offline?** Let pending edits finish syncing before changing accounts or clearing browser data. Keep the current page open if Home Assistant asks you to verify access again.
 

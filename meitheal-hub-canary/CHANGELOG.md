@@ -8,7 +8,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 This preview includes the household calendar, linked Home Assistant and CalDAV events, reversible repeat skips, the discreet Today display and the new sign-in options. It also brings shorter Board links, task time planning, draft recovery, comment emoji and keyboard and touch fixes.
 
-If you used CalDAV before this update, choose the collections for each Board in **Settings → Connected Services → Calendar Sync** to resume imports. Home Assistant still handles App sign-in.
+If you used CalDAV before this update, choose the collections for each Board in **Settings → Connected Services → Calendar Sync**. Pick a frequency and select **Import selected calendars** to resume imports. Home Assistant still handles App sign-in.
 
 [Changes included in Stable 0.0.6](https://github.com/ryan-winkler/meitheal/releases/tag/v0.0.6) · [Preview source](https://github.com/ryan-winkler/meitheal/commit/5c9d9c711a60fe621b1b18cedbf3db7d42786ebf)
 
