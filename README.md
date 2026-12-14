@@ -27,7 +27,15 @@
   <img src="docs/screenshots/today.png" alt="Meitheal Today view showing daily stats, quick capture, priority focus stack, and carried-forward triage in Emerald Isle dark theme" width="100%" />
 </p>
 
-**Meitheal** (`/meh·hal/`) is an Irish word for neighbors coming together to share work that no single person should carry alone. It runs inside your Home Assistant sidebar, stores everything in a local SQLite database on your own hardware, and has no cloud account or subscription.
+**Meitheal** (`/meh·hal/`) is an Irish word for neighbors coming together to share work that no single person should carry alone. Run it in your Home Assistant sidebar or on a standalone host. Your household data lives in SQLite on your own hardware. No Meitheal cloud account or subscription is required.
+
+## What’s new in 0.0.6
+
+Open **Tasks → Calendar → Household** to see who needs the car this week. Add a second person to the school run, check for overlaps, reserve time to fix the bike and print the week for the fridge. **Today → Right now** shows what comes next.
+
+Already using CalDAV? Choose collections for each Board in **Settings → Connected Services → Calendar Sync** to resume imports. Home Assistant still signs you into the App automatically.
+
+[Release notes](CHANGELOG.md) · [Plan a shared week](docs/kcs/household-calendar.md) · [Connect a calendar](docs/kcs/calendar-shell-guide.md) · [Set up standalone sign-in](docs/kcs/local-accounts.md)
 
 ---
 
@@ -55,7 +63,7 @@ Start every morning in **Today** for due work, streaks, and quick capture, look 
 
 ### Boards and views
 
-Keep one household task list and view it however fits the job: drag cards on **Kanban**, filter and sort in **Table**, check dates on **Calendar**, or map multi-day work on **Timeline**.
+Choose a Board, then drag cards on **Kanban**, filter and sort in **Table**, check dates on **Calendar**, or map multi-day work on **Timeline**.
 
 <table>
   <tr>
@@ -141,8 +149,14 @@ Choose from 12 built-in presets (**Auto**, **Paper Emerald**, **Zen Paper**, **C
 
 **Boards & Views**
 - Shared household Boards and private personal Boards with scoped permissions and recoverable Board removal.
+- Short Board and ticket links, [Quick Add with existing task search](docs/kcs/quick-add.md) and draft recovery after reconnecting.
 - Switch the same tasks across **Kanban** (drag-and-drop with Promoted cards), **Table**, **Calendar** (with day agenda drawer), and **Timeline (Gantt)**.
 - Keyboard-first [Search Hub](docs/kcs/search-hub-guide.md) (`/` or `Ctrl/Cmd + K`) for tasks, views, quick actions, and settings.
+
+**Household Calendar & Time**
+- Plan by person or agenda, highlight school breaks, hide selected entries, add optional forecasts and print a week or month.
+- Reserve a work block separately from a deadline. Preview repeats, skip a date and undo it.
+- Import approved calendars through Home Assistant or direct CalDAV. Review competing changes and link saved appointments to writable calendars.
 
 **Planning Modes & Household Hierarchy**
 - **Eisenhower Matrix** (Do First, Schedule, Delegate, Not Now), **Triage** backlog intake, **RICE** scoring, and distraction-free **Focus Mode** with **Auto-score with Assist**.
@@ -150,7 +164,7 @@ Choose from 12 built-in presets (**Auto**, **Paper Emerald**, **Zen Paper**, **C
 
 **Home Assistant, Assist & Automations**
 - Native Home Assistant Ingress sidebar app with Companion app deep links.
-- Optional custom integration adding `todo.meitheal_tasks`, two-way calendar sync, task count sensors, and native Home Assistant actions.
+- Optional custom integration adding `todo.meitheal_tasks`, task count sensors and native Home Assistant actions. The App handles calendar sync directly.
 - Expose tasks to **Assist** voice commands, or enable **Meitheal Tasks (read only)** in Home Assistant Core 2026.11+ conversation agents.
 - Scoped API tokens for webhooks, n8n, Node-RED, Grocy, A2A, and OpenAPI-driven MCP tools ([agent & MCP guide](WEBMCP.md)).
 
@@ -159,7 +173,8 @@ Choose from 12 built-in presets (**Auto**, **Paper Emerald**, **Zen Paper**, **C
 - [Installable PWA](docs/kcs/pwa-offline-guide.md) with offline task queuing, keyboard navigation, and accessible contrast.
 
 **Local Data & Backups**
-- Everything lives in local SQLite (`/data/meitheal.db`) on your Home Assistant host.
+- Standalone [browser sessions and sign-in](docs/kcs/browser-sessions.md) support local accounts, compatible OpenID Connect providers, passkeys through Pocket ID and optional verified Home Assistant linking.
+- Tasks live in local SQLite (`/data/meitheal.db`). Keep the Board authority file and installation settings with the database when restoring.
 - Covered automatically by [Home Assistant backups](docs/kcs/home-assistant-backup-and-restore.md), plus one-click JSON, CSV, and raw SQLite exports.
 
 ---

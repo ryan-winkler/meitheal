@@ -58,6 +58,12 @@ container="$("$engine" run --detach --pull=never --platform "$platform" --networ
   printf "%s" "$health" |
     node -e '\''const health = JSON.parse(require("node:fs").readFileSync(0)); if (health.version !== process.env.EXPECTED_VERSION || health.db_integrity !== "ok") process.exit(1)'\''
   curl -fsS http://127.0.0.1:3000/today > /dev/null
+  # Exercise the packaged Settings reader from the same directory as the App.
+  curl -fsS http://127.0.0.1:3000/settings > /tmp/settings.html
+  grep -Fq "about-release__ver" /tmp/settings.html
+  if [[ "$EXPECTED_VERSION" == 0.0.* ]]; then
+    grep -Fq "v${EXPECTED_VERSION}</span>" /tmp/settings.html
+  fi
   curl -fsS http://127.0.0.1:3000/api/frameworks |
     node -e '\''const {data} = JSON.parse(require("node:fs").readFileSync(0)); const ids = new Set(data.filter(f => f.source === "built-in").map(f => f.id)); if (!["rice", "ice", "eisenhower", "heart", "moscow", "wsjf", "ddd", "drice", "kcs"].every(id => ids.has(id))) process.exit(1)'\''
   collision_status="$(curl --silent --output /tmp/framework-collision.json --write-out "%{http_code}" \

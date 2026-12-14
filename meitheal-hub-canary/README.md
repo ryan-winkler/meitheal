@@ -1,6 +1,6 @@
 # Meitheal Canary
 
-**0.0.4 Canary preview** of Meitheal, the household task manager for Home Assistant.
+Preview new features in Meitheal, the household task manager and shared calendar for Home Assistant.
 
 > **Warning:** Do not use Canary for your everyday tasks. Canary builds come directly from the latest source code. They can be unstable and they can lose data. Use the **Meitheal** app for everyday use. If you use Canary, make backups frequently.
 
@@ -8,14 +8,14 @@
 
 ## About Canary
 
-Use Meitheal Canary to try new features and fixes before they go into a Stable release. The preview number tells you which release is in testing. **Current version** shows the first 12 characters of the source commit, so you can identify the exact build when reporting a problem.
+**Current version** shows the first 12 characters of the source commit. Include this version when reporting a problem. See the [Canary changelog](CHANGELOG.md) for highlights and the [Stable releases](https://github.com/ryan-winkler/meitheal/releases) for upgrade instructions.
 
 Canary is a separate app (`meitheal_canary`). It has its own container and its own data folder. It does not share tasks or settings with the Stable **Meitheal** app.
 
 | Channel | App | Use it for | Version |
 |---|---|---|---|
-| Stable | **Meitheal** | Everyday household tasks | A release number, such as `0.0.3` |
-| Canary | **Meitheal Canary** | Tests of new features and fixes | Preview number in this guide, source commit under **Current version** |
+| Stable | **Meitheal** | Everyday household tasks | A release number, such as `0.0.6` |
+| Canary | **Meitheal Canary** | Tests of new features and fixes | Source commit under **Current version** |
 
 ## About Meitheal
 

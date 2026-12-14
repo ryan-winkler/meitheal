@@ -6,6 +6,16 @@ Meitheal keeps its data in `/data/meitheal.db` on your own hardware. Home Assist
 
 > **Note:** The PWA keeps offline changes in your browser until they sync. Home Assistant backups do not include these changes until they sync.
 
+## Updating to 0.0.6
+
+Let pending offline edits sync. In Home Assistant, open **Settings → Apps → Meitheal → Update**. Keep the existing App installed. Open it again after the update and check **Settings → App & Companion → Changelog**.
+
+**Already using CalDAV?** Open **Settings → Connected Services → Calendar Sync** on each Board. Review the destination, choose its collections and select **Sync now**. An older profile waits for this selection before importing. A zero interval leaves imports manual.
+
+Home Assistant handles sign-in as before. Under **Settings → People & Notifications → Sign-in & security**, an optional browser timer can pause Meitheal. Anyone at the device can continue. The timer cannot extend a Home Assistant session.
+
+[Release notes](CHANGELOG.md) · [Restore an App backup](https://github.com/ryan-winkler/meitheal/blob/v0.0.6/docs/kcs/home-assistant-backup-and-restore.md)
+
 ## Examples
 
 | Job | Example task | What Home Assistant does |
@@ -41,8 +51,17 @@ Meitheal keeps its data in `/data/meitheal.db` on your own hardware. Home Assist
 
 In Meitheal, go to **Settings → Connected Services**. There you can:
 
-- Connect Home Assistant calendar entities. Select the sync direction before you start the sync.
+- Connect Home Assistant calendar entities. Approve the Board and select the sync direction before you start the sync.
+- Choose **External Calendar (CalDAV)** for a direct connection. Approve the destination and select only the collections intended for this Board.
 - Connect Home Assistant to-do lists. Then the same checklists show in Meitheal, on your dashboards and on your phone.
+
+### Plan the week
+
+Open **Tasks → Calendar → Household**. Choose **People** or **Agenda**. **Also for** includes someone else without creating another ticket. Use **Plan time** on a task to check for conflicts before reserving a work block. The deadline stays in place.
+
+On a saved task, open **Scheduling → Calendar links and changes**. An administrator can create a linked appointment on an approved writable calendar. Ordinary sends stay one-way. If a send is unconfirmed, check the original calendar before trying again. **Disconnect only** keeps both copies. **Delete from calendar** removes the linked event and keeps the task.
+
+[Household guide](https://github.com/ryan-winkler/meitheal/blob/v0.0.6/docs/kcs/household-calendar.md) · [Sync and recovery](https://github.com/ryan-winkler/meitheal/blob/v0.0.6/docs/kcs/calendar-shell-guide.md)
 
 ### The Meitheal integration (entities, actions and Assist)
 

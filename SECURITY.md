@@ -30,8 +30,8 @@ Security fixes go into the current Stable release and the current Canary build. 
 
 | Channel | Receives security fixes |
 | --- | --- |
-| Latest Stable release (`0.0.1`, `meitheal-hub`) | Yes |
-| Latest Canary build (`0.0.2-canary`, `meitheal-hub-canary` / `dev`) | Yes |
+| Latest Stable release (`meitheal-hub`) | Yes |
+| Latest Canary build (`meitheal-hub-canary` / `dev`) | Yes |
 | Older releases | No. Update to the latest Stable release. |
 
 ## How the maintainer responds

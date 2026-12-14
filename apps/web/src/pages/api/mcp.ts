@@ -27,6 +27,7 @@ import { readWithinLimit } from "@lib/bounded-body"
 import { dispatchTaskEvent } from "@lib/webhook-dispatcher"
 import { isClosedStatus, isDoneStatus } from "@lib/status-config"
 import type { ResolvedAgent } from "@lib/agent-token-guard"
+import webPackage from "../../../package.json" with { type: "json" }
 import precompiledMcpCatalog from "../../generated/mcp-tools.json" with { type: "json" }
 
 const mcpLogger = createLogger({
@@ -765,7 +766,7 @@ export const POST: APIRoute = async context => {
     return new Response(null, { status: 202, headers: { "Cache-Control": "no-store" } })
   }
 
-  const serverInfo = { name: "meitheal", version: process.env.MEITHEAL_VERSION || "0.0.3" }
+  const serverInfo = { name: "meitheal", version: process.env.MEITHEAL_VERSION || webPackage.version }
   const result = (value: Record<string, unknown>) => mcpJson({
     jsonrpc: "2.0",
     id: reqId,

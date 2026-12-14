@@ -28,6 +28,7 @@ test-results
 tests
 docs
 *.md
+!CHANGELOG.md
 !apps/web/README.md
 !packages/*/README.md
 

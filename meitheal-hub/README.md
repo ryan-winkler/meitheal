@@ -1,8 +1,16 @@
 # Meitheal
 
-Household tasks, routines and projects in your Home Assistant sidebar.
+Plan a shared week, keep track of household tasks and check off routines in your Home Assistant sidebar.
 
 ![Meitheal: keep track of the work your home needs](https://raw.githubusercontent.com/ryan-winkler/meitheal/dev/docs/screenshots/brand-banner.png)
+
+## New in 0.0.6
+
+Open **Tasks → Calendar → Household** to see the week by person. Add a second person to a school run, check for clashes and print the week. **Today → Right now** shows what comes next. A separate discreet display hides personal details on shared screens.
+
+**Existing CalDAV users** should choose collections for each Board in **Settings → Connected Services → Calendar Sync** to resume imports. Open the App through Home Assistant as usual.
+
+[What changed](CHANGELOG.md) · [Setup and upgrade guide](DOCS.md)
 
 ## About Meitheal
 
@@ -10,7 +18,7 @@ Meitheal (say "meh-hal") is an Irish word for a group of neighbours who work tog
 
 Meitheal is a task manager that runs as a Home Assistant app. Use it for jobs around the house, daily and weekly routines, seasonal maintenance and larger projects. Home Assistant automations can also add tasks. For example, a door sensor can add a task when the back door stays open at night.
 
-Meitheal keeps all data in a SQLite database on your Home Assistant machine. It does not send your tasks to a cloud service.
+Meitheal stores tasks locally on your Home Assistant machine. You choose which Boards and appointments to share with connected services.
 
 ## Features
 
@@ -18,11 +26,13 @@ Meitheal keeps all data in a SQLite database on your Home Assistant machine. It 
 - **Views**: Show your tasks as a Kanban board, a table, a calendar or a timeline. Put tasks into areas, goals and projects.
 - **Routines**: Make daily and weekly templates. Each template makes real tasks, with a checklist for each step.
 - **Search**: Press `/` or `Ctrl+K` (`Cmd+K` on a Mac) to find a task, project, area, view or setting.
-- **Home Assistant**: Meitheal opens in the sidebar through Ingress. It can sync tasks with your Home Assistant calendars and to-do lists in two directions.
+- Reserve time for a task without changing its deadline. Preview repeating tasks, skip one occurrence and undo the skip.
+- Connect Home Assistant calendars and to-do lists or import selected CalDAV collections. Review linked changes before sharing them with a writable calendar.
+- Home Assistant handles sign-in. Set a browser pause timer to keep drafts in place when you pause Meitheal.
 - **Assist and automations**: The optional Meitheal integration adds the `todo.meitheal_tasks` entity, task sensors and actions such as `meitheal.create_task`. It also adds voice commands for Assist in English and Irish.
 - **API tokens**: Give webhooks, n8n, Node-RED and MCP clients their own tokens, each with limited permissions.
 - **Phone and offline use**: Meitheal works in the Home Assistant Companion app. You can also install it as a PWA. The PWA keeps your changes when you are offline and sends them when you connect again.
-- **Your data**: Home Assistant backups include the database. You can export your data as JSON, CSV or SQLite at any time.
+- Home Assistant App backups include the database and Board access records. Keep them together for a complete restore.
 
 ## Examples
 

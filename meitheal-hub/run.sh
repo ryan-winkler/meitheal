@@ -96,7 +96,7 @@ if [ "${MEITHEAL_SOURCE_LIB_ONLY:-0}" = "1" ]; then
 fi
 
 if [ -z "${MEITHEAL_VERSION:-}" ]; then
-  export MEITHEAL_VERSION="0.0.3"
+  export MEITHEAL_VERSION="0.0.6"
 fi
 export NODE_ENV="production"
 cd /opt/meitheal/apps/web

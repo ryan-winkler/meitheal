@@ -70,7 +70,7 @@ RUN apk add --no-cache nodejs curl ca-certificates bash 'zlib>=1.4-r0'
 
 WORKDIR /opt/meitheal
 
-COPY LICENSE NOTICE ./
+COPY LICENSE NOTICE CHANGELOG.md ./
 COPY --from=runtime-deps /opt/meitheal/ ./
 COPY --from=builder /build/apps/web/dist apps/web/dist/
 COPY --from=builder /build/apps/web/scripts/ apps/web/scripts/
