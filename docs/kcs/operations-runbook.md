@@ -616,10 +616,7 @@ The client-side `offline-store.ts` uses an `onupgradeneeded` handler to manage I
 - **V1**: `tasks` store + `pending_sync` store
 - **V2**: Adds `task_attachments` store (Phase 23) with `taskId` and `createdAt` indexes
 
-The upgrade runs automatically when the browser opens the database with a higher version number. To force a schema reset:
-
-1. Clear site data in browser DevTools → Application → Storage
-2. Or delete the `meitheal-offline` database from IndexedDB directly
+The current store separates work by installation, account and Board. Reopen the original Board and verify access. A missing task ID, a collection action or an unknown command must leave the saved edit in place and send no write. Check the Board for the last confirmed change before any manual recovery. Do not clear site data while work is pending.
 
 ## Task Activation Conflicts
 

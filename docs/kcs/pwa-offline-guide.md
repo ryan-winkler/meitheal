@@ -18,6 +18,8 @@ Check **Adding to** before entering a title. The destination shows the Board and
 
 If the form cannot confirm an online save, it keeps the entry on this page and leaves it out of the outbox. Check the Board first. Retrying the unchanged entry in the same open form reuses the original request. Editing the entry or reloading the page can start a different request.
 
+If a saved edit has an unknown action or task ID, Meitheal stops before sending it. This keeps the original edit and the items that follow it in order. Check the original Board for the task before entering it again. Keep the browser data until you have recovered the work.
+
 ## Keep an unfinished task during sign-in
 
 Keep the original page open. If Meitheal cannot verify access, it hides the Board and holds the task form, Quick add or shortcut entry in that page. Home Assistant manages sign-in.
