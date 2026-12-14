@@ -28,7 +28,7 @@ const redeem = Astro.url.searchParams.get("use") === "code"
       {external && !provider ? <p role="alert">Sign-in is unavailable. Ask your host to check the provider settings.</p> :
       <form method="post" data-session-form={redeem ? "redeem" : external ? "oidc" : "login"}>
         <label>
-          <span class="form-label">Handle{external && !redeem ? " (for automatic sign-in)" : ""}</span>
+          <span class="form-label">Handle{external && !redeem ? " (required for automatic sign-in)" : ""}</span>
           <input class="form-input" name="handle" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="@alex" required={!external || redeem} maxlength="33" />
         </label>
         {redeem && <>
@@ -51,6 +51,7 @@ const redeem = Astro.url.searchParams.get("use") === "code"
           {!external && <button type="submit" class="btn-secondary" value="oidc" formnovalidate>Continue with {provider.label}</button>}
           <label class="auto-choice"><input type="checkbox" name="automatic" autocomplete="off" /> Use an active provider session for my handle</label>
         </>}
+        {!redeem && home && <p>Leave the handle blank to use the profile linked to your Home Assistant login. If you enter a handle, it must match.</p>}
         {!redeem && home && <HomeAssistantNotice />}
         {!redeem && home && <button type="submit" class="btn-secondary" value="ha" formnovalidate>
           Continue with Home Assistant

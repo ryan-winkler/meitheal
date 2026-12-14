@@ -36,7 +36,7 @@ const action = enrollment ? "confirm-enroll" : manage ? "confirm-manage" : "conf
         enrollment ? <p>Use this provider to sign in to Meitheal. Check both names before continuing.</p> :
         !manage && <p>{link ? "Both sign-in methods will open the same profile." : home ? "Use your independent sign-in method next time." : "Use your Meitheal password next time."} This signs you out on all devices.</p>}
       {home && <p>Home Assistant permissions stay in Home Assistant. This profile keeps its existing Board access.</p>}
-      {home && link && <p>This login can still work if your identity provider is offline or disables your account. Unlink it or disable the profile in Meitheal to stop access.</p>}
+      {home && link && <p>This login can still work if your identity provider is offline or disables your account. Unlink it or disable the profile in Meitheal to stop access. If you lose a sign-in method, ask your host to recover the profile.</p>}
       <form method="post" data-session-form={action}>
         <input type="hidden" name="confirmation" value={pending.confirmation} />
         <button class="btn-primary">{enrollment ? "Confirm account" : manage ? "Confirm change" : link ? "Confirm link" : "Confirm unlink"}</button>

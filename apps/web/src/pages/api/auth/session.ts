@@ -101,17 +101,20 @@ export const POST: APIRoute = async ({ request, locals }) => {
   if (external && ["login", "duration", "password", "link", "unlink", "confirm-link", "confirm-unlink"].includes(action)) {
     return browserProblem(403, "Use your sign-in provider.")
   }
+  const expected = handle.trim().toLowerCase().replace(/^@/, "")
+  if (!account && (action === "ha" || action === "oidc") && handle.trim() && !expected) {
+    return browserProblem(400, messages.get("invalid_handle")!)
+  }
   if (!account && action === "ha" && validDuration(duration)) {
-    return await beginHomeAssistant({ action, duration }) ?? unavailable()
+    return await beginHomeAssistant({ action, duration, expected }) ?? unavailable()
   }
   if (account && (action === "confirm-link-ha" || action === "confirm-unlink-ha" || action === "confirm-link" || action === "confirm-unlink" || action === "cancel-link")) {
     if (!await confirmOpenId(db, request, account, action, input.confirmation).catch(() => false)) return browserProblem(409, "This confirmation expired or is unavailable. Restart from Settings.")
     return action === "cancel-link" ? clearPendingIdentity(request, Response.json({ cancelled: true })) : end()
   }
   if (!account && action === "oidc" && validDuration(duration)) {
-    const expected = handle.trim().toLowerCase().replace(/^@/, "")
     if (input.automatic === "on" && !expected) return browserProblem(400, "Enter your handle for automatic sign-in.")
-    return await beginOpenId(db, { action, duration, automatic: input.automatic === "on", ...(expected ? { expected } : {}) }).catch(() => null) ??
+    return await beginOpenId(db, { action, duration, automatic: input.automatic === "on", expected }).catch(() => null) ??
       browserProblem(503, [
         "Provider unavailable.",
         !external && "Use your existing Meitheal password.",
@@ -124,7 +127,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
   if ((!account || action === "duration") && !validDuration(duration)) return browserProblem(400, "Choose a session length.")
   const now = Date.now()
   for (const [key, bucket] of failures) if (bucket.until <= now) failures.delete(key)
-  const key = account?.id ?? handle.trim().toLowerCase().replace(/^@/, "").slice(0, 32)
+  const key = account?.id ?? expected.slice(0, 32)
   const bucket = failures.get(key) ?? { count: 0, until: now + 60_000 }
   if (bucket.count >= 6 || failures.size >= 1000) return browserProblem(429, "Wait a minute before trying again.")
   bucket.count++

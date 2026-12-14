@@ -164,7 +164,12 @@ test(external ? "provider-only setup, session changes and administration require
       await expect(page.getByText("@alex-home", { exact: true })).toBeVisible()
       await page.getByRole("button", { name: "Confirm link" }).click()
       await expect(page).toHaveURL(origin + "/sign-in")
+      await page.locator("[name=handle]").fill("@sam")
+      await page.locator("button[value=ha]").click()
+      await expect(page).toHaveURL(origin + "/sign-in?provider=failed")
+      expect((await page.request.get(origin + "/api/boards")).status()).toBe(401)
       for (const failure of ["disconnect", "old", "signature", "cleanup", ""]) {
+        await page.locator("[name=handle]").fill("@Alex")
         home.state.failure = failure
         const returned = page.waitForResponse(res => res.url().startsWith(origin + "/auth/ha/callback?"))
         await page.locator("button[value=ha]").click()
@@ -173,7 +178,7 @@ test(external ? "provider-only setup, session changes and administration require
         expect((await page.request.get(origin + "/api/boards")).status()).toBe(failure ? 401 : 200)
       }
       expect(home.pending.size).toBe(0)
-      expect(home.state.revoked).toBe(6)
+      expect(home.state.revoked).toBe(7)
       await page.goto(origin + "/settings#sign-in")
       await page.locator("[data-session-form=unlink-ha] button").click()
       await expect(page).toHaveURL(origin + "/auth/oidc/confirm")

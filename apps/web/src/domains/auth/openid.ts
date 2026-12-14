@@ -19,7 +19,7 @@ type Intent = { action: "oidc", duration: SessionDuration, expected?: string, au
   { action: "manage", operation: AdminCommand, title: string, sessionId: string } |
   { action: "verify-ha", operation: "link-ha" | "unlink-ha", sessionId: string } |
   ({ action: "link" | "unlink" } & Proof)
-type HaIntent = { action: "ha", duration: SessionDuration } | ({ action: "link-ha" | "unlink-ha" } & Proof)
+type HaIntent = { action: "ha", duration: SessionDuration, expected?: string } | ({ action: "link-ha" | "unlink-ha" } & Proof)
 type Attempt = {
   consumed?: boolean, expires: number, epoch: string, browser: string, state: string,
   verifier: string, issuer: string
@@ -147,11 +147,11 @@ export async function finishHomeAssistant(db: Client, request: Request, account?
   if (!code || code.length > 512 || params.getAll("code").length !== 1 || params.has("error") ||
       ("sessionId" in intent ? account?.sessionId !== intent.sessionId : !!account)) return null
   const started = flow.expires - lifetime
-  const receipt = await exchangeHomeAssistant(pair, code, flow.verifier, started)
+  const receipt = await exchangeHomeAssistant(flow.epoch, code, flow.verifier, started)
   if (!receipt || !attempts.has(state) || Date.now() >= flow.expires) return null
   if (intent.action === "ha") {
     const person = await findLocalIdentity(db, { issuer: pair.issuer, subject: receipt.user_id, epoch: pair.epoch })
-    if (!person || !attempts.has(state)) return null
+    if (!person || (intent.expected && intent.expected !== person.handle) || !attempts.has(state)) return null
     const secret = await issueBrowserSession(db, person, intent.duration, undefined, Date.now(), started)
     if (!attempts.delete(state)) return null
     return secret ? signInRedirect(takeDestination(request), browserCookie(true, secret, intent.duration)) : null

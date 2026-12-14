@@ -54,8 +54,11 @@ async function requestReceipt(pair: Pairing, access: string, start: number) {
   }
 }
 
-export async function exchangeHomeAssistant(pair: Pairing, code: string, verifier: string, start: number) {
-  const response = await fetch(pair.origin + "/auth/token", {
+export async function exchangeHomeAssistant(epoch: string, code: string, verifier: string, start: number) {
+  // Only the operator's current pairing can supply a destination.
+  const pair = pairedHomeAssistant()
+  if (!pair || pair.epoch !== epoch) return null
+  const response = await fetch(new URL("/auth/token", pair.origin), {
     method: "POST", redirect: "error", signal: AbortSignal.timeout(8000),
     body: new URLSearchParams({ client_id: pair.clientId, grant_type: "authorization_code", code, code_verifier: verifier }),
   })
@@ -66,7 +69,7 @@ export async function exchangeHomeAssistant(pair: Pairing, code: string, verifie
     return await requestReceipt(pair, tokens.access_token, start)
   } finally {
     // Also cover failures before the WebSocket command reached Core.
-    const revoked = await fetch(pair.origin + "/auth/revoke", {
+    const revoked = await fetch(new URL("/auth/revoke", pair.origin), {
       method: "POST", redirect: "error", signal: AbortSignal.timeout(5000),
       body: new URLSearchParams({ token: tokens.refresh_token }),
     })
