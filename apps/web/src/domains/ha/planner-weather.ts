@@ -56,13 +56,13 @@ export async function plannerWeather(entity: string, timezone: string, allowed: 
   try {
     const conn = await Promise.race([getHAConnection(), deadline])
     if (!conn) return unavailable()
-    if (!await allowed()) return null
+    if (!await Promise.race([allowed(), deadline])) return null
     const bucket = cache.get(conn) ?? new Map<string, Entry>()
     cache.set(conn, bucket)
     const key = entity + "/" + timezone
     const now = Date.now()
     const current = bucket.get(key)
-    if (current && current.expires > now) return await current.promise
+    if (current && current.expires > now) return await Promise.race([current.promise, deadline])
     if (bucket.size >= 24) bucket.delete(bucket.keys().next().value!)
     const entry: Entry = { expires: now + 20 * 60_000, promise: Promise.race([load(conn, entity, timezone), deadline]).catch(() => {
       entry.expires = Date.now() + 60_000

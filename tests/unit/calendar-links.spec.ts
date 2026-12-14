@@ -35,6 +35,13 @@ test("calendar writes require permission and a matching version of the same simp
     await expect(event!.update!({ ...base, title: "New" })).rejects.toThrow()
     await expect(event!.remove!()).rejects.toThrow()
     expect(calls).toEqual([["PUT", "*"], ["GET", null], ["PUT", etag], ["DELETE", etag]])
+    etag = '""'
+    expect((await read())?.update).toBeTruthy()
+    const blocked = davDestination(config, { ...calendar, privileges: ["write"] }, async () => false)
+    await expect(blocked.create!(link)).rejects.toThrow("Calendar permission changed")
+    text = calendarDocument(link, { ...base, title: "Meet END:VEVENT later" })
+    expect((await read())?.value.title).toBe("Meet END:VEVENT later")
+    text = document
     etag = 'W/"weak"'
     expect(await read()).toMatchObject({ update: null, remove: null })
     for (const extra of ["ORGA\r\n NIZER:mailto:test@example.org", "ATTEN\r\n DEE:mailto:t@example.org",
@@ -68,4 +75,8 @@ test("calendar writes reject lossy recurrence conversions", () => {
   for (const part of ["COUNT=0", "COUNT=2;COUNT=3", "BYDAY=MO,XX", "INTERVAL=x", "UNTIL=20270230"]) {
     expect(linkedRule("FREQ=WEEKLY;" + part)).toBeUndefined()
   }
+})
+
+test("CalDAV dates use whole seconds", () => {
+  expect(() => calendarDocument(link, { ...base, start: "2027-01-03T08:30:00.123Z" })).toThrow("whole seconds")
 })

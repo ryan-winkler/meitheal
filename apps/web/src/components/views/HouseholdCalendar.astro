@@ -2,11 +2,12 @@
 import { plannerWeather } from "@domains/ha"
 import { boardAdministratorExpiry, canReadBoardAggregate, getPersistenceClient, scopePermits, type BoardScope } from "@domains/tasks"
 import type { CalendarViewState } from "@lib/calendar-view-range"
-import { calendarDayFromInput, formatCalendarEventTime } from "@lib/date"
-import { householdCalendar } from "@lib/household-calendar"
+import { calendarDayFromInput, calendarEventDay, formatCalendarEventTime } from "@lib/date"
+import type { householdCalendar } from "@lib/household-calendar"
 import Icon from "../ui/Icon.astro"
 
 interface Props {
+  data: Awaited<ReturnType<typeof householdCalendar>> | null
   scope: BoardScope
   canCreate: boolean
   cal: CalendarViewState
@@ -14,12 +15,11 @@ interface Props {
   today: string
   href: string
 }
-const { scope, canCreate, cal, timezone, today, href } = Astro.props
+const { data, scope, canCreate, cal, timezone, today, href } = Astro.props
 const params = Astro.url.searchParams
 const agenda = params.get("planner") === "agenda"
 const countdown = params.get("countdown") === "on"
 const span = cal.weekDays.length
-const data = await householdCalendar(scope, cal.rangeStart, cal.rangeEnd, timezone, params).catch(() => null)
 const weather = data?.settings.weather ? await plannerWeather(data.settings.weather, timezone,
   () => canReadBoardAggregate(getPersistenceClient(), scope)) : undefined
 const canManage = scopePermits(scope, { resource: "board", action: "manage" })
@@ -144,7 +144,7 @@ const pickable = data?.directory.filter(person => !data.settings.hidden.includes
                 const endTime = event.end && formatCalendarEventTime(event.end, timezone)
                 const continues = calendarDayFromInput(event.start, timezone)! < day.date
                 const starts = continues ? "Continues" : startTime || (event.event ? "All day" : "Due")
-                const ends = endTime && calendarDayFromInput(event.end, timezone) === day.date ? "–" + endTime : ""
+                const ends = endTime && event.end && calendarEventDay(event.end, timezone, "exclusive-end") === day.date ? "–" + endTime : ""
                 return <article class:list={["household-entry", event.endMs < now && "is-past"]} style={{ "--stripe": stripe }}>
                   <button type="button" class="household-ticket" data-task-id={event.id} data-start={event.event && event.timed && !continues ? event.startMs : undefined}>
                     <span>{starts}{ends} {event.badge && <b>{event.badge}</b>}</span>

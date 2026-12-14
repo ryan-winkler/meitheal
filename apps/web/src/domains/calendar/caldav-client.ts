@@ -681,7 +681,7 @@ export function parseVEvents(ical: string, eventHref: string, busyOnly = false):
   const unfolded = ical.replace(/\r?\n[ \t]/g, "")
 
   // Extract each VEVENT block
-  const veventRegex = /BEGIN:VEVENT\b([\s\S]*?)END:VEVENT/gi
+  const veventRegex = /^BEGIN:VEVENT\r?$([\s\S]*?)^END:VEVENT\r?$/gim
   let match
 
   while ((match = veventRegex.exec(unfolded)) !== null) {
@@ -1440,6 +1440,10 @@ function toICalUTC(date: Date): string {
     .replace(/\.\d{3}/, "")
 }
 
+export function strongCalendarTag(value: string | null): value is string {
+  return value !== null && /^"[!#-~\x80-\xff]*"$/.test(value)
+}
+
 export class CalDAVWriteRefused extends Error {}
 
 // Resource names come from a server-generated delivery reference, never from
@@ -1458,10 +1462,19 @@ export async function calendarResource(config: CalDAVConfig, calendar: CalDAVCal
     if (!privileges.some(key => ["all", "write", permission].includes(key))) throw new Error("Read-only calendar")
     method = change.content ? "PUT" : "DELETE"
     if (change.etag === null && method === "PUT") headers["If-None-Match"] = "*"
-    else if (change.etag && /^"[^"\s\x00-\x1f]+"$/.test(change.etag)) headers["If-Match"] = change.etag
+    else if (strongCalendarTag(change.etag)) headers["If-Match"] = change.etag
     else throw new Error("A strong ETag is required")
   }
-  const response = await caldavFetch(target.href, method, change?.content ?? null, config.username, config.password, headers, { operationAllowed })
+  // Only the callback immediately before dispatch can prove non-delivery.
+  // Losing permission during the response still leaves the outcome uncertain.
+  let checked = false
+  const allowed = async () => {
+    const ok = await operationAllowed().catch(() => false)
+    if (!ok && change && !checked) throw new CalDAVWriteRefused("Calendar permission changed")
+    checked = true
+    return ok
+  }
+  const response = await caldavFetch(target.href, method, change?.content ?? null, config.username, config.password, headers, { operationAllowed: allowed })
   if (response.status === 404 && !change) return null
   if (change && [401, 403, 405].includes(response.status)) throw new CalDAVWriteRefused("Calendar declined the request")
   if (!(change ? [200, 201, 204] : [200]).includes(response.status)) throw new Error("Calendar resource changed or unavailable")

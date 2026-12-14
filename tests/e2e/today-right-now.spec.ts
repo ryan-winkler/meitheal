@@ -33,7 +33,7 @@ test("Right now is optional, follows the Board and keeps details off the wall", 
   await page.goto("/today?board_id=household")
   const panel = page.locator("#today-now")
   await expect(panel).not.toHaveAttribute("open")
-  await panel.locator("summary").click()
+  await panel.locator("summary").press("Enter")
   await expect(panel).toContainText("Busy")
   await expect(panel).not.toContainText(title)
   await panel.getByLabel("Show names and titles").check()

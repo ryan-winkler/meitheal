@@ -18,7 +18,7 @@ test("only direct browser calls share a helper and the receiver is looked up on 
   const safe = extras.filter(line => !line.startsWith("other."))
   const transformed = compactDomCalls(repeated + safe.join(";"))
   expect(transformed).toContain("__meitheal_dom_0(\"main\");".repeat(4))
-  expect(transformed).toContain("return document.querySelector(...args)")
+  expect(transformed).toContain("return document.querySelector(value)")
   expect(transformed).toContain(safe.join(";"))
   expect(compactDomCalls(query.repeat(3))).toBe(query.repeat(3))
 })
@@ -34,10 +34,19 @@ test("bindings, escaped names, direct eval and generated name collisions stay un
   }
 })
 
-test("nested calls, spreads and arguments preserve order", () => {
+test("nested calls and spreads keep the original method lookup order", () => {
   const source = 'document.createElement(document.getElementById(...args).tagName,{is:"x"});'.repeat(4)
-  const output = compactDomCalls(source)
-  expect(output).toContain('__meitheal_dom_0(__meitheal_dom_1(...args).tagName,{is:"x"});'.repeat(4))
-  expect(output).toContain("return document.createElement(...args)")
-  expect(output).toContain("return document.getElementById(...args)")
+  expect(compactDomCalls(source)).toBe(source)
+})
+
+test("side effects during argument evaluation cannot replace the method for that call", () => {
+  for (const method of ["createElement", "getElementById", "querySelector", "querySelectorAll", "addEventListener"]) {
+    const target = "document." + method
+    const literal = (target + '("main");').repeat(4)
+    const dynamic = [
+      target + '((' + target + '=next,"main"));',
+      target + '(options.selector);', target + '(selector);', target + '(`#${value}`);',
+    ].join("")
+    expect(compactDomCalls(literal + dynamic)).toContain(dynamic)
+  }
 })

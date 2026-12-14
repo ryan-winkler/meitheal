@@ -26,6 +26,7 @@ export const POST: APIRoute = withBoardScope({ resource: "task", action: "edit" 
     return Response.json(result, { headers: { "Cache-Control": "private, no-store" } })
   } catch (error) {
     return error instanceof CalendarChanged ? apiError("The task or calendar changed. Refresh before continuing.", 409)
+      : !body.action ? apiError("Could not read the calendar. Refresh to try again.", 502)
       : apiError("Check the original calendar and refresh. An interrupted write may have reached the calendar.", 502)
   }
 }, { write: true, bindBrowserSession: true })

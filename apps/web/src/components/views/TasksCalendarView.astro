@@ -19,6 +19,7 @@ import { taskViewUrl } from "../../lib/task-view-route"
 import SignalBar from "../layout/SignalBar.astro"
 import FilterToolbar from "../ui/FilterToolbar.astro"
 import Icon from "../ui/Icon.astro"
+import { householdCalendar } from "@lib/household-calendar"
 import HouseholdCalendar from "./HouseholdCalendar.astro"
 import CalendarRoutinePreview from "./CalendarRoutinePreview.astro"
 
@@ -79,7 +80,8 @@ function calendarHref(targetSpec?: Partial<CalendarNavTarget>, planner = househo
 }
 
 const filter = createCalendarTaskFilter(url.searchParams, tz)
-let calendarAvailable = true
+const plannerData = household ? await householdCalendar(scope, cal.rangeStart, cal.rangeEnd, tz, url.searchParams).catch(() => null) : null
+let calendarAvailable = !household || plannerData !== null
 if (household || url.searchParams.has("calendarRefresh")) Astro.response.headers.set("Cache-Control", "no-store")
 
 const tasksByDay: Record<string, Pick<CalendarDayInfo, "count" | "colors" | "haEvents" | "scheduledEvents">> = {}
@@ -304,7 +306,7 @@ const hourlySlots = Array.from({ length: 24 }, (_, hour) => {
           </div>
         </div>
 
-        {household ? <HouseholdCalendar {scope} {cal} {canCreate} timezone={tz} today={todayStr}
+        {household ? <HouseholdCalendar data={plannerData} {scope} {cal} {canCreate} timezone={tz} today={todayStr}
           href={calendarHref({ view: cal.view, year: cal.year, month: cal.month, date: cal.anchorDate })}/> : <>
         {/* ───────── DAY VIEW ───────── */}
         {cal.view === "day" && (

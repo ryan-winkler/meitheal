@@ -4,6 +4,7 @@ import { isWorkBlockEligible, parseTaskWorkBlock } from "@domains/tasks/task-wor
 import { calendarDayFromInput, calendarStartInstant, resolveTimezone } from "./date"
 import { formatTaskWorkBlock } from "./work-block-display"
 import { dashboardTaskFocus } from "./dashboard-task-focus"
+import { safeFetch } from "./safe-fetch"
 import { currentTaskApiContext, taskApiHeaders } from "./task-api"
 import { deleteVersionedTask, publishTaskTypeChange, saveVersionedTask, sameTaskApiContext, taskRecordVersion, type SavedTaskTypeChange } from "./task-api-client"
 import { formatTicketDisplay } from "./task-editor-fields"
@@ -2536,6 +2537,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
         // A preview reads the saved schedule only when it is opened. Use the
         // ticket's write queue so changing dates cannot race a skip or Undo.
         let skipVersion: number | null = null
+        let skipConsumed = false
         async function previewRepeat(write: boolean) {
           const id = currentTaskId
           const context = currentTaskApiContext()
@@ -2553,8 +2555,9 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
             if (!live()) return
             try {
               if (write && (version === null || version !== currentTaskVersion || taskSaveConflict)) throw new Error()
-              const response = await fetch("/api/tasks/" + encodeURIComponent(currentTicketKey || id) + "/repeat", {
-                signal, headers: taskApiHeaders(context, { "Content-Type": "application/json" }),
+              const response = await safeFetch("/api/tasks/" + encodeURIComponent(currentTicketKey || id) + "/repeat", {
+                signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]), redirect: "error",
+                headers: taskApiHeaders(context, { "Content-Type": "application/json" }),
                 ...(write ? { method: "POST", body: JSON.stringify({ action, day, version }) } : {}),
               })
               const state = await response.json()
@@ -2563,8 +2566,10 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
                 currentTaskVersion !== (write ? version : state.version)) throw new Error()
               if (write) {
                 currentTaskVersion = state.version
+                if (action === "undo" && skipConsumed) document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", { detail: { id, action } }))
                 showToast((action === "undo" ? labels.restored : labels.skipped)!, "success")
               }
+              skipConsumed = state.consumed === true
               skipVersion = state.version
               const choices: string[] = state.skipped ? [state.skipped] : state.dates
               const format = new Intl.DateTimeFormat(document.documentElement.lang || "en-IE", {

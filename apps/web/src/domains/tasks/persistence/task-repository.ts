@@ -4107,14 +4107,30 @@ export class TaskRepository {
     return row && { revision: String(row.revision), state: String(row.state) }
   }
 
-  async releaseDeclinedCalendarLink(context: IntegrationScope, taskId: string, destination: string, revision: string) {
+  // Compensate only this server-generated attempt if its final dispatch
+  // check failed. The original actor may already have lost Board access.
+  async revertRefusedCalendarWrite(context: IntegrationScope, taskId: string, destination: string,
+    revision: string, reference: string, prior: string | null) {
+    const { binding } = context
+    if (context.scope !== this.scope || binding.purpose !== "calendar.sync" || !revision || !reference)
+      throw new BoardOperationError("denied")
     const tx = await acquireWriteTransaction(this.client)
     try {
-      if (!await this.canReviewCalendar(tx, context, taskId)) throw new BoardOperationError("denied")
-      await tx.execute(sql`DELETE FROM calendar_review WHERE task_id=${taskId} AND binding_id=${context.binding.id}
-        AND destination=${destination} AND generation=${context.binding.generation} AND revision=${revision}
-        AND json_extract(state,'$.pending')='create'`)
+      const match = sql`WHERE task_id=${taskId} AND binding_id=${binding.id} AND destination=${destination}
+        AND generation=${binding.generation} AND revision=${revision} AND json_extract(state,'$.reference')=${reference}`
+      const reverted = await tx.execute(prior
+        ? sql`UPDATE calendar_review SET state=${prior}, revision=${crypto.randomUUID()} ${match}
+            AND json_extract(state,'$.pending') IN ('update','delete')`
+        : sql`DELETE FROM calendar_review ${match} AND json_extract(state,'$.pending')='create'`)
+      if (!reverted.rowsAffected) return false
+      if (!prior && binding.integration === "calendar") {
+        const released = await tx.execute(sql`DELETE FROM calendar_confirmations WHERE confirmation_id=${reference}
+          AND task_id=${taskId} AND binding_id=${binding.id} AND source='ha.export_pending'
+          AND provider_event_id IS NULL AND json_extract(payload,'$.entity_id')=${destination}`)
+        if (!released.rowsAffected) return false
+      }
       await tx.commit()
+      return true
     } finally { tx.close() }
   }
 
@@ -4266,9 +4282,6 @@ export class TaskRepository {
           ? sql`UPDATE calendar_confirmations SET source='ha.export_created' ${match}`
           : sql`DELETE FROM calendar_confirmations ${match}`)
         if (!updated.rowsAffected) return "uncertain"
-        if (command.kind === "not_sent") await tx.execute(sql`DELETE FROM calendar_review
-          WHERE task_id=${taskId} AND binding_id=${binding.id} AND destination=${binding.sourceId}
-            AND generation=${binding.generation} AND revision=${receiptId} AND json_extract(state,'$.pending')='create'`)
         await tx.commit()
         return command.kind === "acknowledge" ? "created" : "unavailable"
       }

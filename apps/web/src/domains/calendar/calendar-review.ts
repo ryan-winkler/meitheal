@@ -198,6 +198,17 @@ export async function reviewCalendar(scope: BoardScope, input: Request) {
     const rule = binding.integration === "caldav" && task.task_kind === "calendar_event" ? linkedRule(task.recurrence_rule) : undefined
     if (link && (link.rule !== rule || (task.task_kind === "calendar_event" && task.recurrence_rule && !rule)))
       return disconnectedOnly("The repeat pattern changed. Check the original calendar.")
+    if (binding.integration === "caldav" && (local.start.includes(".") || local.end.includes(".")))
+      return disconnectedOnly("Choose whole seconds for CalDAV dates before sharing.")
+    const dispatch = async (reference: string, write: () => Promise<void>) => {
+      try { await write() }
+      catch (error) {
+        if (!(error instanceof CalendarWriteRefused || error instanceof CalDAVWriteRefused)) throw error
+        if (!await service.revertRefusedCalendarWrite(context, task.id, path, revision, reference, record?.state ?? null))
+          throw new Error("Calendar claim changed")
+        throw new CalendarChanged()
+      }
+    }
     const destination = await target.open().catch(() => null)
     if (!destination) return disconnectedOnly("The calendar could not be reached. Check the original calendar.")
     if (!link) {
@@ -216,19 +227,9 @@ export async function reviewCalendar(scope: BoardScope, input: Request) {
         const result = await service.recordCalendarExport(context, task.id, task.task_version!, reference,
           { kind: "reserve", start: local.start, end: local.end, settings, keys: exportKeys, multiple: false, linkedState: JSON.stringify(next) })
         requireCurrent(result === "reserved")
+        revision = reference
       } else await save(next)
-      try {
-        await destination.create(next)
-      } catch (error) {
-        // Only a definitive refusal releases a claim. A timeout, server
-        // error or uncertain acknowledgement must survive a restart.
-        if (error instanceof CalendarWriteRefused)
-          await service.recordCalendarExport(context, task.id, task.task_version!, reference, { kind: "not_sent" })
-        else if (error instanceof CalDAVWriteRefused)
-          await service.releaseDeclinedCalendarLink(context, task.id, path, revision)
-        else throw error
-        throw new CalendarChanged()
-      }
+      await dispatch(reference, () => destination.create!(next))
       return { changed: true }
     }
 
@@ -274,7 +275,7 @@ export async function reviewCalendar(scope: BoardScope, input: Request) {
     if (act === "delete") {
       requireCurrent(remote.remove)
       await save({ ...link, pending: "delete" })
-      await remote.remove()
+      await dispatch(link.reference, remote.remove)
       await save({ ...link, closed: "removed" })
       return { changed: true }
     }
@@ -284,7 +285,7 @@ export async function reviewCalendar(scope: BoardScope, input: Request) {
     if (!equal(value, changes.remote)) {
       requireCurrent(remote.update)
       await save({ ...link, proposed: value, pending: "update" })
-      await remote.update(value)
+      await dispatch(link.reference, () => remote.update!(value))
       const confirmed = await destination.read({ ...link, proposed: value }, local)
       requireCurrent(confirmed && confirmed.uid === remote.uid && equal(compareAppointments(value, value, confirmed.value).remote, value))
       providerVersion = confirmed.version

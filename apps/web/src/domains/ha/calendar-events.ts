@@ -50,10 +50,10 @@ export async function writeCalendarEvent(entity: string, allowed: CalendarAuthor
   | { action: "update", uid: string, event: CalendarEvent }
   | { action: "delete", uid: string }
 ) {
-  const connection = await getHAConnection()
+  const connection = await getHAConnection().catch(() => null)
   const feature = { create: CalendarFeature.CREATE_EVENT, update: CalendarFeature.UPDATE_EVENT, delete: CalendarFeature.DELETE_EVENT }
-  if (!connection?.connected || !(await calendarFeatures(entity) & feature[operation.action]) ||
-      !await allowed()) throw new CalendarWriteRefused("Calendar write unavailable")
+  if (!connection?.connected || !(await calendarFeatures(entity).catch(() => 0) & feature[operation.action]) ||
+      !await allowed().catch(() => false)) throw new CalendarWriteRefused("Calendar write unavailable")
   const { action } = operation
   const data = action === "delete" ? { uid: operation.uid } : {
     ...action === "update" ? { uid: operation.uid } : {},
@@ -70,7 +70,7 @@ export async function writeCalendarEvent(entity: string, allowed: CalendarAuthor
     ])
   } catch (error) {
     if (error && typeof error === "object" && "code" in error &&
-        ["unauthorized", "invalid_format", "unknown_command"].includes(String(error.code)))
+        ["unauthorized", "invalid_format", "unknown_command", "not_found", "not_supported"].includes(String(error.code)))
       throw new CalendarWriteRefused("Calendar declined the request")
     throw error
   } finally { clearTimeout(timer) }

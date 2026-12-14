@@ -68,7 +68,10 @@ export function startCalendarReview(panel: HTMLDetailsElement, task: string, isC
     if (!active()) return
     box.textContent = action ? "Saving…" : "Checking calendars…"
     try {
-      if (action) await send({ action, version, date: selected })
+      if (action) {
+        const receipt = await send({ action, version, date: selected })
+        if (receipt.changed !== true) throw new Error(receipt.message || "Refresh before trying again.")
+      }
       if (action === "pull" || action === "merge" || action === "push") {
         if (active()) { panel.open = false; refresh() }
         return
@@ -140,6 +143,7 @@ export function startCalendarReview(panel: HTMLDetailsElement, task: string, isC
     } catch (error) {
       if (!active()) return
       box.textContent = error instanceof Error && error.message || "Check the original calendar."
+      if (target) button("All calendars", () => { target = ""; void show() })
       button("Refresh", () => void show())
     }
   }

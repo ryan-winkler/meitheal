@@ -202,6 +202,7 @@ type Projected = NonNullable<ReturnType<typeof projectHouseholdItem>>
  * A display assignment never creates a second ticket or changes the provider. */
 export async function householdCalendar(
   scope: BoardScope, from: string, through: string, timezone: string, params = new URLSearchParams(),
+  include?: (event: Projected) => boolean,
 ) {
   if (!parseCalendarDay(from) || !parseCalendarDay(through) || through < from || through > shiftCalendarDay(from, 41))
     throw new Error("Choose up to six weeks")
@@ -221,7 +222,7 @@ export async function householdCalendar(
   let truncated = false
   function add(day: string, item: Item, source: string) {
     const event = projectHouseholdItem(item, source, timezone, settings)
-    if (!event || !Number.isFinite(event.startMs)) return
+    if (!event || !Number.isFinite(event.startMs) || (include && !include(event))) return
     if (count++ >= 500) {
       truncated = true
       return

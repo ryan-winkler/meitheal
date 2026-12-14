@@ -788,7 +788,7 @@ function setupKeyboardNav(container: HTMLElement) {
   lm.on(document, "keydown", (evt: Event) => {
     const e = evt as KeyboardEvent
     const target = e.target
-    if (!(target instanceof HTMLElement) || target.closest("input, select, textarea, button, a") || target.isContentEditable) return
+    if (!(target instanceof HTMLElement) || target.closest("input, select, textarea, button, a, summary") || target.isContentEditable) return
 
     if (isDisabledCharacterShortcut(e.key) || hasPriorityOverlay()) return
 

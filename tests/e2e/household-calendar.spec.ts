@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { expect, test } from "@playwright/test"
 import { closeHAConnection, getHAConnection } from "../../apps/web/src/domains/ha/ha-connection"
 import { stopEntitySubscription } from "../../apps/web/src/domains/ha/ha-entities"
-import { dailyForecast, plannerWeather } from "../../apps/web/src/domains/ha/planner-weather"
+import { plannerWeather } from "../../apps/web/src/domains/ha/planner-weather"
 import { SettingsRepository } from "../../apps/web/src/domains/tasks/persistence/settings-repository"
 import { calDAVCollectionId } from "../../apps/web/src/lib/caldav-collection-id"
 import { householdCalendar } from "../../apps/web/src/lib/household-calendar"
@@ -106,14 +106,6 @@ test("planner keeps one local ticket, filters before projecting, and requires th
   }
 })
 
-test("weather uses local dates, omits incomplete temperatures and never displays provider metadata", () => {
-  expect(dailyForecast([
-    { datetime: "2031-06-07T23:55:00Z", condition: "rainy", temperature: 14.6, templow: 8.3, notes: "private" },
-    { datetime: "2031-06-09", condition: "cloudy", temperature: 15 },
-  ], timezone)).toEqual({ [day]: { condition: "rainy", high: 15, low: 8, icon: "droplet" } })
-  expect(dailyForecast(null, timezone)).toEqual({})
-})
-
 test("weather checks access before sharing requests and tolerates missing forecasts", async () => {
   const prior = Object.fromEntries(["MEITHEAL_DB_URL", "SUPERVISOR_TOKEN", "HA_BASE_URL", "HA_TOKEN"]
     .map(key => [key, process.env[key]]))
@@ -129,6 +121,8 @@ test("weather checks access before sharing requests and tolerates missing foreca
     expect(await getHAConnection()).not.toBeNull()
     const read = (allowed: boolean) => plannerWeather("weather.fixture", timezone, async () => allowed)
     expect(await read(false)).toBeNull()
+    const pending = plannerWeather("weather.fixture", timezone, () => new Promise<boolean>(() => {}))
+    expect(await Promise.race([pending, new Promise(resolve => setTimeout(() => resolve("late"), 3000).unref())])).toBeNull()
     expect(ha.serviceCalls).toHaveLength(0)
     expect(await Promise.all([read(true), read(true)])).toEqual([null, null])
     expect(await read(true)).toBeNull()

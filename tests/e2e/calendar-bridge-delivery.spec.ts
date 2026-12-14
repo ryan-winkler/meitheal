@@ -535,3 +535,66 @@ test("a retired one-off remains independent when a third date appears", async ()
         .toEqual(["2027-01-08", "2027-01-15"])
     }
   }))
+
+test("equivalent HA timestamps retain split tickets and excluded dates in both projections", async () =>
+  withCalendarFixture(async ha => {
+    const { binding, scope } = await integrationFixture({
+      integration: "calendar", sourceId: "calendar.family", purpose: "calendar.sync",
+    })
+    const { calendarFixtureConfig } = await import("../helpers/ordinary-integration-fixture")
+    const { syncFromHA, visibleCalendarDates } = await import("../../apps/web/src/domains/calendar")
+    const { POST } = await import("../../apps/web/src/pages/api/calendar/review")
+    const repo = new TaskRepository(getPersistenceClient(), scope)
+    await startCalendarSync(calendarFixtureConfig(binding))
+    const events = ["01", "08", "15"].map(day => ({
+      summary: "Meet", start: "2027-01-" + day + "T09:00:00+01:00", end: "2027-01-" + day + "T10:00:00+01:00",
+    }))
+    const utc = events.map(e => ({ ...e, start: new Date(e.start).toISOString(), end: new Date(e.end).toISOString() }))
+    ha.setCalendarEvents(events)
+    await syncFromHA(binding.id)
+    const tasks = async () => (await repo.findAll({ limit: 10 })).tasks.map(t => t.id).sort()
+    const task = (await tasks())[0]!
+    const route = (extra: object) => integrationRoute(POST, "/api/calendar/review", { task, target: binding.id, ...extra })
+    const act = async (action: string) => {
+      const { version } = await (await route({})).json()
+      expect((await route({ action, version })).status).toBe(200)
+    }
+    await act("retire")
+    expect(await visibleCalendarDates(binding, utc, "Europe/Dublin", "2027-01-01", "2027-02-01", async () => true)).toEqual([])
+    await act("restore")
+    await act("separate")
+    await syncFromHA(binding.id)
+    const split = await tasks()
+    expect(split).toHaveLength(3)
+    ha.setCalendarEvents(utc)
+    await syncFromHA(binding.id)
+    await syncFromHA(binding.id)
+    expect(await tasks()).toEqual(split)
+  }))
+
+test("a moved HA occurrence keeps its original exclusion through sync and live display", async () =>
+  withCalendarFixture(async ha => {
+    const { binding, scope } = await integrationFixture({
+      integration: "calendar", sourceId: "calendar.family", purpose: "calendar.sync",
+    })
+    const { calendarFixtureConfig } = await import("../helpers/ordinary-integration-fixture")
+    const { syncFromHA, visibleCalendarDates } = await import("../../apps/web/src/domains/calendar")
+    const { POST } = await import("../../apps/web/src/pages/api/calendar/review")
+    const repo = new TaskRepository(getPersistenceClient(), scope)
+    await startCalendarSync(calendarFixtureConfig(binding))
+    const events = ["01", "08", "15"].map(day => ({
+      uid: "family-walk", summary: "Walk", start: "2027-01-" + day, end: "2027-01-" + String(Number(day) + 1).padStart(2, "0"),
+    }))
+    ha.setCalendarEvents(events)
+    await syncFromHA(binding.id)
+    const task = (await repo.findAll({ limit: 10 })).tasks[0]!.id
+    const route = (extra: object) => integrationRoute(POST, "/api/calendar/review", { task, target: binding.id, ...extra })
+    const { version } = await (await route({})).json()
+    expect((await route({ action: "omit", version, date: events[1]!.start })).status).toBe(200)
+    const moved = [events[0]!, { ...events[1]!, recurrence_id: events[1]!.start, start: "2027-01-09", end: "2027-01-10" }, events[2]!]
+    ha.setCalendarEvents(moved)
+    await syncFromHA(binding.id)
+    expect(await visibleCalendarDates(binding, moved, "UTC", "2027-01-01", "2027-02-01", async () => true)).toEqual([events[0], events[2]])
+    expect(Object.keys(await repo.getLinkedCalendarEvents("2027-01-01", "2027-01-31", "UTC")).sort())
+      .toEqual(["2027-01-01", "2027-01-15"])
+  }))

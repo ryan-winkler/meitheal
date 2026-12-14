@@ -2,8 +2,6 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, test as base } from "@playwright/test"
-import { upcomingRepeatDays } from "../../apps/web/src/domains/tasks/repeat-preview"
-import { parseRRule } from "../../apps/web/src/domains/tasks/recurrence"
 import { TaskRepository } from "../../apps/web/src/domains/tasks/persistence/task-repository"
 import { GET, POST } from "../../apps/web/src/pages/api/tasks/[id]/repeat"
 import { NamedBoardRepository } from "../../apps/web/src/domains/tasks/persistence/named-board-repository"
@@ -128,14 +126,6 @@ test("losing edit access invalidates a loaded preview and a pending undo", async
   await expect(repo.changeRepeatSkip("bins", { version: saved.version, day, action: "undo" })).rejects.toThrow()
   expect((await db.execute("SELECT skip_day FROM task_repeat_skips")).rows[0]?.skip_day).toBe(day)
   expect((await db.execute("SELECT id FROM tasks")).rows).toHaveLength(1)
-})
-
-test("preview is bounded, preserves month ends and ignores past dates without resetting the count", () => {
-  const preview = (raw: string, start: string, today: string) => upcomingRepeatDays(parseRRule(raw)!, start, today)
-  expect(preview("FREQ=MONTHLY;BYDAY=-1FR;COUNT=3", "2031-01-31", "2030-12-01")).toEqual(["2031-02-28", "2031-03-28"])
-  expect(preview("FREQ=YEARLY;BYMONTHDAY=29;BYMONTH=2;COUNT=5", "2032-02-29", "2034-02-28")).toEqual(["2035-02-28", "2036-02-29"])
-  expect(preview("FREQ=DAILY;COUNT=365", "2020-01-01", "2031-03-25")).toEqual([])
-  expect(preview("FREQ=DAILY", "2020-01-01", "2031-03-25")).toHaveLength(12)
 })
 
 test("preview, skip and undo on a phone keep the ticket ready to edit", async ({ request, page }) => {

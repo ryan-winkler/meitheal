@@ -480,7 +480,7 @@ components:
           maxItems: 50
         next_cursor:
           anyOf:
-            - &a64
+            - &a67
               type: string
               pattern: ^[1-9][0-9]*$
             - type: "null"
@@ -641,7 +641,7 @@ components:
           anyOf:
             - *a5
             - type: "null"
-        state: &a36
+        state: &a39
           type: string
           enum:
             - open
@@ -1648,18 +1648,29 @@ paths:
       operationId: previewTaskRepeat
       tags:
         - Tasks
-      security: &a9
-        - &a19
+      security: &a10
+        - &a23
           haIngressSession: []
       parameters:
-        - &a10
+        - &a11
           name: id
           in: path
           required: true
           schema:
             type: string
+        - &a12
+          name: X-Meitheal-Board-Session
+          in: header
+          required: true
+          schema: &a8
+            type: string
+        - &a13
+          name: X-Meitheal-Board-Id
+          in: header
+          required: true
+          schema: *a8
       summary: Preview the next dates of a local task
-      responses: &a11
+      responses: &a14
         "200":
           description: Upcoming fixed schedule
           content:
@@ -1667,22 +1678,22 @@ paths:
               schema:
                 type: object
                 properties:
-                  dates: &a13
+                  dates: &a16
                     type: array
-                    items: &a12
+                    items: &a15
                       type: string
                   skipped:
                     type:
                       - string
                       - "null"
-                  finite: &a8
+                  finite: &a9
                     type: boolean
                   version:
                     type: integer
-                  consumed: *a8
-                  canUndo: *a8
+                  consumed: *a9
+                  canUndo: *a9
                 additionalProperties: false
-        "400": &a14
+        "400": &a17
           description: Validation error (RFC 9457 — read invalidParams to self-correct)
           content:
             application/problem+json:
@@ -1734,11 +1745,13 @@ paths:
       operationId: changeTaskRepeat
       tags:
         - Tasks
-      security: *a9
+      security: *a10
       parameters:
-        - *a10
+        - *a11
+        - *a12
+        - *a13
       summary: Skip or restore one future task date
-      responses: *a11
+      responses: *a14
       requestBody:
         required: true
         content:
@@ -1764,9 +1777,12 @@ paths:
   /api/calendar/planner:
     post:
       operationId: saveCalendarPlanner
+      parameters: &a18
+        - *a12
+        - *a13
       tags:
         - Tasks
-      security: *a9
+      security: *a10
       summary: Save Board calendar rules or local assignments
       requestBody:
         required: true
@@ -1778,10 +1794,10 @@ paths:
               required:
                 - version
               properties:
-                version: *a12
-                settings: *a12
-                task: *a12
-                also: *a13
+                version: *a15
+                settings: *a15
+                task: *a15
+                also: *a16
       responses:
         "200":
           description: Saved calendar choices
@@ -1790,9 +1806,9 @@ paths:
               schema:
                 type: object
                 properties:
-                  ok: *a8
+                  ok: *a9
                 additionalProperties: false
-        "400": *a14
+        "400": *a17
         "403":
           description: Browser or Board access required
           content:
@@ -1840,9 +1856,11 @@ paths:
       operationId: readCalendarNow
       tags:
         - Tasks
-      security: *a9
+      security: *a10
       summary: Read the current and next permitted calendar entries
       parameters:
+        - *a12
+        - *a13
         - name: details
           in: query
           schema:
@@ -1863,13 +1881,13 @@ paths:
               schema:
                 type: object
                 properties:
-                  rows: &a15
+                  rows: &a19
                     type: array
                     items:
                       type: object
-                  truncated: *a8
+                  truncated: *a9
                 additionalProperties: false
-        "400": *a14
+        "400": *a17
         "403":
           description: Browser or Board access required
           content:
@@ -1915,9 +1933,10 @@ paths:
   /api/calendar/review:
     post:
       operationId: reviewCalendarLink
+      parameters: *a18
       tags:
         - Tasks
-      security: *a9
+      security: *a10
       summary: Review saved task and calendar changes
       description: Send the task ID to list destinations. Choose a target to compare versions. Include its review version and
         an offered action to confirm a change.
@@ -1931,10 +1950,10 @@ paths:
               required:
                 - task
               properties:
-                task: *a12
-                target: *a12
-                date: *a12
-                version: *a12
+                task: *a15
+                target: *a15
+                date: *a15
+                version: *a15
                 action:
                   type: string
                   enum:
@@ -1957,15 +1976,46 @@ paths:
               schema:
                 type: object
                 properties:
-                  choices: *a15
-                  version: *a12
-                  message: *a12
-                  actions: *a13
-                  dates: *a13
-                  changed: *a8
-                  unavailable: *a8
+                  choices: *a19
+                  version: *a15
+                  message: *a15
+                  local: &a20
+                    type: object
+                    required:
+                      - title
+                      - start
+                      - end
+                    properties:
+                      title: *a15
+                      start: *a15
+                      end: *a15
+                    additionalProperties: false
+                  base: *a20
+                  remote: *a20
+                  merged: *a20
+                  proposed: *a20
+                  detachVersion: *a15
+                  rule: *a15
+                  conflicts: *a16
+                  canSeparate: *a9
+                  uncertain: *a9
+                  moved:
+                    type: object
+                    additionalProperties: *a15
+                  decision:
+                    type: object
+                    properties:
+                      retired: *a9
+                      separate: *a9
+                      omitted: *a16
+                      from: *a15
+                    additionalProperties: false
+                  actions: *a16
+                  dates: *a16
+                  changed: *a9
+                  unavailable: *a9
                 additionalProperties: false
-        "400": *a14
+        "400": *a17
         "403":
           description: Browser or Board access required
           content:
@@ -2039,30 +2089,25 @@ paths:
       responses:
         "200":
           description: Current configuration revision and this Board's bindings
-        "403": &a16
+        "403": &a21
           description: Board, ticket, or destination unavailable
-      security: *a9
+      security: *a10
     put:
       operationId: saveWorkDestination
       summary: Review an integration source and its selected Board destination
       tags:
         - Boards
       parameters:
-        - &a17
-          name: X-Meitheal-Board-Session
-          in: header
-          required: true
-          schema: &a32
-            type: string
+        - *a12
       responses:
         "200":
           description: Committed binding receipt. Refresh work access after the journal revision changes.
         "400":
           description: Invalid source or destination
-        "403": *a16
+        "403": *a21
         "409":
           description: Approval changed or a required Board is unavailable
-      security: *a9
+      security: *a10
       requestBody:
         required: true
         content:
@@ -2088,7 +2133,7 @@ paths:
             Board session header.
         "403":
           description: A current Home Assistant session is required
-      security: *a9
+      security: *a10
     head:
       operationId: verifyBoardDirectory
       summary: Verify the current Board directory projection
@@ -2098,14 +2143,14 @@ paths:
       responses:
         "200":
           description: The current projection hash and session are in the response headers
-      security: *a9
+      security: *a10
     post:
       operationId: createPrivateBoard
       summary: Create a Board owned by the current Home Assistant user
       tags:
         - Boards
       parameters:
-        - *a17
+        - *a12
       responses:
         "201":
           description: The owned Board ID
@@ -2115,7 +2160,7 @@ paths:
           description: Invalid Board name or preset
         "503":
           description: Board access is locked
-      security: *a9
+      security: *a10
       requestBody:
         required: true
         content:
@@ -2123,7 +2168,7 @@ paths:
             schema:
               type: object
               properties:
-                name: &a18
+                name: &a22
                   type: string
                 preset:
                   type: string
@@ -2143,7 +2188,7 @@ paths:
       responses:
         "200":
           description: Up to 100 current actor-scoped Routines and whether there are more
-      security: *a9
+      security: *a10
   /api/boards/due-today:
     get:
       operationId: listPrivateBoardDueWork
@@ -2154,7 +2199,7 @@ paths:
       responses:
         "200":
           description: Up to 30 eligible tasks and whether there are more
-      security: *a9
+      security: *a10
   /api/boards/{id}:
     get:
       operationId: getPrivateBoard
@@ -2162,12 +2207,12 @@ paths:
       tags:
         - Boards
       parameters:
-        - *a10
+        - *a11
         - name: offset
           in: query
-          schema: &a20
+          schema: &a24
             type: integer
-        - &a21
+        - &a25
           name: kanban
           in: query
           description: With view=tasks, filter before paging 25 cards per lane and include lane totals and page metadata.
@@ -2175,43 +2220,43 @@ paths:
             type: string
             enum:
               - "1"
-        - &a22
+        - &a26
           name: search
           in: query
-          schema: *a18
-        - &a23
+          schema: *a22
+        - &a27
           name: status
           in: query
-          schema: *a18
-        - &a24
+          schema: *a22
+        - &a28
           name: user
           in: query
-          schema: *a18
-        - &a25
+          schema: *a22
+        - &a29
           name: types
           in: query
-          schema: *a18
-        - &a26
+          schema: *a22
+        - &a30
           name: advancedFilter
           in: query
-          schema: *a18
-        - &a27
+          schema: *a22
+        - &a31
           name: home_assistant_area_id
           in: query
-          schema: *a18
-        - &a28
+          schema: *a22
+        - &a32
           name: kp.pending
           in: query
           schema:
             type: integer
             minimum: 1
-        - &a29
+        - &a33
           name: kp.active
           in: query
           schema:
             type: integer
             minimum: 1
-        - &a30
+        - &a34
           name: kp.complete
           in: query
           schema:
@@ -2227,20 +2272,20 @@ paths:
               - tasks
         - name: after
           in: query
-          schema: *a18
+          schema: *a22
         - name: selected
           in: query
-          schema: *a18
+          schema: *a22
         - name: area
           in: query
           description: Board-owned Area ID. With view=groups, returns its paginated Projects.
-          schema: *a18
+          schema: *a22
         - name: project
           in: query
-          schema: *a18
+          schema: *a22
         - name: ticket
           in: query
-          schema: *a18
+          schema: *a22
         - name: planning
           in: query
           schema:
@@ -2251,9 +2296,9 @@ paths:
         "200":
           description: Authorized Board work or paged hierarchy. Hierarchy pages include current resource/action hints, clamped by
             effective actor and feature permissions; these hints never grant command authority.
-        "404": *a16
+        "404": *a21
       security:
-        - *a19
+        - *a23
         - bearerAuth: []
       description: An agent token needs tasks:read and an explicit service grant on this Board.
     head:
@@ -2262,20 +2307,20 @@ paths:
       tags:
         - Boards
       parameters:
-        - *a10
+        - *a11
         - name: offset
           in: query
-          schema: *a20
-        - *a21
-        - *a22
-        - *a23
-        - *a24
+          schema: *a24
         - *a25
         - *a26
         - *a27
         - *a28
         - *a29
         - *a30
+        - *a31
+        - *a32
+        - *a33
+        - *a34
         - name: view
           in: query
           description: Use groups to verify the current Areas or selected Area Project page.
@@ -2286,20 +2331,20 @@ paths:
               - tasks
         - name: after
           in: query
-          schema: *a18
+          schema: *a22
         - name: selected
           in: query
-          schema: *a18
+          schema: *a22
         - name: area
           in: query
           description: Board-owned Area ID, including the parent for a Project catalog page.
-          schema: *a18
+          schema: *a22
         - name: project
           in: query
-          schema: *a18
+          schema: *a22
         - name: ticket
           in: query
-          schema: *a18
+          schema: *a22
         - name: planning
           in: query
           schema:
@@ -2309,9 +2354,9 @@ paths:
       responses:
         "200":
           description: The current projection hash and session are returned to a Home Assistant browser
-        "404": *a16
+        "404": *a21
       security:
-        - *a19
+        - *a23
         - bearerAuth: []
       description: An agent token needs tasks:read and an explicit service grant on this Board.
     patch:
@@ -2320,15 +2365,15 @@ paths:
       tags:
         - Boards
       parameters:
-        - *a10
-        - *a17
+        - *a11
+        - *a12
       responses:
         "200":
           description: Saved
-        "404": *a16
+        "404": *a21
         "409":
           description: A Board must retain an active owner
-      security: *a9
+      security: *a10
       requestBody:
         required: true
         content:
@@ -2345,19 +2390,19 @@ paths:
                     - agent
                     - retire
                     - restore
-                hidden: &a31
+                hidden: &a35
                   type: boolean
-                tokenId: *a18
-                enabled: *a31
-                denyCompletion: *a31
-                denyDeletion: *a31
-                denyAgentDeletion: *a31
+                tokenId: *a22
+                enabled: *a35
+                denyCompletion: *a35
+                denyDeletion: *a35
+                denyAgentDeletion: *a35
                 revision:
                   type: integer
                   minimum: 1
                   description: Required by browser-only retire and restore actions. Household deletion pauses shared capture and syncing
                     until restored.
-                memberId: *a18
+                memberId: *a22
                 role:
                   type:
                     - string
@@ -2375,21 +2420,21 @@ paths:
       tags:
         - Boards
       parameters:
-        - *a10
-        - &a33
+        - *a11
+        - &a36
           name: X-Meitheal-Board-Session
           in: header
           required: false
-          schema: *a32
+          schema: *a8
           description: Required for requests authenticated through Home Assistant ingress.
       responses:
         "201":
           description: Created ticket identifier, reference and edit version
         "403":
           description: Ticket creation or completion is denied
-        "404": *a16
+        "404": *a21
       security:
-        - *a19
+        - *a23
         - bearerAuth: []
       description: An agent token needs tasks:write and an explicit service grant on this Board.
       requestBody:
@@ -2399,12 +2444,12 @@ paths:
             schema:
               type: object
               properties:
-                title: *a18
-                description: *a18
-                laneId: *a18
-                areaId: *a18
-                projectId: *a18
-                goalId: *a18
+                title: *a22
+                description: *a22
+                laneId: *a22
+                areaId: *a22
+                projectId: *a22
+                goalId: *a22
                 due_date:
                   type:
                     - string
@@ -2430,24 +2475,24 @@ paths:
       tags:
         - Boards
       parameters:
-        - *a10
-        - &a34
+        - *a11
+        - &a37
           name: ticket
           in: path
           required: true
           schema:
             type: string
-        - *a33
+        - *a36
       responses:
         "200":
           description: New ticket version
         "403":
           description: A required effect is denied
-        "404": *a16
+        "404": *a21
         "409":
           description: Ticket version is stale
       security:
-        - *a19
+        - *a23
         - bearerAuth: []
       description: An agent token needs tasks:write and an explicit service grant on this Board.
       requestBody:
@@ -2457,10 +2502,10 @@ paths:
             schema:
               type: object
               properties:
-                version: *a20
-                title: *a18
-                description: *a18
-                laneId: *a18
+                version: *a24
+                title: *a22
+                description: *a22
+                laneId: *a22
                 due_date:
                   type:
                     - string
@@ -2485,19 +2530,19 @@ paths:
       tags:
         - Boards
       parameters:
-        - *a10
-        - *a34
-        - *a33
+        - *a11
+        - *a37
+        - *a36
       responses:
         "200":
           description: Deleted
         "403":
           description: Deletion is denied
-        "404": *a16
+        "404": *a21
         "409":
           description: Ticket version or relationship changed
       security:
-        - *a19
+        - *a23
         - bearerAuth: []
       description: An agent token needs tasks:delete and an explicit service grant on this Board.
       requestBody:
@@ -2507,7 +2552,7 @@ paths:
             schema:
               type: object
               properties:
-                version: *a20
+                version: *a24
               additionalProperties: false
   /api/boards/{id}/intakes:
     post:
@@ -2516,13 +2561,13 @@ paths:
       tags:
         - Boards
       parameters:
-        - *a10
-        - *a17
+        - *a11
+        - *a12
       responses:
         "201":
           description: Destination created
-        "404": *a16
-      security: *a9
+        "404": *a21
+      security: *a10
       requestBody:
         required: true
         content:
@@ -2530,12 +2575,12 @@ paths:
             schema:
               type: object
               properties:
-                label: *a18
-                laneId: *a18
+                label: *a22
+                laneId: *a22
                 senderIds:
                   type: array
-                  items: *a18
-                recipientId: *a18
+                  items: *a22
+                recipientId: *a22
               additionalProperties: false
     patch:
       operationId: changePrivateBoardIntake
@@ -2543,13 +2588,13 @@ paths:
       tags:
         - Boards
       parameters:
-        - *a10
-        - *a17
+        - *a11
+        - *a12
       responses:
         "200":
           description: Saved
-        "404": *a16
-      security: *a9
+        "404": *a21
+      security: *a10
       requestBody:
         required: true
         content:
@@ -2557,8 +2602,8 @@ paths:
             schema:
               type: object
               properties:
-                id: *a18
-                enabled: *a31
+                id: *a22
+                enabled: *a35
               additionalProperties: false
   /api/boards/{id}/planning:
     post:
@@ -2567,17 +2612,17 @@ paths:
       tags:
         - Boards
       parameters:
-        - *a10
-        - *a17
+        - *a11
+        - *a12
       responses:
         "200":
           description: Saved
         "400":
           description: Invalid planning change
-        "404": *a16
+        "404": *a21
         "409":
           description: A Routine period changed or an Area still has active planning records
-      security: *a9
+      security: *a10
       requestBody:
         required: true
         content:
@@ -2601,12 +2646,12 @@ paths:
                     - pillar-link
                     - routine
                     - routine-complete
-                title: *a18
-                description: *a18
-                icon: *a18
-                color: *a18
-                id: *a18
-                areaId: *a18
+                title: *a22
+                description: *a22
+                icon: *a22
+                color: *a22
+                id: *a22
+                areaId: *a22
                 projectId:
                   type:
                     - string
@@ -2621,7 +2666,7 @@ paths:
                     - active
                     - completed
                     - archived
-                enabled: *a31
+                enabled: *a35
                 cadence:
                   type: string
                   enum:
@@ -2643,8 +2688,8 @@ paths:
                     - goal
                     - routine
                     - task
-                pillarId: *a18
-                nonNegotiable: *a31
+                pillarId: *a22
+                nonNegotiable: *a35
               additionalProperties: false
   /api/board-intake:
     get:
@@ -2658,25 +2703,25 @@ paths:
           description: Send aliases, assignment options, and recent submissions owned by the sender
         "403":
           description: A current Home Assistant session is required
-      security: *a9
+      security: *a10
     post:
       operationId: submitPrivateBoardIntake
       summary: Prepare, send, or retry a task without Board read access
       tags:
         - Boards
       parameters:
-        - *a17
+        - *a12
       responses:
         "200":
           description: An opaque acknowledgment bound to the sender
         "201":
           description: A sender-bound submission expires after 24 hours
-        "404": *a16
+        "404": *a21
         "409":
           description: The token was used with different content
         "429":
           description: Sender limit reached
-      security: *a9
+      security: *a10
       requestBody:
         required: true
         content:
@@ -2690,23 +2735,23 @@ paths:
                     - prepare
                     - send
                     - retry
-                id: *a18
-                token: *a18
-                resumeId: *a18
-                title: *a18
-                description: *a18
-                assignToRecipient: *a31
+                id: *a22
+                token: *a22
+                resumeId: *a22
+                title: *a22
+                description: *a22
+                assignToRecipient: *a35
               additionalProperties: false
   /api/feedback:
     post:
       operationId: submitLocalFeedback
-      tags: &a35
+      tags: &a38
         - Local feedback
       summary: Save local feedback and return a durable receipt
       description: Available to verified Home Assistant ingress users. An identical retry returns the same receipt.
-      security: *a9
+      security: *a10
       parameters:
-        - &a40
+        - &a43
           in: header
           name: X-Meitheal-Feedback
           required: true
@@ -2727,14 +2772,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/FeedbackReceipt"
-        "400": *a14
-        "403": &a37
+        "400": *a17
+        "403": &a40
           description: A verified Home Assistant ingress user with the required role is needed.
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
-        "408": &a41
+        "408": &a44
           description: The feedback body did not arrive within five seconds.
           content:
             application/problem+json:
@@ -2746,31 +2791,31 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
-        "413": &a42
+        "413": &a45
           description: The request body exceeds 8 KiB.
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
-        "415": &a43
+        "415": &a46
           description: The request body must be application/json.
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
-        "499": &a44
+        "499": &a47
           description: The feedback request was cancelled.
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
-        "500": &a38
+        "500": &a41
           description: Internal server error (RFC 9457)
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
-        "503": &a39
+        "503": &a42
           description: Current Home Assistant authority could not be verified, the local feedback database is busy, or the queue
             is full.
           content:
@@ -2779,14 +2824,14 @@ paths:
                 $ref: "#/components/schemas/ProblemDetail"
     get:
       operationId: listLocalFeedback
-      tags: *a35
+      tags: *a38
       summary: List local feedback for a verified Home Assistant administrator
       description: Returns up to 50 reports. Pass both parts of nextCursor for the next page.
-      security: *a9
+      security: *a10
       parameters:
         - in: query
           name: state
-          schema: *a36
+          schema: *a39
         - in: query
           name: before
           schema: *a7
@@ -2813,25 +2858,25 @@ paths:
                   - reports
                   - nextCursor
                 additionalProperties: false
-        "400": *a14
-        "403": *a37
-        "500": *a38
-        "503": *a39
+        "400": *a17
+        "403": *a40
+        "500": *a41
+        "503": *a42
   /api/feedback/{id}:
     patch:
       operationId: reviewLocalFeedback
-      tags: *a35
+      tags: *a38
       summary: Claim or close a report as a verified Home Assistant administrator
-      security: *a9
+      security: *a10
       parameters:
-        - &a45
+        - &a48
           in: path
           name: id
           required: true
           schema:
             type: string
             format: uuid
-        - *a40
+        - *a43
       requestBody:
         required: true
         content:
@@ -2859,39 +2904,39 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/FeedbackReport"
-        "400": *a14
-        "403": *a37
+        "400": *a17
+        "403": *a40
         "404":
           description: Report no longer exists.
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
-        "408": *a41
+        "408": *a44
         "409":
           description: The report changed or the state transition is unavailable.
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
-        "413": *a42
-        "415": *a43
-        "499": *a44
-        "500": *a38
-        "503": *a39
+        "413": *a45
+        "415": *a46
+        "499": *a47
+        "500": *a41
+        "503": *a42
     delete:
       operationId: deleteLocalFeedback
-      tags: *a35
+      tags: *a38
       summary: Permanently delete a closed report as a verified Home Assistant administrator
-      security: *a9
+      security: *a10
       parameters:
-        - *a45
-        - *a40
+        - *a48
+        - *a43
       responses:
         "204":
           description: Report removed
-        "400": *a14
-        "403": *a37
+        "400": *a17
+        "403": *a40
         "404":
           description: Report no longer exists.
           content:
@@ -2904,17 +2949,17 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
-        "500": *a38
-        "503": *a39
+        "500": *a41
+        "503": *a42
   /api/feedback/{id}/export:
     post:
       operationId: prepareLocalFeedbackExport
-      tags: *a35
+      tags: *a38
       summary: Preview a reviewed report as a verified Home Assistant administrator
-      security: *a9
+      security: *a10
       parameters:
-        - *a45
-        - *a40
+        - *a48
+        - *a43
       requestBody:
         required: true
         content:
@@ -2933,20 +2978,20 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/FeedbackExport"
-        "400": *a14
-        "403": *a37
+        "400": *a17
+        "403": *a40
         "404":
           description: Report no longer exists.
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
-        "408": *a41
-        "413": *a42
-        "415": *a43
-        "499": *a44
-        "500": *a38
-        "503": *a39
+        "408": *a44
+        "413": *a45
+        "415": *a46
+        "499": *a47
+        "500": *a41
+        "503": *a42
   /api/auth/session:
     get:
       operationId: checkBrowserSession
@@ -3025,7 +3070,7 @@ paths:
       description: Returns V8 heap spaces, Linux cgroup limits, Home Assistant scoped entity cache statistics, SSE
         backpressure drops, Ingress stream aborts, and SQLite contention counters. Restricted to verified Home Assistant
         administrators or standalone local operator sessions.
-      security: *a9
+      security: *a10
       responses:
         "200":
           description: Current runtime vitals snapshot
@@ -3207,7 +3252,7 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
-        "500": *a38
+        "500": *a41
   /api/tasks/today-counts:
     get:
       operationId: getTodayTaskCounts
@@ -3301,7 +3346,7 @@ paths:
         Calendar filters before pagination. The first page also returns saved linked Home Assistant and CalDAV
         occurrences when Events is selected. If one first-page read fails, its fields are null and the other result is
         returned. Live Home Assistant events are read separately.
-      security: *a9
+      security: *a10
       requestBody:
         required: true
         content:
@@ -3693,14 +3738,14 @@ paths:
                           - "null"
                     additionalProperties: false
                 additionalProperties: false
-        "400": *a14
+        "400": *a17
         "404":
           description: Requested Board unavailable
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
-        "500": *a38
+        "500": *a41
   /api/nfc/complete:
     post:
       operationId: completeTaskByNfcTag
@@ -3755,14 +3800,14 @@ paths:
                           - task
                       - required:
                           - already_complete
-        "400": *a14
+        "400": *a17
         "403":
           description: Current completion permission is required
         "404":
           description: No eligible matching task
         "409":
           description: Tag is assigned ambiguously or current work changed
-        "500": *a38
+        "500": *a41
   /api/tasks/{id}/handoff:
     post:
       operationId: manageTaskHandoff
@@ -4117,7 +4162,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Task"
-        "400": *a14
+        "400": *a17
         "404":
           description: Not found
           content:
@@ -4130,7 +4175,7 @@ paths:
             application/json:
               schema:
                 oneOf:
-                  - &a59
+                  - &a62
                     type: object
                     required:
                       - code
@@ -4330,8 +4375,8 @@ paths:
                     type: string
                     format: date
                 additionalProperties: false
-        "400": *a14
-        "500": *a38
+        "400": *a17
+        "500": *a41
     delete:
       operationId: deleteCompletedTasks
       tags:
@@ -4387,8 +4432,8 @@ paths:
                     type: string
                     format: date
                 additionalProperties: false
-        "400": *a14
-        "500": *a38
+        "400": *a17
+        "500": *a41
   /api/tasks/reorder:
     post:
       operationId: reorderTasks
@@ -4435,7 +4480,7 @@ paths:
       responses:
         "200":
           description: Reordered
-        "400": *a14
+        "400": *a17
         "409":
           description: A requested card is missing, deferred, duplicated, or outside the required lane or promotion group
           content:
@@ -4487,7 +4532,7 @@ paths:
                   - draft
                   - latestReceipt
                 properties:
-                  context: &a46
+                  context: &a49
                     type: string
                     pattern: ^[A-Za-z0-9_-]{43}$
                     description: Opaque, short-lived browser account binding.
@@ -4535,7 +4580,7 @@ paths:
         - in: header
           name: X-Meitheal-Draft-Context
           required: true
-          schema: *a46
+          schema: *a49
       responses:
         "204":
           description: Account context still matches
@@ -4556,7 +4601,7 @@ paths:
         - in: header
           name: X-Meitheal-Draft-Context
           required: true
-          schema: *a46
+          schema: *a49
       requestBody:
         required: true
         content:
@@ -4663,7 +4708,7 @@ paths:
                   properties:
                     action:
                       const: preview
-                    areaId: &a47
+                    areaId: &a50
                       type:
                         - string
                         - "null"
@@ -4679,7 +4724,7 @@ paths:
                         - ready
                         - upcoming
                         - stalled
-                    days: &a48
+                    days: &a51
                       type: integer
                       minimum: -1
                       maximum: 365
@@ -4714,16 +4759,16 @@ paths:
                   properties:
                     action:
                       const: save
-                    areaId: *a47
-                    days: *a48
-                    expectedRevision: &a49
+                    areaId: *a50
+                    days: *a51
+                    expectedRevision: &a52
                       type:
                         - string
                         - "null"
                       pattern: ^[a-f0-9]{32}$
-                    expectedDefaultRevision: *a49
-                    areaGeneration: *a49
-                    expectedAreaCatalogRevision: &a50
+                    expectedDefaultRevision: *a52
+                    areaGeneration: *a52
+                    expectedAreaCatalogRevision: &a53
                       type:
                         - string
                         - "null"
@@ -4740,7 +4785,7 @@ paths:
                       type: array
                       minItems: 1
                       maxItems: 100
-                      items: &a51
+                      items: &a54
                         type: string
                         minLength: 1
                         maxLength: 128
@@ -4769,8 +4814,8 @@ paths:
                     properties:
                       areaExists:
                         const: true
-                      areaGeneration: *a49
-                      areaCatalogRevision: *a50
+                      areaGeneration: *a52
+                      areaCatalogRevision: *a53
                       areas:
                         type: array
                         items:
@@ -4780,19 +4825,19 @@ paths:
                             - name
                           additionalProperties: false
                           properties:
-                            id: *a51
+                            id: *a54
                             name:
                               type: string
-                      policy: &a52
+                      policy: &a55
                         type: object
                         required:
                           - days
                           - revision
                         additionalProperties: false
                         properties:
-                          days: *a48
-                          revision: *a49
-                      defaultPolicy: *a52
+                          days: *a51
+                          revision: *a52
+                      defaultPolicy: *a55
                       hasEffectivePolicy:
                         type: boolean
                       page:
@@ -4817,17 +4862,17 @@ paths:
                             - stall_since
                           additionalProperties: false
                           properties:
-                            id: *a51
+                            id: *a54
                             title:
                               type: string
-                            area_id: *a51
+                            area_id: *a54
                             status:
                               type: string
                             ticket_number:
                               type:
                                 - integer
                                 - "null"
-                            last_activity: &a53
+                            last_activity: &a56
                               type: integer
                               format: int64
                               description: Epoch milliseconds
@@ -4843,7 +4888,7 @@ paths:
                                 - "null"
                               format: int64
                               description: Epoch milliseconds
-                      now: *a53
+                      now: *a56
                       canSave:
                         type: boolean
                   - type: object
@@ -4851,7 +4896,7 @@ paths:
                       - policy
                     additionalProperties: false
                     properties:
-                      policy: *a52
+                      policy: *a55
                   - type: object
                     required:
                       - now
@@ -4859,13 +4904,13 @@ paths:
                       - stalled
                     additionalProperties: false
                     properties:
-                      now: *a53
+                      now: *a56
                       cues:
                         type: object
-                        additionalProperties: *a53
+                        additionalProperties: *a56
                       stalled:
                         type: object
-                        additionalProperties: *a53
+                        additionalProperties: *a56
         "400":
           description: Invalid action or scope
           content:
@@ -5034,7 +5079,7 @@ paths:
                   properties:
                     action:
                       const: detail
-                    task: &a55
+                    task: &a58
                       type: string
                       minLength: 1
                       maxLength: 128
@@ -5053,7 +5098,7 @@ paths:
                       - total
                       - items
                     properties:
-                      context: *a46
+                      context: *a49
                       page:
                         type: integer
                       total:
@@ -5094,7 +5139,7 @@ paths:
                       - context
                       - hasPins
                     properties:
-                      context: *a46
+                      context: *a49
                       hasPins:
                         type: boolean
                     additionalProperties: false
@@ -5105,12 +5150,12 @@ paths:
                       - pinned
                       - pinned_at
                     properties:
-                      context: *a46
-                      id: &a56
+                      context: *a49
+                      id: &a59
                         type: string
-                      pinned: &a57
+                      pinned: &a60
                         type: boolean
-                      pinned_at: &a58
+                      pinned_at: &a61
                         type:
                           - integer
                           - "null"
@@ -5163,11 +5208,11 @@ paths:
         - Tasks
       summary: Recheck the current Home Assistant account context
       parameters:
-        - &a54
+        - &a57
           name: X-Meitheal-Pin-Context
           in: header
           required: true
-          schema: *a46
+          schema: *a49
       responses:
         "204":
           description: Account context still matches
@@ -5187,7 +5232,7 @@ paths:
       description: Requires a verified Home Assistant browser session and the context from a successful private read. Send at
         most 1 KiB of JSON.
       parameters:
-        - *a54
+        - *a57
       requestBody:
         required: true
         content:
@@ -5199,7 +5244,7 @@ paths:
                 - pinned
               additionalProperties: false
               properties:
-                task: *a55
+                task: *a58
                 pinned:
                   type: boolean
       responses:
@@ -5214,9 +5259,9 @@ paths:
                   - pinned
                   - pinned_at
                 properties:
-                  id: *a56
-                  pinned: *a57
-                  pinned_at: *a58
+                  id: *a59
+                  pinned: *a60
+                  pinned_at: *a61
                 additionalProperties: false
         "400":
           description: Invalid pin request
@@ -5278,7 +5323,7 @@ paths:
   /api/tasks/{id}/work-block-conflicts:
     post:
       operationId: checkTaskWorkBlock
-      security: *a9
+      security: *a10
       tags:
         - Tasks
       summary: Check planned hours against visible tasks and authorized calendars
@@ -5367,7 +5412,7 @@ paths:
           description: Task, schedule or calendar access changed. Check again before saving.
           content:
             application/json:
-              schema: *a59
+              schema: *a62
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
@@ -5548,7 +5593,7 @@ paths:
           in: header
           schema:
             type: string
-      requestBody: &a62
+      requestBody: &a65
         required: true
         content:
           application/json:
@@ -5569,7 +5614,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/TaskComment"
-        "400": *a14
+        "400": *a17
         "403":
           description: An active, nonsystem Home Assistant account or an automation token with task-write permission is required.
           content:
@@ -5619,14 +5664,14 @@ paths:
         - Tasks
       summary: Get one comment on a task
       description: If Home Assistant cannot verify current membership, mention selectors are hidden.
-      parameters: &a63
-        - &a60
+      parameters: &a66
+        - &a63
           name: id
           in: path
           required: true
           schema:
             type: string
-        - &a61
+        - &a64
           name: commentId
           in: path
           required: true
@@ -5655,13 +5700,13 @@ paths:
         it. A display name does not grant ownership. Home Assistant edits containing mentions require the
         rendered-account context.
       parameters:
-        - *a60
-        - *a61
+        - *a63
+        - *a64
         - name: X-Meitheal-Mention-Context
           in: header
           schema:
             type: string
-      requestBody: *a62
+      requestBody: *a65
       responses:
         "200":
           description: The updated comment
@@ -5669,7 +5714,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/TaskComment"
-        "400": *a14
+        "400": *a17
         "403":
           description: An active, nonsystem Home Assistant account or an automation token with task-write permission is required.
           content:
@@ -5712,7 +5757,7 @@ paths:
         - Tasks
       summary: Delete your comment
       description: Permanently remove a comment created by the same currently active Home Assistant user or automation credential.
-      parameters: *a63
+      parameters: *a66
       responses:
         "204":
           description: Comment deleted
@@ -5742,14 +5787,14 @@ paths:
       summary: List reactions on a task card
       description: Returns up to 50 reactions, newest first. Home Assistant ingress requires current membership. Automation
         tokens need tasks:read.
-      security: &a65
-        - *a19
+      security: &a68
+        - *a23
         - bearerAuth: []
       parameters:
-        - *a60
+        - *a63
         - name: cursor
           in: query
-          schema: *a64
+          schema: *a67
       responses:
         "200":
           description: Reactions and continuation cursor
@@ -5757,26 +5802,26 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/TaskReactionPage"
-        "400": *a14
-        "401": &a66
+        "400": *a17
+        "401": &a69
           description: An ingress session or a valid automation token is required.
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
-        "403": &a67
+        "403": &a70
           description: An active, nonsystem Home Assistant account or an automation token with the required task scope is needed.
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
-        "404": &a68
+        "404": &a71
           description: The task or comment does not exist.
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
-        "500": *a38
+        "500": *a41
     post:
       operationId: addTaskReaction
       tags:
@@ -5785,9 +5830,9 @@ paths:
       description: The same reaction by the same caller on the same target returns the existing reaction. The JSON body is
         limited to 1 KiB. Home Assistant ingress requires a fresh membership check before writing. Automation tokens
         need tasks:write.
-      security: *a65
+      security: *a68
       parameters:
-        - *a60
+        - *a63
       requestBody:
         required: true
         content:
@@ -5806,10 +5851,10 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/TaskReaction"
-        "400": *a14
-        "401": *a66
-        "403": *a67
-        "404": *a68
+        "400": *a17
+        "401": *a69
+        "403": *a70
+        "404": *a71
         "408":
           description: The request body did not arrive in time.
           content:
@@ -5828,7 +5873,7 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
-        "500": *a38
+        "500": *a41
   /api/tasks/{id}/reactions/{reactionId}:
     delete:
       operationId: deleteTaskReaction
@@ -5837,9 +5882,9 @@ paths:
       summary: Remove your reaction from a task card
       description: Only the creator can remove a reaction. Home Assistant ingress requires a fresh membership check.
         Automation tokens need tasks:write.
-      security: *a65
+      security: *a68
       parameters:
-        - *a60
+        - *a63
         - name: reactionId
           in: path
           required: true
@@ -5849,15 +5894,15 @@ paths:
       responses:
         "204":
           description: Reaction removed
-        "401": *a66
-        "403": *a67
+        "401": *a69
+        "403": *a70
         "404":
           description: The reaction was not found on this target or is owned by a different caller.
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
-        "500": *a38
+        "500": *a41
   /api/tasks/{id}/comments/{commentId}/reactions:
     get:
       operationId: getTaskCommentReactions
@@ -5866,13 +5911,13 @@ paths:
       summary: List reactions on a task comment
       description: Returns up to 50 reactions, newest first. Home Assistant ingress requires current membership. Automation
         tokens need tasks:read.
-      security: *a65
+      security: *a68
       parameters:
-        - *a60
-        - *a61
+        - *a63
+        - *a64
         - name: cursor
           in: query
-          schema: *a64
+          schema: *a67
       responses:
         "200":
           description: Reactions and continuation cursor
@@ -5880,11 +5925,11 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/TaskReactionPage"
-        "400": *a14
-        "401": *a66
-        "403": *a67
-        "404": *a68
-        "500": *a38
+        "400": *a17
+        "401": *a69
+        "403": *a70
+        "404": *a71
+        "500": *a41
     post:
       operationId: addTaskCommentReaction
       tags:
@@ -5893,8 +5938,8 @@ paths:
       description: The same reaction by the same caller on the same target returns the existing reaction. The JSON body is
         limited to 1 KiB. Home Assistant ingress requires a fresh membership check before writing. Automation tokens
         need tasks:write.
-      security: *a65
-      parameters: *a63
+      security: *a68
+      parameters: *a66
       requestBody:
         required: true
         content:
@@ -5913,10 +5958,10 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/TaskReaction"
-        "400": *a14
-        "401": *a66
-        "403": *a67
-        "404": *a68
+        "400": *a17
+        "401": *a69
+        "403": *a70
+        "404": *a71
         "408":
           description: The request body did not arrive in time.
           content:
@@ -5935,7 +5980,7 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
-        "500": *a38
+        "500": *a41
   /api/tasks/{id}/comments/{commentId}/reactions/{reactionId}:
     delete:
       operationId: deleteTaskCommentReaction
@@ -5944,10 +5989,10 @@ paths:
       summary: Remove your reaction from a task comment
       description: Only the creator can remove a reaction. Home Assistant ingress requires a fresh membership check.
         Automation tokens need tasks:write.
-      security: *a65
+      security: *a68
       parameters:
-        - *a60
-        - *a61
+        - *a63
+        - *a64
         - name: reactionId
           in: path
           required: true
@@ -5957,15 +6002,15 @@ paths:
       responses:
         "204":
           description: Reaction removed
-        "401": *a66
-        "403": *a67
+        "401": *a69
+        "403": *a70
         "404":
           description: The reaction was not found on this target or is owned by a different caller.
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
-        "500": *a38
+        "500": *a41
   /api/tasks/reaction-counts:
     get:
       operationId: getTaskReactionCounts
@@ -5974,7 +6019,7 @@ paths:
       summary: Count card reactions for a batch of tasks
       description: Returns positive counts keyed by task ID. Comment reactions are excluded. Home Assistant ingress requires
         current membership. Automation tokens need tasks:read.
-      security: *a65
+      security: *a68
       parameters:
         - name: ids
           in: query
@@ -5990,10 +6035,10 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/TaskReactionCounts"
-        "400": *a14
-        "401": *a66
-        "403": *a67
-        "500": *a38
+        "400": *a17
+        "401": *a69
+        "403": *a70
+        "500": *a41
   /api/tasks/{id}/links:
     get:
       operationId: getTaskLinks
@@ -6050,7 +6095,7 @@ paths:
           description: Link already exists
         "201":
           description: Linked
-        "400": *a14
+        "400": *a17
         "403":
           description: Forbidden
         "404":
@@ -6076,7 +6121,7 @@ paths:
       responses:
         "200":
           description: Unlinked
-        "400": *a14
+        "400": *a17
         "403":
           description: Forbidden
         "404":
@@ -6271,7 +6316,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SearchResult"
-        "400": *a14
+        "400": *a17
         "401":
           description: Ingress or API credential required
           content:
@@ -6290,7 +6335,7 @@ paths:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
-        "500": *a38
+        "500": *a41
   /api/areas:
     get:
       operationId: listAreas
@@ -7391,7 +7436,7 @@ paths:
         malformed selections commit nothing. Color-only edits do not scan private selections. Body limit is 4 KiB with a
         five-second read bound. Responses are private and no-store. Existing middleware authentication, CSRF and rate
         limits still apply.
-      parameters: &a69
+      parameters: &a72
         - name: id
           in: path
           required: true
@@ -7441,7 +7486,7 @@ paths:
               schema:
                 type: string
                 const: private, no-store
-        "400": &a70
+        "400": &a73
           description: Invalid ID, label change or unexpected deletion body
           content:
             application/json:
@@ -7466,7 +7511,7 @@ paths:
               schema:
                 type: string
                 const: private, no-store
-        "403": &a71
+        "403": &a74
           description: Current HA administrator or local standalone operator required; agent tokens denied
           content:
             application/json:
@@ -7491,7 +7536,7 @@ paths:
               schema:
                 type: string
                 const: private, no-store
-        "404": &a72
+        "404": &a75
           description: Label no longer available
           content:
             application/json:
@@ -7516,7 +7561,7 @@ paths:
               schema:
                 type: string
                 const: private, no-store
-        "409": &a73
+        "409": &a76
           description: "No change committed: ambiguous/conflicting names or malformed stored selections"
           content:
             application/json:
@@ -7592,7 +7637,7 @@ paths:
               schema:
                 type: string
                 const: private, no-store
-        "499": &a74
+        "499": &a77
           description: Request cancelled before repository work
           content:
             application/json:
@@ -7617,7 +7662,7 @@ paths:
               schema:
                 type: string
                 const: private, no-store
-        "503": &a75
+        "503": &a78
           description: Current administrator verification, bounded body read or storage unavailable
           content:
             application/json:
@@ -7652,7 +7697,7 @@ paths:
         selections; deleting one duplicate retains their shared name references. The selected ID's legacy junctions and
         definition are removed in the same writer transaction. Private no-store responses contain no draft/template
         bodies. Middleware authentication, CSRF and rate limits still apply.
-      parameters: *a69
+      parameters: *a72
       responses:
         "200":
           description: Committed deletion
@@ -7675,12 +7720,12 @@ paths:
               schema:
                 type: string
                 const: private, no-store
-        "400": *a70
-        "403": *a71
-        "404": *a72
-        "409": *a73
-        "499": *a74
-        "503": *a75
+        "400": *a73
+        "403": *a74
+        "404": *a75
+        "409": *a76
+        "499": *a77
+        "503": *a78
   /api/habits:
     get:
       operationId: listHabits
@@ -8305,7 +8350,7 @@ paths:
       responses:
         "200":
           description: Updated board custom field definitions
-        "400": *a14
+        "400": *a17
   /api/lanes:
     get:
       operationId: listLanes
@@ -8357,7 +8402,7 @@ paths:
       responses:
         "201":
           description: Created
-        "400": *a14
+        "400": *a17
         "409":
           description: Lane key already exists
     put:
@@ -8383,7 +8428,7 @@ paths:
       responses:
         "200":
           description: Reordered
-        "400": *a14
+        "400": *a17
         "409":
           description: Lanes changed concurrently
   /api/lanes/{id}:
@@ -8432,7 +8477,7 @@ paths:
       responses:
         "200":
           description: Updated
-        "400": *a14
+        "400": *a17
         "403":
           description: Cannot change protected fields on built-in lanes
         "404":
@@ -8461,7 +8506,7 @@ paths:
       responses:
         "200":
           description: Deleted
-        "400": *a14
+        "400": *a17
         "403":
           description: Cannot delete built-in lane
         "404":
@@ -8915,7 +8960,7 @@ paths:
         protected organization data require Home Assistant backups instead. The download remains bound to its admitted
         access revision: loss before publication returns unavailable, and loss after headers aborts the remaining
         stream. Use the database host's backup tools for remote databases."
-      security: *a9
+      security: *a10
       requestBody:
         required: true
         content:
@@ -9361,7 +9406,7 @@ paths:
   /api/ha/calendars:
     get:
       operationId: getHACalendars
-      security: *a9
+      security: *a10
       tags:
         - HomeAssistant
       summary: List HA calendar entities
@@ -9397,7 +9442,7 @@ paths:
   /api/ha/events:
     get:
       operationId: getHAEvents
-      security: *a9
+      security: *a10
       tags:
         - HomeAssistant
       summary: List events from an approved HA calendar
@@ -9675,7 +9720,7 @@ paths:
   /api/integrations/calendar/status:
     get:
       operationId: getCalendarSyncStatus
-      security: *a9
+      security: *a10
       tags:
         - Integrations
       summary: Get calendar sync status
@@ -10018,7 +10063,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/CreateAgentTokenResponse"
-        "400": *a14
+        "400": *a17
         "403":
           description: Admin access required or cross-origin request denied
           content:
@@ -10129,7 +10174,7 @@ paths:
                   id:
                     type: string
                 additionalProperties: false
-        "400": *a14
+        "400": *a17
         "403":
           description: Admin access required or cross-origin request denied
           content:
@@ -10201,7 +10246,7 @@ paths:
                       - revoked
                       - deleted
                 additionalProperties: false
-        "400": *a14
+        "400": *a17
         "403":
           description: Admin access required or cross-origin request denied
           content:

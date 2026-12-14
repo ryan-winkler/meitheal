@@ -677,6 +677,7 @@ export function initCalendarPage(signal: AbortSignal): void {
     const also = target.closest<HTMLElement>("[data-also]")
     if (also) {
       const dialog = byId("household-also") as HTMLDialogElement
+      if (dialog.querySelector<HTMLButtonElement>("[type=submit]")?.disabled) return
       const ticket = also.parentElement!.querySelector<HTMLElement>("[data-task-id]")!
       dialog.querySelector("form")!.dataset.task = ticket.dataset.taskId!
       dialog.querySelector("[data-also-title]")!.textContent = ticket.querySelector("strong")!.textContent

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { calendarFeatures, calendarSnapshot, writeCalendarEvent, CalendarFeature, type CalendarEvent } from "@domains/ha"
-import { calendarResource, parseVEvents, type CalDAVCalendar, type CalDAVConfig } from "./caldav-client"
+import { calendarResource, parseVEvents, strongCalendarTag, type CalDAVCalendar, type CalDAVConfig } from "./caldav-client"
 import { normalizeRRule, parseRRule } from "./recurrence"
 
 export type Appointment = { title: string, start: string, end: string }
@@ -45,8 +45,11 @@ export function compareAppointments(original: Appointment, saved: Appointment, p
 }
 
 const note = (link: Link) => "Added from Meitheal\nCalendar reference " + link.reference
-const strong = (value: string | null) => value && value.startsWith('"') && value.endsWith('"')
-const utc = (value: string) => bound(value).replace(/[-:]/g, "")
+const utc = (value: string) => {
+  const date = bound(value)
+  if (date.includes(".")) throw new Error("Calendar dates require whole seconds")
+  return date.replace(/[-:]/g, "")
+}
 const icalDate = (key: string, value: string) => key + (value.length === 10 ? ";VALUE=DATE:" : ":") + utc(value)
 const escapeText = (value: string) => value.replace(/([\\;,])/g, "\\$1").replace(/\r\n|\r|\n/g, "\\n")
 
@@ -170,7 +173,7 @@ export function davDestination(config: CalDAVConfig, calendar: CalDAVCalendar, a
           event.unsupportedRule || event.recurrenceIssue || linkedRule(event.rrule) !== link.rule ||
           Boolean(event.rrule) !== Boolean(link.rule) || /^(?:RECURRENCE-ID|RDATE|EXRULE|EXDATE)[:;]/im.test(unfolded))
         throw new Error("Review the changed series in its original calendar")
-      const editable = strong(row.etag)
+      const editable = strongCalendarTag(row.etag)
       return {
         value, uid: event.uid, version: fingerprint([row.etag, row.text]),
         update: editable && can("write-content") ? async next => {

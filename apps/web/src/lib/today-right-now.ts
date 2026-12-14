@@ -8,6 +8,10 @@ type Event = Pick<Schedule["days"][number]["events"][number], "event" | "people"
 type Presence = "Home" | "Away" | "Unknown"
 const haPerson = /^ha_[a-f0-9]{32}$/
 
+function currentOrUpcoming(event: Event, now: number) {
+  return event.event && (event.endMs > now || event.startMs > now)
+}
+
 /** Discreet by default. Only return the time blocks on screen, never the source records. */
 export function projectRightNow(
   people: Schedule["people"], events: Event[], now: number, timezone: string,
@@ -15,8 +19,10 @@ export function projectRightNow(
 ) {
   const groups = new Map(people.map(person => [person.id, [] as Event[]]))
   for (const event of events) {
-    if (!event.event || !(event.endMs > now || event.startMs > now)) continue
-    if (!event.people.length) {
+    if (!currentOrUpcoming(event, now)) continue
+    // Hide rules have already checked every assignment. Agents have no
+    // person column, so group their appointments with unassigned ones.
+    if (!event.people.some(id => groups.has(id))) {
       if (!groups.has("")) groups.set("", [])
       groups.get("")!.push(event)
     }
@@ -59,7 +65,7 @@ export type RightNow = ReturnType<typeof projectRightNow>
 export async function readRightNow(scope: BoardScope, timezone: string, details = false, presenceSignal?: AbortSignal) {
   const now = new Date()
   const day = calendarToday(timezone, now)
-  const calendar = await householdCalendar(scope, day, day, timezone)
+  const calendar = await householdCalendar(scope, day, day, timezone, undefined, event => currentOrUpcoming(event, now.getTime()))
   const presence = details && presenceSignal && scope.principal.kind === "ha_user" && boardAdministratorExpiry(scope)
     ? await visiblePresence(calendar.people, presenceSignal) : undefined
   if (!await canReadBoardAggregate(getPersistenceClient(), scope)) throw new Error("Board access changed")

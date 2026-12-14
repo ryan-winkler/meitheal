@@ -1077,6 +1077,33 @@ function haOccurrenceKey(summary: string, start: string): string | null {
   return Number.isFinite(instant) ? `${normalizeCalendarEventSummary(summary)}::${instant}` : null
 }
 
+// IDs synthesized by older HA installations contain the original spelling
+// of the timestamp. Resolve an alias only from a unique confirmed instant.
+function reviewedHAKeys(entity: string, review: Awaited<ReturnType<typeof calendarDecisions>>) {
+  const aliases = new Map<string, string | null>()
+  for (const [uid, payload] of review.receipts) {
+    if (!uid.startsWith("ha-cal-")) continue
+    const saved = JSON.parse(payload)
+    const add = (start: string, id: string) => {
+      if (!start || !saved.summary) return
+      const key = haOccurrenceKey(saved.summary, start)
+      if (key) aliases.set(key, aliases.has(key) && aliases.get(key) !== id ? null : id)
+    }
+    const decision = review.decisions.get(uid)
+    if (decision?.separate && decision.first) {
+      add(decision.first, uid)
+      for (const sibling of decision.siblings ?? []) add(sibling.start, sibling.key)
+    } else {
+      add(saved.start, uid)
+      for (const occurrence of saved.occurrences ?? []) add(occurrence.start, uid)
+    }
+  }
+  return (event: CalendarEvent) => {
+    const key = !event.uid && haOccurrenceKey(event.summary, event.start)
+    return key ? aliases.get(key) : undefined
+  }
+}
+
 // A nonempty read still supersedes the last date list when all returned dates
 // were hidden on this Board. Leave the task and its comparison baseline alone.
 function refreshHiddenDates(
@@ -1103,7 +1130,8 @@ function groupHAEventsIntoSeries(
   /** Series keys that already have a task: such a series stays grouped while fewer dates are visible. */
   knownSeriesKeys: ReadonlyMap<string, { payload?: string | null | undefined; suppressed?: boolean }>,
   decisions: Map<string, CalendarDecision>,
-  hidden: Map<string, CalendarEvent[]>
+  hidden: Map<string, CalendarEvent[]>,
+  reviewedKey: ReturnType<typeof reviewedHAKeys>
 ): GroupedCalendarSeries<CalendarEvent>[] {
   const withUid = new Map<string, CalendarEvent[]>()
   const withoutUid = new Map<string, CalendarEvent[]>()
@@ -1172,7 +1200,7 @@ function groupHAEventsIntoSeries(
     aliasCandidateUids: string[] = []
   ) => {
     const decision = decisions.get(seriesUid) ?? aliasCandidateUids.map(uid => decisions.get(uid)).find(Boolean)
-    const visible = group.filter(evt => acceptsCalendarDate(decision, evt.start, timezone))
+    const visible = group.filter(evt => acceptsCalendarDate(decision, evt.recurrence_id || evt.start, timezone))
     if (!visible.length) {
       const key = [seriesUid, ...aliasCandidateUids].find(uid => decisions.has(uid))
       if (key) hidden.set(key, group)
@@ -1208,19 +1236,26 @@ function groupHAEventsIntoSeries(
   }
 
   for (const [key, group] of withoutUid) {
-    const legacyPerOcc = group.map((evt) => `ha-cal-${entityId}-${evt.summary}-${evt.start}`)
+    const legacyPerOcc = group.map(evt => {
+      const prior = reviewedKey(evt)
+      return prior && !prior.startsWith(prefix) ? prior : `ha-cal-${entityId}-${evt.summary}-${evt.start}`
+    })
     const keyUid = `ha-cal-series-${entityId}-${key}`
     // An older installation can already hold the same key for another
     // source hour. Keep the two identities separate even after that link moves.
     const collision = savedKeys.has(keyUid) && savedKeys.get(keyUid) !== key
     const sourceUid = keyUid + "::source"
     const seriesKeyUid = collision || knownSeriesKeys.has(sourceUid) ? sourceUid : keyUid
-    const decision = decisions.get(seriesKeyUid)
+    const priorKeys = knownSeriesKeys.has(seriesKeyUid) ? [] : [...(priorHouseholdKeys.get(key) ?? [])]
+    const matching = new Set([...priorKeys, ...group.map(reviewedKey)].filter((id): id is string =>
+      !!id && id.startsWith(prefix) && !!decisions.get(id)?.separate))
+    const splitKey = !knownSeriesKeys.has(seriesKeyUid) && matching.size === 1 ? [...matching][0]! : seriesKeyUid
+    const decision = decisions.get(splitKey)
     if (decision?.separate || legacyPerOcc.some(uid => decisions.has(uid))) {
       const handled = new Set<string>()
       for (const [i, evt] of group.entries()) {
         const id = decision?.first && calendarOccurrenceStartKey(evt.start, timezone) === calendarOccurrenceStartKey(decision.first, timezone)
-          ? seriesKeyUid : legacyPerOcc[i]!
+          ? splitKey : legacyPerOcc[i]!
         if (handled.has(id)) continue
         handled.add(id)
         const count = seriesList.length
@@ -1229,8 +1264,6 @@ function groupHAEventsIntoSeries(
       }
       continue
     }
-    // A verified exact identity takes precedence over an unavailable alias.
-    const priorKeys = knownSeriesKeys.has(seriesKeyUid) ? [] : [...(priorHouseholdKeys.get(key) ?? [])]
     // An unverified alias cannot group or suppress independently confirmed
     // appointments. Keep unknown dates withheld until the alias is resolved.
     if (priorKeys.some(alias => knownSeriesKeys.get(alias)?.suppressed)) {
@@ -1277,7 +1310,9 @@ function groupHAEventsIntoSeries(
  * Never match an identified event to another UID by title. */
 export async function visibleCalendarDates(binding: WorkBinding, events: CalendarEvent[], timezone: string,
   start: string, end: string, allowed: () => Promise<boolean>) {
-  const { decisions } = await calendarDecisions((await getStoreModule()).getPersistenceClient(), binding, binding.sourceId)
+  const review = await calendarDecisions((await getStoreModule()).getPersistenceClient(), binding, binding.sourceId)
+  const { decisions } = review
+  const reviewedKey = reviewedHAKeys(binding.sourceId, review)
   if (!decisions.size) return events
   const entity = binding.sourceId
   let rows = events
@@ -1288,7 +1323,14 @@ export async function visibleCalendarDates(binding: WorkBinding, events: Calenda
   return rows.filter(event => {
     const keys = event.uid ? [event.uid] : [`ha-cal-${entity}-${event.summary}-${event.start}`,
       ...haSeriesKeyUids(entity, [event], timezone)]
-    return keys.every(key => acceptsCalendarDate(decisions.get(key), event.start, timezone))
+    const alias = reviewedKey(event)
+    if (alias) keys.push(alias)
+    return keys.every(key => {
+      const decision = decisions.get(key)
+      if (decision?.separate && decision.first &&
+          calendarOccurrenceStartKey(event.start, timezone) !== calendarOccurrenceStartKey(decision.first, timezone)) return true
+      return acceptsCalendarDate(decision, event.recurrence_id || event.start, timezone)
+    })
   })
 }
 
@@ -1367,18 +1409,21 @@ async function _syncEntityFromHAInner(
       if (isMeithealOriginatedEvent(evt.summary, evt.description)) {
         skipped++
       } else {
-        inboundEvents.push(evt)
+        inboundEvents.push(evt.recurrence_id ? { ...evt, originalStart: evt.recurrence_id } as CalendarEvent : evt)
       }
     }
 
     // Resolve occurrence and series keys in one scoped lookup before
     // grouping. Only keys used by the final groups can claim a task.
+    const reviewedKey = reviewedHAKeys(entityId, review)
     const candidates = new Set(haSeriesKeyUids(entityId, inboundEvents, timezone))
     for (const ref of references) {
       if (ref.source === "ha.calendar_sync" && !ref.suppressed && ref.externalId.startsWith(`ha-cal-series-${entityId}-`))
         candidates.add(ref.externalId)
     }
     for (const evt of inboundEvents) {
+      const alias = reviewedKey(evt)
+      if (alias) candidates.add(alias)
       candidates.add(evt.uid?.trim() || `ha-cal-${entityId}-${evt.summary}-${evt.start}`)
     }
     const existingLookup = await mod.findTasksByExternalSyncIds(
@@ -1393,7 +1438,8 @@ async function _syncEntityFromHAInner(
       timezone,
       existingLookup,
       decisions,
-      hidden
+      hidden,
+      reviewedKey
     )
     const used = new Set(seriesList.flatMap(series => [...series.legacyCandidateUids, ...series.aliasCandidateUids]))
     for (const key of existingLookup.keys()) if (!used.has(key)) existingLookup.delete(key)
@@ -1675,6 +1721,7 @@ async function _syncEntityFromHAInner(
         inferred_rrule: series.inferredRecurrenceRule,
         series: repeats,
         occurrences: series.occurrences.map((o) => ({
+          original_start: o.originalStart,
           start: o.start,
           end: o.end,
           effective_end: o.effectiveEndDay
