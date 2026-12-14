@@ -69,6 +69,7 @@ export interface CalDAVOperationOptions {
 export interface CalDAVCalendar {
   href: string
   displayName: string
+  privileges?: string[]
   ctag?: string | undefined
   color?: string | undefined
 }
@@ -224,7 +225,7 @@ async function caldavFetch(
   password: string,
   extraHeaders: Record<string, string> = {},
   options: CalDAVOperationOptions = {}
-): Promise<{ status: number; text: string }> {
+): Promise<{ status: number; text: string; etag: string | null }> {
   const urlCheck = validateCalDAVUrl(url)
   if (!urlCheck.valid) {
     throw new Error(`CalDAV URL validation failed: ${urlCheck.error}`)
@@ -247,7 +248,7 @@ async function caldavFetch(
         ...extraHeaders
       }
       if (currentBody !== null) {
-        requestHeaders["Content-Type"] = "application/xml; charset=utf-8"
+        requestHeaders["Content-Type"] = method === "PUT" ? "text/calendar; charset=utf-8" : "application/xml; charset=utf-8"
       }
       res = await fetchOutbound(target, {
         method: currentMethod,
@@ -260,6 +261,7 @@ async function caldavFetch(
       const location = res.headers.get("location")
       if (!REDIRECT_STATUSES.has(res.status) || !location) break
       await res.body?.cancel().catch(() => undefined)
+      if (method === "PUT" || method === "GET" || method === "DELETE") throw new Error("Calendar resource moved")
       if (hop >= MAX_REDIRECTS)
         throw new Error(`CalDAV server redirected more than ${MAX_REDIRECTS} times`)
       const next = new URL(location, target)
@@ -302,7 +304,7 @@ async function caldavFetch(
 
     if (options.operationAllowed && !(await options.operationAllowed()))
       throw new Error("CalDAV operation is unavailable")
-    return { status: res.status, text }
+    return { status: res.status, text, etag: res.headers.get("etag") }
   } finally {
     clearTimeout(timeout)
   }
@@ -460,6 +462,13 @@ export function extractXmlResponses(
     const href = unwrapCdata(hrefRaw)
     const props: Record<string, string> = {}
 
+    for (const propstat of extractTagContents(block, "propstat")) {
+      if (!extractTagContents(propstat, "status").some(code => code.includes(" 200"))) continue
+      const privileges = extractTagContents(propstat, "current-user-privilege-set").flatMap(set =>
+        extractTagContents(set, "privilege").flatMap(privilege =>
+          ["all", "write", "write-content", "bind", "unbind"].filter(name => findNextOpenTag(asciiLower(privilege), name, 0) !== null)))
+      if (privileges.length) props.privileges = privileges.join(",")
+    }
     const dnRaw = extractTagContents(block, "displayname")[0]
     if (dnRaw !== undefined) props.displayname = unwrapCdata(dnRaw)
 
@@ -672,7 +681,7 @@ export function parseVEvents(ical: string, eventHref: string, busyOnly = false):
   const unfolded = ical.replace(/\r?\n[ \t]/g, "")
 
   // Extract each VEVENT block
-  const veventRegex = /BEGIN:VEVENT\b([\s\S]*?)END:VEVENT/gi
+  const veventRegex = /^BEGIN:VEVENT\r?$([\s\S]*?)^END:VEVENT\r?$/gim
   let match
 
   while ((match = veventRegex.exec(unfolded)) !== null) {
@@ -1216,6 +1225,7 @@ export async function discoverCalendars(
   <d:prop>
     <d:resourcetype/>
     <d:displayname/>
+    <d:current-user-privilege-set/>
     <cs:getctag/>
     <ical:calendar-color/>
   </d:prop>
@@ -1249,6 +1259,7 @@ export async function discoverCalendars(
           displayName:
             resp.props.displayname || resp.href.split("/").filter(Boolean).pop() || "Calendar"
         }
+        if (resp.props.privileges) cal.privileges = resp.props.privileges.split(",")
         if (resp.props.ctag !== undefined) cal.ctag = resp.props.ctag
         if (resp.props.color !== undefined) cal.color = resp.props.color
         calendars.push(cal)
@@ -1427,4 +1438,45 @@ function toICalUTC(date: Date): string {
     .toISOString()
     .replace(/[-:]/g, "")
     .replace(/\.\d{3}/, "")
+}
+
+export function strongCalendarTag(value: string | null): value is string {
+  return value !== null && /^"[!#-~\x80-\xff]*"$/.test(value)
+}
+
+export class CalDAVWriteRefused extends Error {}
+
+// Resource names come from a server-generated delivery reference, never from
+// browser input, a REPORT href or an invitation.
+export async function calendarResource(config: CalDAVConfig, calendar: CalDAVCalendar, reference: string,
+  operationAllowed: () => Promise<boolean>, change?: { content?: string, etag: string | null }) {
+  if (!/^[a-f0-9]{32}$/.test(reference)) throw new Error("Invalid calendar reference")
+  const target = resolveCalDAVHref(config.url, calendar.href)
+  if (target.search || target.hash || target.username || target.password) throw new Error("Invalid calendar destination")
+  target.pathname = target.pathname.replace(/\/+$/, "") + "/meitheal-" + reference + ".ics"
+  const headers: Record<string, string> = {}
+  let method = "GET"
+  if (change) {
+    const privileges = calendar.privileges ?? []
+    const permission = !change.content ? "unbind" : change.etag ? "write-content" : "bind"
+    if (!privileges.some(key => ["all", "write", permission].includes(key))) throw new Error("Read-only calendar")
+    method = change.content ? "PUT" : "DELETE"
+    if (change.etag === null && method === "PUT") headers["If-None-Match"] = "*"
+    else if (strongCalendarTag(change.etag)) headers["If-Match"] = change.etag
+    else throw new Error("A strong ETag is required")
+  }
+  // Only the callback immediately before dispatch can prove non-delivery.
+  // Losing permission during the response still leaves the outcome uncertain.
+  let checked = false
+  const allowed = async () => {
+    const ok = await operationAllowed().catch(() => false)
+    if (!ok && change && !checked) throw new CalDAVWriteRefused("Calendar permission changed")
+    checked = true
+    return ok
+  }
+  const response = await caldavFetch(target.href, method, change?.content ?? null, config.username, config.password, headers, { operationAllowed: allowed })
+  if (response.status === 404 && !change) return null
+  if (change && [401, 403, 405].includes(response.status)) throw new CalDAVWriteRefused("Calendar declined the request")
+  if (!(change ? [200, 201, 204] : [200]).includes(response.status)) throw new Error("Calendar resource changed or unavailable")
+  return response
 }

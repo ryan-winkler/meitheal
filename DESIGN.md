@@ -144,3 +144,9 @@ This file is the canonical design-engineering specification and `learn-taste` le
 - **Before** A local password prompt can leave a person who came through Home Assistant or a passkey provider without a way to continue.
 - **After** Use the provider's own verification for provider sessions. For ingress and local operator access, show the selected pause interval and who can continue in a Tabler warning. Focus Cancel first.
 - **Why** A browser pause protects a draft while device locks and the sign-in authority control access.
+
+### Household calendar on narrow screens
+
+- **Before** The range heading competed with the filter and navigation buttons at 320 px. The shared modal style left the people picker invisible when applied to the dialog itself.
+- **After** Keep the date, layout and navigation on separate rows on a phone. Scroll within the schedule, keep the day visible and offer a single-column agenda. Put the modal content inside the native dialog and verify its opacity, keyboard focus and Escape return.
+- **Why** People can read the date while comparing schedules and confirm who is included without losing their place.

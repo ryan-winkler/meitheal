@@ -15,3 +15,6 @@ export type { MeithealEventType, MeithealTaskEventData, MeithealAreaEventData, M
 export { readCurrentHARole, verifyCurrentHAAdministrator, verifyCurrentHAParticipant } from "./current-admin"
 export { getCachedHAUserName, getCurrentHAUserRoster, listHAUserDirectory, listHAUsers } from "./ha-users"
 export type { MeithealUser } from "./ha-users"
+export { CalendarWriteRefused, calendarFeatures, calendarSnapshot, writeCalendarEvent } from "./calendar-events"
+export { plannerWeather } from "./planner-weather"
+export { visiblePresence } from "./today-presence"

@@ -50,3 +50,13 @@ In **New Task**, choose a repeat rule. **Repeat from** then gives you two choice
 Keep `recurrence_rule` to 200 characters or fewer. On creation, a non-string rule, a longer rule or a rule that fails parsing creates a task without a repeat. Check the saved rule before assuming the task repeats. On edit, an invalid rule rejects the update.
 
 For a new task, the API accepts `recurrence_anchor` with `due_date` or `completion_date`. Omitting the field keeps the scheduled date default. An unknown value rejects creation. On edit, the API discards an unknown value and applies other valid changes. If no valid fields remain, it returns HTTP 400. A task detail response can specify `recurrence_owner` as `calendar` or `routine` when that schedule controls the next occurrence.
+
+## Skip one date
+
+For a task you can edit, open **Scheduling → Repeat from → Scheduled date**. Give the task a due date or a local Event a start date. Open **Upcoming dates**, choose one of the next 12 future dates, then select **Skip date**. The saved date uses the household calendar. A very old, overdue schedule can have no dates in the preview. Bring its scheduled date up to date before trying again.
+
+A skipped date counts toward the limit. For example, with three Wednesdays, skipping the second Wednesday leaves the first and third. Completing the first creates only the third. There is no ticket, reminder, reward or completion for the skipped date. Skipping the last date ends the series when you finish the current task.
+
+You can have one pending skip at a time. Open **Upcoming dates** and choose **Undo skip** through the skipped day. If a repeat has already created a newer ticket before that date, use the newer ticket. If you have already completed the ticket immediately before the skipped date, use that completed ticket. Undo then creates a single task for the restored date and requires permission to create tasks. Later tickets keep their original dates.
+
+Changing the repeat rule, anchor, task kind or scheduled dates clears the exception on that ticket. If another editor changed the task, reopen it to see the saved schedule before trying again. Routines, imported events and repeats based on completion keep their existing behavior.

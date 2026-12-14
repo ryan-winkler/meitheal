@@ -52,6 +52,7 @@ import { setupUnscheduledSection } from "./controllers/today-unscheduled"
 import { setupHabitsSection } from "./controllers/today-habits"
 import { setupEveningReview } from "./controllers/today-evening-review"
 import { setupCalendarEvents } from "./controllers/today-calendar-events"
+import { setupRightNow } from "./controllers/today-right-now"
 import { setupBatchUI } from "./controllers/today-batch-actions"
 import { setupFocusStack } from "./controllers/today-focus-stack"
 import {
@@ -162,6 +163,7 @@ export function initTodayPage(options?: Partial<TodayControllerOptions>) {
   if (window.location.search !== initialSearch) refreshUnscheduled()
   setupHabitsSection(container, lm)    // G38
   setupCalendarEvents(lm)              // G28
+  setupRightNow(lm)
   setupMigrationPrompt(container)  // G27
   setupContextGrouping(container)  // G29
 
@@ -786,7 +788,7 @@ function setupKeyboardNav(container: HTMLElement) {
   lm.on(document, "keydown", (evt: Event) => {
     const e = evt as KeyboardEvent
     const target = e.target
-    if (!(target instanceof HTMLElement) || target.closest("input, select, textarea, button, a") || target.isContentEditable) return
+    if (!(target instanceof HTMLElement) || target.closest("input, select, textarea, button, a, summary") || target.isContentEditable) return
 
     if (isDisabledCharacterShortcut(e.key) || hasPriorityOverlay()) return
 

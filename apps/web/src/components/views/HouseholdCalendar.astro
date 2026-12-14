@@ -1,0 +1,287 @@
+---
+import { plannerWeather } from "@domains/ha"
+import { boardAdministratorExpiry, canReadBoardAggregate, getPersistenceClient, scopePermits, type BoardScope } from "@domains/tasks"
+import type { CalendarViewState } from "@lib/calendar-view-range"
+import { calendarDayFromInput, calendarEventDay, formatCalendarEventTime } from "@lib/date"
+import type { householdCalendar } from "@lib/household-calendar"
+import Icon from "../ui/Icon.astro"
+
+interface Props {
+  data: Awaited<ReturnType<typeof householdCalendar>> | null
+  scope: BoardScope
+  canCreate: boolean
+  cal: CalendarViewState
+  timezone: string
+  today: string
+  href: string
+}
+const { data, scope, canCreate, cal, timezone, today, href } = Astro.props
+const params = Astro.url.searchParams
+const agenda = params.get("planner") === "agenda"
+const countdown = params.get("countdown") === "on"
+const span = cal.weekDays.length
+const weather = data?.settings.weather ? await plannerWeather(data.settings.weather, timezone,
+  () => canReadBoardAggregate(getPersistenceClient(), scope)) : undefined
+const canManage = scopePermits(scope, { resource: "board", action: "manage" })
+const change = (key: string, value: string) => {
+  const url = new URL(href, Astro.url)
+  if (value) url.searchParams.set(key, value)
+  else url.searchParams.delete(key)
+  return url.pathname + url.search + url.hash
+}
+const now = Date.now()
+const names = new Map(data?.people.map(user => [user.id, user.name]))
+const color = (id: string) => id ? "hsl(" + [...id].reduce((n, ch) => (n * 31 + ch.charCodeAt(0)) % 360, 0) + " 64% 57%)" : "var(--accent)"
+const columns = agenda ? [{ id: "", name: "Agenda" }] : [{ id: "", name: "Household" }, ...data?.people ?? []]
+const dateLabel = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })
+const dates = data?.days.map(({ date, events }) => {
+  const cells = new Map<string, typeof events>()
+  for (const event of events) {
+    const id = agenda ? "" : event.people.find(person => names.has(person)) ?? ""
+    const items = cells.get(id) ?? []
+    items.push(event)
+    cells.set(id, items)
+  }
+  return {
+    date, label: dateLabel.format(new Date(date + "T00:00:00Z")).replace(/ (\w+)$/, "\u00a0$1"), cells, weather: weather?.[date],
+    banners: [...new Set(events.map(event => event.banner).filter(Boolean))],
+  }
+}) ?? []
+const pickable = data?.directory.filter(person => !data.settings.hidden.includes(person.id)) ?? []
+---
+{!data ? <p role="status" class="household-empty">This household schedule is unavailable. Check Board access or return to Calendar.</p> : (
+  <section class="household" data-household data-version={data.settings.version} aria-label="Household schedule">
+    <div class="household-strip">
+      <nav class="btn-group" aria-label="Household layout">
+        <a class:list={["btn btn-sm", !agenda && "is-active"]} href={change("planner", "people")} data-calendar-nav="people" aria-current={!agenda && "page"}><Icon name="users" size={16}/>People</a>
+        <a class:list={["btn btn-sm", agenda && "is-active"]} href={change("planner", "agenda")} data-calendar-nav="agenda" aria-current={agenda && "page"}><Icon name="list" size={16}/>Agenda</a>
+      </nav>
+      {cal.view === "week" && <a class="btn btn-sm btn-secondary" href={change("span", span === 3 ? "" : "3")} data-calendar-nav="span">
+        {span === 3 ? "Full week" : "Three days"}
+      </a>}
+      <a class="btn btn-sm btn-secondary" href={change("countdown", countdown ? "" : "on")} data-calendar-nav="countdown">
+        <Icon name="clock" size={16}/>{countdown ? "Hide countdown" : "Countdown"}
+      </a>
+      <button type="button" class="btn btn-sm btn-secondary" data-planner-print><Icon name="printer" size={16}/>Print</button>
+      {canCreate && <button type="button" class="btn btn-sm btn-primary" data-day-view-add="event" data-date={cal.anchorDate}><Icon name="plus" size={16}/>Add event</button>}
+    </div>
+    {countdown && <p class="household-countdown" data-countdown>No upcoming event in this view</p>}
+    {canManage && <details class="household-options">
+      <summary><Icon name="adjustments-horizontal" size={16}/>People and display rules</summary>
+      <form data-planner-form method="post">
+        <p>These choices apply to this Board’s household views. They leave the source calendar and task assignments unchanged.</p>
+        <fieldset>
+          <legend>People</legend>
+          {!data.directory.length && <p>Add people in Settings to use personal columns.</p>}
+          <div class="household-fields">
+            {data.directory.map(user => <label>{user.name}
+              <select class="form-select" name={"person:" + user.id}>
+                <option value="auto" selected={!data.settings.columns.includes(user.id) && !data.settings.hidden.includes(user.id)}>Show when scheduled</option>
+                <option value="show" selected={data.settings.columns.includes(user.id)}>Always show column</option>
+                <option value="hide" selected={data.settings.hidden.includes(user.id)}>Hide person and events</option>
+              </select>
+            </label>)}
+          </div>
+        </fieldset>
+        <p>Separate title keywords with commas. A matching title can show a badge or a day banner. Hidden titles stay out of the household schedule, countdown and printout.</p>
+        {[...data.sources].map(([key, label]) => {
+          const rule = data.settings.rules[key]
+          return <fieldset>
+            <legend>{label}</legend>
+            <div class="household-fields">
+              <label>Calendar for
+                <select class="form-select" name={key + ":owner"}>
+                  <option value="">Use the assignee</option>
+                  {data.directory.map(user => <option value={user.id} selected={rule?.owner === user.id}>{user.name}</option>)}
+                </select>
+              </label>
+              <label>Hide keywords<input class="form-control" type="text" name={key + ":hide"} maxlength="256" placeholder="Private, hold" value={rule?.hide}/></label>
+              <label>Match keywords<input class="form-control" type="text" name={key + ":match"} maxlength="64" placeholder="Training, match" value={rule?.match}/></label>
+              <label>Badge<input class="form-control" type="text" name={key + ":badge"} maxlength="30" placeholder="Sport" value={rule?.badge}/></label>
+              <label>Banner<select class="form-select" name={key + ":banner"}>
+                <option value="">Automatic</option>
+                {["Birthday", "Holiday", "No school", "Break"].map(value => <option selected={rule?.banner === value}>{value}</option>)}
+              </select></label>
+            </div>
+          </fieldset>
+        })}
+        {Boolean(boardAdministratorExpiry(scope)) && <label>Daily Home Assistant weather for this Board (optional)
+          <input class="form-control" name="weather" pattern="weather\.[a-z0-9_]+" maxlength="128" placeholder="weather.home" value={data.settings.weather}/>
+        </label>}
+        <div class="household-buttons">
+          <button type="reset" class="btn btn-secondary">Discard</button>
+          <button type="submit" class="btn btn-primary">Save display rules</button>
+        </div>
+        <p role="alert"></p>
+      </form>
+    </details>}
+    {weather === null && <p class="household-empty" role="status">Daily weather is unavailable. The schedule is still available.</p>}
+    {data.truncated && <p class="household-empty" role="status">Showing up to 500 entries. Choose a shorter range before printing.</p>}
+    {!dates.some(day => day.cells.size) && <p class="household-empty" role="status">No scheduled items match this range and your display rules.</p>}
+    <div class="household-scroller" role="region" aria-label="Schedule by day" tabindex="0">
+      <table class:list={["household-grid", agenda && "is-agenda"]}>
+        <caption>{cal.heading} · {timezone}</caption>
+        <thead><tr>
+          <th scope="col">Date</th>
+          {columns.map(column => <th scope="col" style={{ "--person": color(column.id) }}><i></i>{column.name}</th>)}
+        </tr></thead>
+        <tbody>
+          {dates.map(day => <tr aria-current={day.date === today ? "date" : undefined}>
+            <th scope="row">
+              <time datetime={day.date}>{day.label}</time>
+              {day.weather && <span class="household-weather" title={day.weather.condition}>
+                <Icon name={day.weather.icon} size={16} sprite={false}/>
+                <span class="sr-only">{day.weather.condition} high </span>{day.weather.high}° <span class="sr-only">low </span>{day.weather.low}°
+              </span>}
+              {day.banners.map(banner => <span class="household-banner">{banner}</span>)}
+            </th>
+            {columns.map(column => <td>
+              {day.cells.get(column.id)?.map(event => {
+                const assigned = event.people.filter(id => names.has(id))
+                const colors = assigned.map(color)
+                const stripe = colors.length > 1 ? "linear-gradient(" + colors.join(",") + ")" : color(assigned[0] ?? "")
+                const startTime = formatCalendarEventTime(event.start, timezone)
+                const endTime = event.end && formatCalendarEventTime(event.end, timezone)
+                const continues = calendarDayFromInput(event.start, timezone)! < day.date
+                const starts = continues ? "Continues" : startTime || (event.event ? "All day" : "Due")
+                const ends = endTime && event.end && calendarEventDay(event.end, timezone, "exclusive-end") === day.date ? "–" + endTime : ""
+                return <article class:list={["household-entry", event.endMs < now && "is-past"]} style={{ "--stripe": stripe }}>
+                  <button type="button" class="household-ticket" data-task-id={event.id} data-start={event.event && event.timed && !continues ? event.startMs : undefined}>
+                    <span>{starts}{ends} {event.badge && <b>{event.badge}</b>}</span>
+                    <strong>{event.title}</strong>
+                    {assigned.length > 0 && <span>{assigned.map(id => names.get(id)).join(" · ")}</span>}
+                  </button>
+                  {canManage && pickable.length > 0 && <button type="button" class="household-also" data-also={JSON.stringify(data.settings.also[event.id] ?? [])}
+                    title="Also for" aria-label={"Also for " + event.title}><Icon name="users" size={16}/></button>}
+                </article>
+              })}
+            </td>)}
+          </tr>)}
+        </tbody>
+      </table>
+    </div>
+    {canManage && pickable.length > 0 && <dialog role="dialog" id="household-also" aria-labelledby="household-also-title">
+      <form class="modal-content" data-planner-form method="post">
+        <h3 id="household-also-title">Also for</h3>
+        <p data-also-title></p>
+        <p>Show these people on this Board’s ticket, including its other dates. Their calendars and tasks stay unchanged.</p>
+        {pickable.map(user => <label class="form-check"><input class="form-check-input" type="checkbox" name="also" value={user.id}/>{user.name}</label>)}
+        <p role="alert"></p>
+        <div class="household-buttons">
+          <button type="reset" class="btn btn-secondary">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save people</button>
+        </div>
+      </form>
+    </dialog>}
+  </section>
+)}
+
+<style is:inline>
+  .household { color:var(--text-primary); min-width:0 }
+  .household-strip, .household-buttons, .household-options summary, .household-weather {
+    display:flex; flex-wrap:wrap; align-items:center; gap:8px;
+  }
+  .household-strip, .household-empty, .household-options summary, .household-countdown { margin:0; padding:10px 16px }
+  .household-strip .is-active, .household-countdown, .household-banner, .household-entry b {
+    color:var(--accent-text); background:color-mix(in srgb, var(--accent) 10%, var(--bg-card));
+  }
+  .household-countdown { overflow-wrap:anywhere; font-weight:600 }
+  .household-options summary { cursor:pointer; font-size:.875rem; font-weight:600; width:fit-content }
+  .household-options summary::after { content:"+" }
+  .household-options[open] summary::after { content:"−" }
+  .household-options form { display:grid; gap:20px; padding:12px 16px 20px; border-bottom:1px solid var(--border) }
+  .household-options :is(p,fieldset), .household [role=alert] { margin:0; padding:0; border:none; font-size:.875rem; min-width:0 }
+  .household [role=alert]:empty { display:none }
+  .household-options legend { font-weight:600; font-size:1rem; margin-bottom:8px; overflow-wrap:anywhere }
+  .household-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr)); gap:12px }
+  .household-options label { display:grid; gap:5px; font-size:.8125rem; min-width:0; overflow-wrap:anywhere }
+  .household-options :is(input,select) { width:100%; min-width:0; padding:8px; border:1px solid var(--border); border-radius:var(--radius-sm); font:inherit; background:var(--bg-card); color:inherit }
+  .household-buttons { justify-content:flex-end }
+  .household-scroller {
+    max-height:72vh; overflow:auto; border-top:1px solid var(--border);
+    scroll-padding-top:56px; scroll-padding-left:112px;
+  }
+  .household-grid { width:100%; border-collapse:separate; border-spacing:0; font-size:.875rem; color:inherit }
+  .household-grid caption { caption-side:bottom; padding:10px 16px; text-align:left }
+  .household-grid :is(th,td) {
+    vertical-align:top; text-align:left; padding:10px;
+    background:var(--bg-card); border-bottom:1px solid var(--border); overflow-wrap:anywhere;
+  }
+  .household-grid th { position:sticky; z-index:1; font-weight:600 }
+  .household-grid thead th { top:0; z-index:2; min-width:168px }
+  .household-grid tr th:first-child { left:0; width:112px; min-width:92px }
+  .household-grid thead th:first-child { z-index:3 }
+  .household-grid td { border-left:1px solid var(--border) }
+  .household-grid i { display:inline-block; width:.65em; height:.65em; border-radius:100%; margin-right:6px; background:var(--person) }
+  .household-grid [aria-current=date] th { color:var(--accent-text) }
+  .household-grid [aria-current=date] :is(th,td) { background:color-mix(in srgb,var(--accent) 5%,var(--bg-card)) }
+  .household-weather, .household-banner { font-weight:500; margin-top:5px; font-size:.75rem; gap:4px }
+  .household-banner { display:block; width:fit-content; padding:3px 6px; border-radius:5px }
+  .household-entry {
+    display:flex; gap:4px; background:var(--bg-card); border:1px solid var(--border);
+    border-radius:var(--radius-sm, 6px); overflow:hidden; min-width:0;
+  }
+  .household-entry::before { content:""; flex:none; width:4px; background:var(--stripe) }
+  .household-entry + .household-entry { margin-top:8px }
+  .household-entry button {
+    background:none; border:0; border-radius:4px; cursor:pointer; color:inherit; font:inherit; padding:8px;
+    transition:background 140ms cubic-bezier(.23,1,.32,1), transform 140ms cubic-bezier(.23,1,.32,1);
+  }
+  .household-entry button:hover { background:color-mix(in srgb,var(--accent) 8%,transparent) }
+  .household-entry button:focus-visible { outline:2px solid var(--border-focus); outline-offset:-2px }
+  .household-entry button:active { transform:scale(.98) }
+  .household-ticket { text-align:left; flex:1; min-width:0; overflow-wrap:anywhere; white-space:normal; display:grid; gap:3px }
+  .household-ticket span { font-size:.75rem; font-variant-numeric:tabular-nums }
+  .household-ticket strong { font-weight:600 }
+  .household-entry.is-past strong { font-weight:400 }
+  .household-entry.is-past { color:var(--text-secondary); background:var(--bg-main) }
+  .household-entry b { padding:1px 5px; border-radius:4px }
+  .household-also { align-self:center; min-height:40px; min-width:36px }
+  #household-also .modal-content {
+    color:var(--text-primary); background:var(--bg-card); padding:20px; border:1px solid var(--border);
+    border-radius:var(--radius-md,12px); max-width:min(420px,92vw); max-height:85dvh; overflow:auto; margin:auto; gap:8px;
+  }
+  #household-also:not([open]) { display:none }
+  #household-also::backdrop { background:rgb(0 0 0 / 55%) }
+  #household-also .form-check { display:flex; align-items:center; gap:10px; min-height:40px }
+  #household-also [data-also-title] { font-weight:600; overflow-wrap:anywhere }
+  #household-also .household-buttons { margin-top:20px }
+  @media (max-width:768px) {
+    .household-scroller { scroll-padding-left:78px }
+    .household :is(button,input,select,summary,a,[tabindex]) {
+      scroll-margin-block:var(--unified-bar-height,100px) calc(76px + env(safe-area-inset-bottom, 0px));
+    }
+    .household-grid :is(th,td) { padding:6px }
+    .household-grid tr th:first-child { width:78px; min-width:78px }
+    .household-grid.is-agenda thead th:last-child { min-width:0 }
+    .household-strip { gap:4px; padding:6px }
+    .household-strip .btn { min-height:40px; padding-inline:7px }
+    .household-options summary { padding-inline:6px; min-height:44px }
+    .household-options form { padding-inline:6px }
+    .household-entry .household-ticket { padding-inline:4px }
+  }
+  @media (prefers-reduced-motion:reduce) {
+    .household-entry button, .household-entry button:active { transition:none; transform:none }
+  }
+  @media print {
+    body:has(.household)::before { content:"Meitheal · Household calendar" }
+    body:has(.household) :is(.household-strip, .household-options, .household-also, .household-countdown, dialog),
+    body:has(.household) :not(.household, .household *, :has(.household)) { display:none !important }
+    body:has(.household), body:has(.household) :has(.household), .household, .household-scroller {
+      display:block !important; height:auto !important; padding:0 !important; margin:0 !important;
+      max-height:none !important; width:100% !important; max-width:none !important; overflow:visible !important;
+      transform:none !important; position:static !important; background:white !important; box-shadow:none !important;
+    }
+    .household-grid { table-layout:fixed; font-size:9pt; print-color-adjust:exact; color:black }
+    .household-grid caption { caption-side:top; padding-left:0; font-weight:bold; font-size:12pt }
+    .household-grid thead { display:table-header-group }
+    .household-grid th, .household-grid td, .household-grid tr th:first-child {
+      position:static; width:auto; min-width:0; background:white !important; padding:4pt; border-color:#aaa; color:black !important;
+    }
+    .household-grid tr th:first-child { width:66pt }
+    .household-grid tr, .household-entry { break-inside:avoid }
+    .household-entry, .household-entry.is-past, .household-entry b, .household-banner { color:black; background:white; border:0 }
+    .household-ticket span { font-size:8pt }
+    .household-entry .household-ticket { padding:0 2pt }
+  }
+</style>

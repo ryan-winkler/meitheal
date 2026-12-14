@@ -13,7 +13,7 @@ export {
   buildCalendarDescription,
   deliverTaskToCalendar,
   calendarPushPreview,
-  manualCalendarTargets,
+  manualCalendarTargets, visibleCalendarDates,
   getCalendarSyncStatus,
   getCalendarSyncConfigs,
   getCalendarSyncConfig,
@@ -42,3 +42,4 @@ export {
 } from "./calendar-event-identity"
 export { refreshCalDAV, refreshHACalendars, readHACalendarPlan, isCalendarMode } from "./calendar-startup"
 export { listApprovedProfile, openCalDAVBusyReader, readCalDAVProfile } from "./caldav-collections"
+export { reviewCalendar, CalendarChanged } from "./calendar-review"

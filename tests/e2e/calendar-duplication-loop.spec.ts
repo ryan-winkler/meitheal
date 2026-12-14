@@ -601,7 +601,7 @@ test("a reminder-only Board keeps the current deadline even with manual export d
   expect(JSON.stringify(result)).not.toContain("calendar.other")
 })
 
-test("the first location sync migrates old Notes once and keeps subsequent local notes", async ({ env: { db, ha } }) => {
+test("location changes keep both legacy paragraphs and subsequent local notes", async ({ env: { db, ha } }) => {
   const { binding } = await integrationFixture({ integration: "calendar", sourceId: ENTITY, purpose: "calendar.sync" })
   const event = {
     uid: "room-move", summary: "Book club",
@@ -619,7 +619,7 @@ test("the first location sync migrates old Notes once and keeps subsequent local
   await db.execute({ sql: "UPDATE tasks SET description=?, custom_fields='{}'", args: ["📍 Room A\n\nKeep this note"] })
   const saved = async () => (await db.execute("SELECT description,json_extract(custom_fields,'$.location') AS location FROM tasks")).rows
   await sync("Room B")
-  expect(await saved()).toEqual([{ description: "Keep this note", location: "Room B" }])
+  expect(await saved()).toEqual([{ description: "📍 Room A\n\nKeep this note", location: "Room B" }])
   await db.execute("UPDATE tasks SET description='📍 Bring a map'")
   await sync("Room C")
   expect(await saved()).toEqual([{ description: "📍 Bring a map", location: "Room C" }])

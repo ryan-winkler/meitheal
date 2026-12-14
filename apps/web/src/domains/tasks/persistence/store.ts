@@ -298,6 +298,22 @@ async function initializeRuntimeTables(client: Transaction): Promise<void> {
   `);
 
   await client.execute(`
+    CREATE TABLE IF NOT EXISTS task_repeat_skips (
+      task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+      skip_day TEXT NOT NULL, consumed INTEGER NOT NULL DEFAULT 0
+    )
+  `)
+
+  await client.execute(`
+    CREATE TABLE IF NOT EXISTS calendar_review (
+      task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+      binding_id TEXT NOT NULL, destination TEXT NOT NULL,
+      generation INTEGER NOT NULL, revision TEXT NOT NULL, state TEXT NOT NULL,
+      PRIMARY KEY(task_id, binding_id, destination)
+    )
+  `)
+
+  await client.execute(`
     CREATE TABLE IF NOT EXISTS calendar_reminder_deliveries (
       request_id TEXT PRIMARY KEY, task_id TEXT NOT NULL, entity_id TEXT NOT NULL,
       due_ms INTEGER NOT NULL, payload TEXT NOT NULL, created_at INTEGER NOT NULL,
@@ -826,7 +842,7 @@ export function findTasksByExternalSyncIds(lookup: ExternalSyncLookup, context: 
 }
 
 export function commitSyncMutationChunks(mutations: SyncTaskMutation[], context: IntegrationScope,
-  options?: { chunkSize?: number | undefined, signal?: AbortSignal | undefined },
+  options?: { chunkSize?: number | undefined, signal?: AbortSignal | undefined, review?: { path: string, revision: string } },
 ): Promise<SyncChunkCommitResult> {
   return new TaskRepository(getClient(), context.scope).commitSyncMutationChunks(mutations, context, options)
 }

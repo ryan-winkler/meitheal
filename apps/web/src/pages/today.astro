@@ -38,6 +38,7 @@ import { taskSurface } from "../lib/task-surface"
 import { taskDetailPath } from "../lib/task-page-url"
 import { effectiveTaskScheduledDate } from "@meitheal/domain-tasks"
 import { scopePermits } from "@domains/tasks/board-scope"
+import { canReadBoardAggregate } from "@domains/tasks"
 import { mapEntityEmojiToTabler } from "@lib/tabler-svg"
 import { getPersistenceClient } from "@domains/tasks/persistence/store"
 import { TemplateRepository } from "@domains/tasks/persistence/template-repository"
@@ -216,6 +217,8 @@ const planning = {
   locale: language,
 } as const
 const completionPercent = todayCompletionPercent(completedTodayCount, remainingCount)
+const showRightNow = !tasksUnavailable && !Astro.locals.agentToken &&
+  await canReadBoardAggregate(getPersistenceClient(), workScope).catch(() => false)
 ---
 
 <Layout title="Meitheal — Today" workNavigation={{ scope: workScope, placement: pagePlacement,
@@ -312,6 +315,19 @@ const completionPercent = todayCompletionPercent(completedTodayCount, remainingC
       </div>
 
       )}
+      {showRightNow && <details id="today-now" class="card">
+        <summary><Icon name="clock" size={16} /> Right now <span>Current and next events</span></summary>
+        <div class="today-now-options">
+          <label><input type="checkbox" data-show-details autocomplete="off" /> Show names and titles</label>
+          {verifiedIngressUser(Astro.locals)?.isAdmin &&
+            <label><input type="checkbox" data-show-presence autocomplete="off" disabled /> Show Home or Away</label>}
+          <a class="btn btn-secondary btn-sm" href={contextHref("/today/right-now")} data-astro-reload data-astro-prefetch="false">
+            <Icon name="calendar" size={15} /> Discreet wall display
+          </a>
+        </div>
+        <p role="status" data-now-status></p>
+        <ul data-now-list></ul>
+      </details>}
       {canCreate && <div class="card today-shell__capture-card">
         <form id="quick-add-form" class="quick-add-form">
           <label class="sr-only" for="quick-add-input">{t("quick_help.today", language)}</label>
@@ -774,6 +790,52 @@ const completionPercent = todayCompletionPercent(completedTodayCount, remainingC
 </Layout>
 
 <style is:inline>
+  #today-now {
+    padding: 0 16px;
+    margin-bottom: 16px;
+    display: block;
+  }
+  #today-now summary, .today-now-options, .today-now-options label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  #today-now summary {
+    cursor: pointer;
+    min-height: 44px;
+    font-weight: 600;
+  }
+  #today-now summary::after {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border: solid currentColor;
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg);
+    margin-inline-start: auto;
+  }
+  #today-now[open] summary::after { transform: rotate(-135deg); }
+  #today-now summary span, #today-now [data-now-status] { font-size: .85rem; font-weight: 400; }
+  .today-now-options { gap: 8px 20px; font-size: .875rem; margin-block: 4px 12px; }
+  .today-now-options input { accent-color: var(--accent); }
+  .today-now-options label { min-height: 36px; }
+  .today-now-options a { margin-inline-start: auto; }
+  #today-now ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+    gap: 12px;
+    list-style: none;
+    padding: 0;
+    margin-bottom: 12px;
+    font-size: .9rem;
+  }
+  #today-now li {
+    padding-left: 12px;
+    border-left: 3px solid var(--accent);
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+  }
   /* Shared section and flow styles are in _page-shell.css. */
   #page-shell {
     gap: 1.5rem;

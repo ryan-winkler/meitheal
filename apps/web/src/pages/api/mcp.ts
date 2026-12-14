@@ -93,6 +93,7 @@ const EXCLUDED_OPS = new Set([
   "useLabelCleanup",
   "updateLabel", "deleteLabel", // Shared vocabulary requires a current administrator, never an agent token
   "taskInactivity",
+  "previewTaskRepeat", "changeTaskRepeat", "saveCalendarPlanner", "readCalendarNow", "reviewCalendarLink",
   "readCalendarAgenda", "checkTaskWorkBlock",
   "getHACalendars", "getHAEvents", "getCalendarSyncStatus", // Live calendars require a human Board session
   "mcpEndpoint",       // Self-reference
