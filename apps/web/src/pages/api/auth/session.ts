@@ -11,8 +11,9 @@ import { standaloneOrigin } from "../../../../scripts/installation-mode.mjs"
 
 const failures = new Map<string, { count: number, until: number }>()
 const invalidCredentials = "Check your handle and password."
+const invalidHandle = "Use 3–32 letters, numbers or internal hyphens."
 const messages = new Map(Object.entries({
-  invalid_handle: "Use 3–32 letters, numbers or internal hyphens.",
+  invalid_handle: invalidHandle,
   invalid_display_name: "Enter a display name.",
   invalid_password: "Use a password of 15 to 256 characters.",
   invalid_code: "Check your handle and code, or request a new code.",
@@ -103,7 +104,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
   }
   const expected = handle.trim().toLowerCase().replace(/^@/, "")
   if (!account && (action === "ha" || action === "oidc") && handle.trim() && !expected) {
-    return browserProblem(400, messages.get("invalid_handle")!)
+    return browserProblem(400, invalidHandle)
   }
   if (!account && action === "ha" && validDuration(duration)) {
     return await beginHomeAssistant({ action, duration, expected }) ?? unavailable()

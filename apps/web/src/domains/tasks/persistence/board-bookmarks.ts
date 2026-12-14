@@ -22,12 +22,14 @@ export async function boardBookmarkId(db: Reader, value: string): Promise<string
       UNION SELECT board_id AS id FROM board_key_history WHERE prefix = ? LIMIT 2`,
     args: [value, key, key],
   })
-  return rows.length === 1 ? String(rows[0]!.id) : null
+  const row = rows[0]
+  return rows.length === 1 && typeof row?.id === "string" ? row.id : null
 }
 
 /** Include old claims even after deletion. A missing target must never fall through to a namesake. */
 export async function ticketBookmark(db: Reader, raw: string, key: string) {
   const [prefix, number] = key.split("-")
+  if (!prefix || !number) return null
   const { rows } = await db.execute({
     sql: `WITH candidates(task_id, board_id) AS (
         SELECT t.id, COALESCE(t.task_board_id, legacy.id) FROM tasks t
@@ -42,7 +44,7 @@ export async function ticketBookmark(db: Reader, raw: string, key: string) {
         FROM candidates c LEFT JOIN task_boards b ON b.id = c.board_id
         LEFT JOIN tasks t ON t.id = c.task_id AND (t.task_board_id = b.id OR
           (t.task_board_id IS NULL AND b.storage_encoding = 'legacy_null_v1')) LIMIT 2`,
-    args: [raw, key, prefix!, Number(number), key],
+    args: [raw, key, prefix, Number(number), key],
   })
   const row = rows[0]
   return rows.length === 1 && typeof row?.id === "string" && typeof row.board_id === "string"

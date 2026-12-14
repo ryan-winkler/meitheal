@@ -81,6 +81,12 @@ Choose a Board, then drag cards on **Kanban**, filter and sort in **Table**, che
   <sub><b>One list, every view</b>: drag a card on Kanban, then switch straight to Table, Calendar, and Timeline</sub>
 </p>
 
+### A week by person
+
+Open **Tasks → Calendar → Household** and choose **People**. Use **Also for** to share a school run without making another task. Switch to **Agenda** for a single list on your phone.
+
+![A household week with shared plans and separate columns for Aoife, Finn and Sam](docs/screenshots/household-calendar.png)
+
 ### Planning modes
 
 When the backlog grows, switch into structured planning without leaving Home Assistant: sort urgency and importance in the **Eisenhower Matrix**, process incoming work in **Triage**, rank impact with **RICE**, or expand any task into distraction-free **Focus Mode**.

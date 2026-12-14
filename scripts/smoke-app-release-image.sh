@@ -60,7 +60,7 @@ container="$("$engine" run --detach --pull=never --platform "$platform" --networ
   curl -fsS http://127.0.0.1:3000/today > /dev/null
   # Exercise the packaged Settings reader from the same directory as the App.
   curl -fsS http://127.0.0.1:3000/settings > /tmp/settings.html
-  grep -Fq "about-release__ver" /tmp/settings.html
+  grep -Fq "class=\"about-release__ver\"" /tmp/settings.html
   if [[ "$EXPECTED_VERSION" == 0.0.* ]]; then
     grep -Fq "v${EXPECTED_VERSION}</span>" /tmp/settings.html
   fi

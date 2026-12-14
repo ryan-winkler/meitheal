@@ -45,6 +45,8 @@ Meitheal stores tasks locally on your Home Assistant machine. You choose which B
 
 ## Screenshots
 
+![Example week with shared plans and a column for each person](https://raw.githubusercontent.com/ryan-winkler/meitheal/v0.0.6/docs/screenshots/household-calendar.png)
+
 | Today | Kanban |
 |---|---|
 | ![The Today view with due tasks and routines](https://raw.githubusercontent.com/ryan-winkler/meitheal/dev/docs/screenshots/today.png) | ![A Kanban board with household tasks](https://raw.githubusercontent.com/ryan-winkler/meitheal/dev/docs/screenshots/kanban.png) |
