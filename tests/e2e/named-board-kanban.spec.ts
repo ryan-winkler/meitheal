@@ -263,7 +263,8 @@ test("named Boards use the common Kanban with paged capture, version conflicts, 
     await expect(viewerTitle).toHaveValue("Newer server title")
     await expect(viewerTitle).not.toBeEditable()
     // The extracted Astro component must preserve a failed refresh's HTTP status.
-    const db = new DatabaseSync(join(work, "pins.db"))
+    // Let the live fixture finish any in-flight write before injecting the invalid lane.
+    const db = new DatabaseSync(join(work, "pins.db"), { timeout: 5_000 })
     try {
       db.prepare("UPDATE kanban_lanes SET includes = 'invalid-json' WHERE board_id = 'household' AND key = 'pending'").run()
       const failedRefresh = await owner.request.get(app + "/tasks?view=table&lane=lane-pending&tableRefresh=fixture-failure")
