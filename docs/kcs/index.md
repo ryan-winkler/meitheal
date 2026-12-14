@@ -8,6 +8,7 @@
 - [Rank work with RICE](planning-rice.md) - Compare estimates and prioritize work.
 - [Triage Household Tasks](triage-workflow.md) - Review the Backlog and decide what to start.
 - [Calendar Shell Guide](calendar-shell-guide.md) - Understand the calendar and virtualized timeline views and their controls.
+- [Plan the household calendar](household-calendar.md) - View schedules by person, manage local assignments and print a filtered week or month.
 - [Habits Shell Guide](habits-shell-guide.md) - Understand the habit view and cadence controls.
 - [Search Hub Guide](search-hub-guide.md) - Find work, views, and settings.
 - [PWA & Offline-First Guide](pwa-offline-guide.md) - Install the web app and understand offline behavior.
