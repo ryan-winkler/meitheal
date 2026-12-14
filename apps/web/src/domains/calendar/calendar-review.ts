@@ -198,7 +198,9 @@ export async function reviewCalendar(scope: BoardScope, input: Request) {
     const rule = binding.integration === "caldav" && task.task_kind === "calendar_event" ? linkedRule(task.recurrence_rule) : undefined
     if (link && (link.rule !== rule || (task.task_kind === "calendar_event" && task.recurrence_rule && !rule)))
       return disconnectedOnly("The repeat pattern changed. Check the original calendar.")
-    if (binding.integration === "caldav" && (local.start.includes(".") || local.end.includes(".")))
+    const supported = (item: Appointment) => binding.integration !== "caldav" ||
+      (!item.start.includes(".") && !item.end.includes("."))
+    if (!link && !supported(local))
       return disconnectedOnly("Choose whole seconds for CalDAV dates before sharing.")
     const dispatch = async (reference: string, write: () => Promise<void>) => {
       try { await write() }
@@ -264,12 +266,14 @@ export async function reviewCalendar(scope: BoardScope, input: Request) {
     if (remote.remove) actions.push("delete")
     const sync = !equal(changes.local, changes.remote) || !equal(changes.local, changes.base) || link.pending
     if (sync) {
-      if (remote.update || equal(pull, changes.remote)) actions.push("pull")
-      if (remote.update) actions.push("push")
-      if (!changes.conflicts.length && (remote.update || equal(changes.merged, changes.remote))) actions.unshift("merge")
+      const canApply = (item: Appointment) => equal(item, changes.remote) || (remote.update && supported(item))
+      if (canApply(pull)) actions.push("pull")
+      if (remote.update && supported(push)) actions.push("push")
+      if (!changes.conflicts.length && canApply(changes.merged)) actions.unshift("merge")
     }
     if (!act) return { version: key, detachVersion: version("disconnect"), ...changes, actions, rule: link.rule, proposed: link.proposed, message: link.pending
       ? pendingMessage() + "Compare both copies before continuing."
+      : !supported(local) ? "Choose whole seconds before sending these dates to CalDAV."
       : sync ? "Review the changes to the saved appointment." : "These dates and titles agree." }
     requireCurrent(actions.includes(act) && await current())
     if (act === "delete") {
@@ -283,7 +287,7 @@ export async function reviewCalendar(scope: BoardScope, input: Request) {
     let providerVersion = remote.version
     const fields = taskFields(value, task)
     if (!equal(value, changes.remote)) {
-      requireCurrent(remote.update)
+      requireCurrent(remote.update && supported(value))
       await save({ ...link, proposed: value, pending: "update" })
       await dispatch(link.reference, () => remote.update!(value))
       const confirmed = await destination.read({ ...link, proposed: value }, local)

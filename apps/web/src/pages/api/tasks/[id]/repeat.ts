@@ -10,9 +10,10 @@ const repeat: APIRoute = withBoardScope({ resource: "task", action: "edit" }, as
   if (locals.agentToken || !scopePermits(scope, { resource: "task", action: "read" })) {
     return apiError("Open the task with an account that can read and edit it.", 403)
   }
+  if (!params.id) return apiError("This task is unavailable.", 404)
   await ensureSchema()
   const repo = new TaskRepository(getPersistenceClient(), scope)
-  const task = await repo.resolveTaskId(params.id!, "edit")
+  const task = await repo.resolveTaskId(params.id, "edit")
   if (!task) return apiError("This task is unavailable.", 404)
   if (request.method === "GET") {
     const preview = await repo.previewRepeat(task.id)
@@ -21,10 +22,11 @@ const repeat: APIRoute = withBoardScope({ resource: "task", action: "edit" }, as
 
   const bytes = await readWithinLimit(request.body, 1024, request.signal)
   if (!bytes) return apiError("The repeat request is too large.", 413)
-  let body: Record<string, unknown>
+  let body: unknown
   try { body = JSON.parse(bytes.toString("utf8")) } catch { return apiError("Choose a date to skip or restore.", 400) }
-  const { action, day, version } = body ?? {}
-  if (!body || Object.keys(body).length !== 3 || (action !== "skip" && action !== "undo") ||
+  if (!body || typeof body !== "object" || Array.isArray(body)) return apiError("Choose a date to skip or restore.", 400)
+  const { action, day, version } = body as Record<string, unknown>
+  if (Object.keys(body).length !== 3 || (action !== "skip" && action !== "undo") ||
     typeof day !== "string" || !parseCalendarDay(day) || typeof version !== "number" || !Number.isSafeInteger(version) || version < 0) {
     return apiError("Choose a scheduled day and use the current task version.", 400)
   }

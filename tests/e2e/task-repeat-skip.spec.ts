@@ -50,6 +50,8 @@ test("weekly exception consumes one slot across a clock change, with no extra co
   expect(dates).toEqual(["2031-03-26", "2031-04-02"])
   expect(finite).toBe(true)
   const change = { version, day: dates[0], action: "skip" }
+  expect((await repeat([change])).status).toBe(400)
+  expect((await repeat("skip")).status).toBe(400)
   expect((await repeat({ ...change, day: "2031-03-27" })).status).toBe(409)
   expect((await repeat({ ...change, board_id: "household" })).status).toBe(400)
   const results = await Promise.all([repeat(change), repeat(change)])
