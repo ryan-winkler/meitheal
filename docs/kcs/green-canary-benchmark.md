@@ -36,6 +36,8 @@ Scoped queries reuse a bounded 128-entry LRU `readModelPrefixes` cache. `TaskRep
 
 ## Fixed workload and helper
 
+Launch only the disposable probe with `--entrypoint /run-local.sh --env MEITHEAL_MODE=local`. Leave the installed App under Supervisor control. Without a Supervisor credential the App launcher exposes only degraded health.
+
 The workload seeds exactly 2,000 synthetic tasks. Before sampling the timed routes, the driver obtains a current local operator session from the Board directory and uses it for Create and Complete on the fixture Board. The session proof stays inside the driver. The 105 ordered cycles cover Today, List, Search, Open, Create, Complete and Readback. They produce 735 measured responses and 105 sleeps of 2.5 seconds. `curl` waits for each complete response body, and the driver checks the task ID and completion state against the response file in `/dev/shm`.
 
 The two public scripts are pinned byte-for-byte:

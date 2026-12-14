@@ -7,6 +7,7 @@ import { readWorkspacePreferences } from "./workspace-preferences"
 const ordinaryPages = new Set(["/", "/today", "/upcoming", "/tasks"])
 
 export function openWorkspaceQuickAdd(trigger: HTMLElement | undefined, openTaskForm: () => void): boolean {
+  if (document.querySelector('meta[name="meitheal-task-create"][content="false"]')) return true
   const path = stripIngressPrefix(location.pathname).replace(/\/$/, "") || "/"
   if ((!ordinaryPages.has(path) && !/^\/boards\/[^/]+$/.test(path)) || readWorkspacePreferences().capture !== "quick") return false
   const context = currentTaskApiContext()

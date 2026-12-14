@@ -26,7 +26,7 @@ function rememberDismissal(date: string): void {
 export function setupEveningReview(
   container: HTMLElement,
   lm: ListenerManager,
-): void {
+) {
   container.querySelector(".evening-review-banner")?.remove()
   const now = new Date()
   const currentHour = now.getHours()
@@ -38,9 +38,10 @@ export function setupEveningReview(
     if (localStorage.getItem(EVENING_REVIEW_KEY) === todayStr) return
   } catch { /* Continue the review when storage is unavailable. */ }
 
-  // Count incomplete tasks
-  const incompleteTasks = container.querySelectorAll(".tli:not(.tli--done)")
-  if (incompleteTasks.length === 0) return
+  const stats = container.querySelector("#daily-stats-container")
+  if (!stats) return
+  // Replay can replace rows or supply the first task after the page opens.
+  const openIds = () => new Set(Array.from(container.querySelectorAll<HTMLElement>(".tli[data-id]:not(.tli--done)"), row => row.dataset.id!))
 
   const banner = document.createElement("div")
   banner.className = "evening-review-banner"
@@ -60,7 +61,6 @@ export function setupEveningReview(
   strong.textContent = "Evening Review"
   const subDiv = document.createElement("div")
   subDiv.style.cssText = "font-size: 12px; color: var(--text-muted); margin-top: 2px;"
-  subDiv.textContent = `${incompleteTasks.length} task${incompleteTasks.length === 1 ? "" : "s"} still open. Snooze them until tomorrow if needed.`
   bodyDiv.append(strong, subDiv)
 
   const snoozeBtn = document.createElement("button")
@@ -80,32 +80,40 @@ export function setupEveningReview(
 
   banner.replaceChildren(iconSpan, bodyDiv, snoozeBtn, dismissBtn)
 
-  const statsContainer = container.querySelector("#daily-stats-container")
-  if (statsContainer) {
-    statsContainer.after(banner)
+  let dismissed = false
+  const refresh = () => {
+    if (dismissed) return
+    const count = openIds().size
+    if (!count) return banner.remove()
+    subDiv.textContent = `${count} task${count === 1 ? "" : "s"} still open. Snooze them until tomorrow if needed.`
+    if (!banner.isConnected) stats.after(banner)
   }
+  refresh()
 
-  lm.on(banner.querySelector(".evening-dismiss")!, "click", () => {
+  const dismiss = () => {
+    dismissed = true
     rememberDismissal(todayStr)
     banner.remove()
-  })
+  }
+  lm.on(dismissBtn, "click", dismiss)
 
-  lm.on(banner.querySelector(".evening-snooze-all")!, "click", async () => {
+  lm.on(snoozeBtn, "click", async () => {
+    const ids = [...openIds()]
+    if (!ids.length) return refresh()
+    snoozeBtn.disabled = true
     const tomorrow = new Date()
     tomorrow.setDate(tomorrow.getDate() + 1)
     const dateStr = localDateKey(tomorrow)
 
-    const ids = Array.from(incompleteTasks).map(el =>
-      (el as HTMLElement).dataset.id
-    ).filter(Boolean) as string[]
-
     try {
       await Promise.all(ids.map(id => taskApi.updateTask(id, { due_date: dateStr })))
       showToast("common.task_snoozed")
-      rememberDismissal(todayStr)
-      setTimeout(() => document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", { detail: { action: "today-evening-reschedule" } })), 500)
+      dismiss()
+      lm.onTimeout(() => document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", { detail: { action: "today-evening-reschedule" } })), 500)
     } catch {
+      snoozeBtn.disabled = false
       showToast("common.failed", "error")
     }
   })
+  return refresh
 }

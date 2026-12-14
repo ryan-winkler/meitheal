@@ -514,7 +514,8 @@ function isExternal(href: string): boolean {
     const background = taskBackgroundUrl()
     const logical = new URL(background)
     logical.pathname = appPath(background.pathname)
-    const context = readBoardNavigationContext(logical)
+    const route = readBoardNavigationContext(logical)
+    const context = route ? { ...route, boardId: currentTaskApiContext()?.boardId ?? route.boardId } : undefined
     const scoped = context ? boardNavigationLinks(context) : undefined
     for (const link of document.querySelectorAll<HTMLAnchorElement>(".sidebar [data-page][data-board-nav-default]")) {
       const key = link.dataset.page

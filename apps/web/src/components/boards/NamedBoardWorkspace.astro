@@ -192,8 +192,8 @@ const boardCustomFields = policy ? await readBoardCustomFieldDefs(getPersistence
                 <div class="board-key-warning" role="note">
                   <Icon name="alert-triangle" size={16} sprite />
                   <div>
-                    <strong>Changing this key may break historical links.</strong>
-                    <p>Every ticket on this Board updates to the new prefix (for example <code>{view.board.ticketPrefix}-30</code>). Saved bookmarks, shared URLs, and external automations or webhooks referencing the old key may stop working. Search updates immediately.</p>
+                    <strong>Changing the Board key</strong>
+                    <p>Tickets keep their numbers. Existing Board and ticket links stay valid for people with access. The old key stays reserved for this Board. Update automations and webhooks to use the new key.</p>
                   </div>
                 </div>
                 <p role="status" aria-live="polite" data-board-feedback class="board-feedback"></p>
@@ -203,7 +203,7 @@ const boardCustomFields = policy ? await readBoardCustomFieldDefs(getPersistence
                 </div>
               </form>
 
-              <form data-board-form="sharing" class="board-form board-settings-card">
+              {!Astro.locals.localAccount && <form data-board-form="sharing" class="board-form board-settings-card">
                 <div class="board-settings-card__head">
                   <Icon name="users" size={16} sprite />
                   <h2>Visibility and sharing</h2>
@@ -227,7 +227,7 @@ const boardCustomFields = policy ? await readBoardCustomFieldDefs(getPersistence
                   <button type="submit" class="btn btn-secondary btn-sm">Save sharing</button>
                   <button type="button" class="btn btn-ghost btn-sm" data-board-form-refresh hidden>Refresh Board</button>
                 </div>
-              </form>
+              </form>}
 
               <form data-board-form="policy" class="board-form board-settings-card">
                 <div class="board-settings-card__head">
@@ -248,10 +248,11 @@ const boardCustomFields = policy ? await readBoardCustomFieldDefs(getPersistence
                   <Icon name="users" size={16} sprite />
                   <h2 id="board-people-settings">People with access</h2>
                 </div>
+                {Astro.locals.localAccount && <p class="board-note-plain">Only people you add can open this Board. Viewers can read tasks. Members can edit them. Owners can also manage access.</p>}
                 {view.members.length === 0 && <p class="board-note-plain">No individual member overrides added yet.</p>}
                 {view.members.map(member => (
                   <form data-board-form="member" class="board-form board-member">
-                    <h3>{user.roster.get(member.id) || "Inactive Home Assistant user"}</h3>
+                    <h3>{user.roster.get(member.id) || "Inactive account"}</h3>
                     <input type="hidden" name="memberId" value={member.id} />
                     <label>Role <select name="role">
                       <option value="viewer" selected={member.role === "viewer"}>Viewer</option>
@@ -352,7 +353,7 @@ const boardCustomFields = policy ? await readBoardCustomFieldDefs(getPersistence
                 )}
               </section>
 
-              <section class="board-settings-card" aria-labelledby="board-intake-settings">
+              {!Astro.locals.localAccount && <section class="board-settings-card" aria-labelledby="board-intake-settings">
                 <div class="board-settings-card__head">
                   <Icon name="inbox" size={16} sprite />
                   <h2 id="board-intake-settings">Send-only access</h2>
@@ -387,7 +388,7 @@ const boardCustomFields = policy ? await readBoardCustomFieldDefs(getPersistence
                   <p role="status" data-board-feedback class="board-feedback"></p>
                   <button type="submit" class="btn btn-secondary btn-sm">Create destination</button>
                 </form>
-              </section>
+              </section>}
 
               <BoardIntegrationDestinations scope={workScope} session={boardSessionProof(user.actor.id)} people={view.members.map(member => ({ id: member.id, name: user.roster.get(member.id) ?? "Inactive user" }))} />
 

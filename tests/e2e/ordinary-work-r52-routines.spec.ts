@@ -127,6 +127,86 @@ for (const encoding of ["legacy", "scoped"] as const) {
       expect((await repo.findAll({})).tasks).toHaveLength(4)
     })
   })
+  test(`counted tasks keep the remaining occurrences on the same Board and Area: ${encoding}`, async () => {
+    const db = getPersistenceClient()
+    const owner = fixturePrincipal()
+    const scope = await currentBoardScope(db, await board(encoding, owner), owner)
+    const repo = new TaskRepository(db, scope)
+    const area = crypto.randomUUID()
+    await new HierarchyRepository(db, scope).createArea({ id: area, name: "Study" })
+    const rule = "FREQ=WEEKLY;BYDAY=MO,WE;BYHOUR=8;BYMINUTE=15;COUNT="
+    const first = await add(repo, {
+      title: "Check library returns", due_date: "2031-02-17", area_id: area, recurrence_rule: rule + "3",
+    })
+    let current = first.id
+    for (const [dueDate, remaining] of [["2031-02-19T08:15", 2], ["2031-02-24T08:15", 1]] as const) {
+      const completed = await repo.updateTask(current, { status: "complete" })
+      expect(completed).toMatchObject({ ok: true, successor: { dueDate, rule: rule + remaining } })
+      if (!completed.ok || !completed.successor) throw new Error("Missing next task")
+      current = completed.successor.id
+      expect(await repo.findById(current)).toMatchObject({
+        due_date: dueDate, area_id: area, recurrence_rule: rule + remaining, status: "pending",
+      })
+    }
+    const last = await repo.updateTask(current, { status: "complete" })
+    expect(last).toMatchObject({ ok: true, task: { status: "complete" } })
+    expect(last).not.toHaveProperty("successor")
+    expect((await repo.findAll({})).tasks).toHaveLength(3)
+    expect((await repo.findById(first.id))?.recurrence_rule).toBe(rule + "3")
+  })
+  test(`rolling repeats use the household day and scheduled repeats keep their written day: ${encoding}`, async () => {
+    mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-14T01:00:00Z") })
+    const db = getPersistenceClient(), owner = fixturePrincipal()
+    const repo = new TaskRepository(db, await currentBoardScope(db, await board(encoding, owner), owner))
+    await db.execute({ sql: "INSERT OR REPLACE INTO settings(key,value,updated_at) VALUES ('timezone',?,1)", args: [JSON.stringify("America/New_York")] })
+    for (const [anchor, due, next] of [
+      ["completion_date", "2026-12-10", "2026-12-14"],
+      ["due_date", null, "2026-12-14"],
+      ["due_date", "2026-12-10", "2026-12-11"],
+    ] as const) {
+      const first = await add(repo, {
+        title: "Read a chapter", recurrence_rule: "FREQ=DAILY", recurrence_anchor: anchor, due_date: due,
+      })
+      expect(await repo.updateTask(first.id, { status: "complete" })).toMatchObject({ ok: true, successor: { dueDate: next } })
+    }
+  })
+  test(`the writer and preview skip the same intermediate household day: ${encoding}`, async () => {
+    mock.timers.enable({ apis: ["Date"], now: new Date("2026-03-07T01:00:00Z") })
+    const db = getPersistenceClient(), owner = fixturePrincipal(), boardId = await board(encoding, owner)
+    const at = async (instant: string) => {
+      mock.timers.setTime(Date.parse(instant))
+      const owner = fixturePrincipal()
+      const scope = await currentBoardScope(db, boardId, owner)
+      return { repo: new TemplateRepository(db, scope), scope, owner }
+    }
+    const repo = new TemplateRepository(db, await currentBoardScope(db, boardId, owner))
+    const id = crypto.randomUUID()
+    const timezone = "America/New_York"
+    await repo.create({ id, name: "Study", templateJson: '{"title":"Study"}', icon: "check", position: 0,
+      isRoutine: true, cadence: "FREQ=DAILY;INTERVAL=2;COUNT=2" })
+    const first = await repo.completeRoutine(id, "2026-03-06", timezone)
+    expect(await repo.calendarPreview("2026-03-06", {}, timezone)).toMatchObject([{ nextDue: "2026-03-08" }])
+    const skipped = await at("2026-03-08T01:00:00Z")
+    expect(await skipped.repo.ensureDueRoutineTasks(timezone)).toBe(0)
+    expect(await skipped.repo.instantiateRoutineTask(id, timezone)).toMatchObject({ taskId: first.taskId, alreadyExisted: true })
+    expect(await skipped.repo.calendarPreview("2026-03-07", {}, timezone)).toMatchObject([{
+      period: "2026-03-06", nextDue: "2026-03-08", checkIn: "complete",
+    }])
+    expect(await new NamedBoardTaskRepository(db, skipped.scope).routineLibrary(skipped.owner, undefined, timezone))
+      .toMatchObject([{ complete: true, period: "2026-03-06" }])
+    const next = await at("2026-03-09T01:00:00Z")
+    expect(await next.repo.ensureDueRoutineTasks(timezone)).toBe(1)
+    expect(await next.repo.calendarPreview("2026-03-08", {}, timezone)).toMatchObject([{ period: "2026-03-08", nextDue: "2026-03-08" }])
+    expect(await next.repo.completeRoutine(id, "2026-03-08", timezone)).toMatchObject({ completed: true, alreadyExisted: true })
+    const ended = await at("2026-03-11T01:00:00Z")
+    expect(await ended.repo.ensureDueRoutineTasks(timezone)).toBe(0)
+    expect(await ended.repo.calendarPreview("2026-03-10", {}, timezone)).toEqual([])
+    expect(await new NamedBoardTaskRepository(db, ended.scope).routineLibrary(ended.owner, undefined, timezone))
+      .toMatchObject([{ canComplete: false }])
+    await expect(ended.repo.completeRoutine(id, undefined, timezone)).rejects.toMatchObject({ errorCode: "unavailable" })
+    await ended.repo.update(id, { cadence: "FREQ=DAILY;UNTIL=20260309" })
+    await expect(ended.repo.instantiateRoutineTask(id, timezone)).rejects.toMatchObject({ errorCode: "unavailable" })
+  })
   test(`Routine check-in preserves child completion denial and Project lifecycle eligibility: ${encoding}`, async () => {
     const db = getPersistenceClient(), owner = fixturePrincipal(), boardId = await board(encoding, owner), boards = new NamedBoardRepository(db)
     expect(await boards.updateMember(owner, boardId, "child", { role: "member", denyCompletion: true, denyDeletion: true }, ["child"])).toMatchObject({ result: "saved" })

@@ -36,6 +36,8 @@ import { splitSqlStatements } from "./split-sql-statements.mjs"
 import { applyOrdinaryBoardMigration, readOrdinaryBoardMigrationState, ORDINARY_BOARD_MIGRATION } from "../drizzle/migrations/0016_ordinary_boards.mjs"
 import { applyCustomBoardKeysMigration, readCustomBoardKeysMigrationState, CUSTOM_BOARD_KEYS_MIGRATION } from "../drizzle/migrations/0017_custom_board_keys.mjs"
 import { applyTaskExperienceMigration, readTaskExperienceMigrationState, TASK_EXPERIENCE_MIGRATION } from "../drizzle/migrations/0018_task_experience.mjs"
+import { applyBoardBookmarksMigration, readBoardBookmarksMigrationState, BOARD_BOOKMARKS_MIGRATION } from "../drizzle/migrations/0019_board_bookmarks.mjs"
+import { applyLocalAccountsMigration, readLocalAccountsMigrationState, LOCAL_ACCOUNTS_MIGRATION } from "../drizzle/migrations/0020_local_accounts.mjs"
 import { admitStartupBoardTransition } from "./board-grant-journal.mjs"
 
 /** @typedef {import("@libsql/client").Transaction} Transaction */
@@ -119,6 +121,8 @@ export async function validateStartupTaskSchema(tx, { allowPending = false } = {
   const ordinaryReady = await readOrdinaryBoardMigrationState(tx)
   const customKeysReady = ordinaryReady ? await readCustomBoardKeysMigrationState(tx) : false
   const taskExperienceReady = customKeysReady ? await readTaskExperienceMigrationState(tx) : false
+  const bookmarksReady = taskExperienceReady ? await readBoardBookmarksMigrationState(tx) : false
+  const accountsReady = bookmarksReady ? await readLocalAccountsMigrationState(tx) : false
   if (!allowPending) {
     const pending = [
       !personalReady && PERSONAL_PILLAR_MIGRATION,
@@ -130,9 +134,12 @@ export async function validateStartupTaskSchema(tx, { allowPending = false } = {
       !ordinaryReady && ORDINARY_BOARD_MIGRATION,
       !customKeysReady && CUSTOM_BOARD_KEYS_MIGRATION,
       !taskExperienceReady && TASK_EXPERIENCE_MIGRATION,
+      !bookmarksReady && BOARD_BOOKMARKS_MIGRATION,
+      !accountsReady && LOCAL_ACCOUNTS_MIGRATION,
     ].filter(Boolean)
     if (pending.length) throw new Error(`Pending migrations: ${pending.join(", ")}`)
   }
+  return { ordinaryReady }
 }
 
 /**
@@ -207,6 +214,8 @@ export async function applyStartupBoardSchema(client, tx, prepareRuntime, { oper
   if (await readOrdinaryBoardMigrationState(tx)) {
     if (await applyCustomBoardKeysMigration(tx)) applied.push(CUSTOM_BOARD_KEYS_MIGRATION)
     if (await applyTaskExperienceMigration(tx)) applied.push(TASK_EXPERIENCE_MIGRATION)
+    if (await applyBoardBookmarksMigration(tx)) applied.push(BOARD_BOOKMARKS_MIGRATION)
+    if (await applyLocalAccountsMigration(tx)) applied.push(LOCAL_ACCOUNTS_MIGRATION)
     // Do not acquire a nested writer while this startup writer is held.
     const { boardGrantStillCurrent, databaseRevision, getBoardGrantPath, publishCommittedMarker } = await import("./board-grant-journal.mjs")
     const revision = await databaseRevision(tx)
@@ -232,5 +241,9 @@ export async function applyStartupBoardSchema(client, tx, prepareRuntime, { oper
   applied.push(ORDINARY_BOARD_MIGRATION)
   if (await applyCustomBoardKeysMigration(tx)) applied.push(CUSTOM_BOARD_KEYS_MIGRATION)
   if (await applyTaskExperienceMigration(tx)) applied.push(TASK_EXPERIENCE_MIGRATION)
+  if (await applyBoardBookmarksMigration(tx)) applied.push(BOARD_BOOKMARKS_MIGRATION)
+  // The stopped continuity helper has no live launch authority. Leave 0020
+  // and its installation binding for the same writer on the next launch.
+  if (!operatorAdmission && await applyLocalAccountsMigration(tx)) applied.push(LOCAL_ACCOUNTS_MIGRATION)
   return { applied, state: "ready", pending: [], revision: transition.revision }
 }

@@ -165,7 +165,7 @@ import Icon from "../ui/Icon.astro"
       </div>
       <div class="fw-formula-vars" id="fw-formula-vars">
         <p class="fw-field-hint"><strong>Available field keys:</strong></p>
-        <!-- Populated by controller -->
+        <div id="fw-key-list" class="flex flex-wrap gap-1 mt-1"></div>
       </div>
     </div>
 
@@ -194,7 +194,17 @@ import Icon from "../ui/Icon.astro"
     <!-- Step 5: Preview -->
     <div class="fw-wizard-panel" data-panel="5" hidden>
       <div class="fw-preview-card" id="fw-preview-card">
-        <p class="text-muted" style="font-size: 12px; margin: 4px 0;">Loading preview…</p>
+        <div class="integration-action-row" style="margin-bottom: 10px;">
+          <strong id="fw-preview-name" style="font-size:16px;"></strong>
+          <span id="fw-preview-type" class="badge bg-secondary-lt"></span>
+          <span class="badge bg-azure-lt">custom</span>
+        </div>
+        <p id="fw-preview-description" class="settings-text-xs text-muted mb-2"></p>
+        <p id="fw-preview-formula" class="font-mono settings-text-xs mb-2"><strong>Formula:</strong> <span></span></p>
+        <strong class="settings-text-xs">Fields (<span id="fw-preview-count"></span>)</strong>
+        <div id="fw-preview-fields" class="mb-2"></div>
+        <strong class="settings-text-xs">Badges</strong>
+        <div id="fw-preview-badges" class="flex flex-wrap gap-1 mt-1"></div>
       </div>
       <details class="fw-yaml-preview">
         <summary>Show YAML</summary>

@@ -9,7 +9,9 @@
  */
 
 import type { ListenerManager } from "../managed-listeners"
-import { calendarEventDay, compareCalendarStarts, resolveTimezone, shiftCalendarDay } from "../date"
+import { resolveTimezone } from "../date"
+import { calendarContextCurrent, loadCalendarDay } from "../calendar-feed-client"
+import { currentTaskApiContext } from "../task-api"
 import { householdToday } from "../quick-add"
 
 export async function setupCalendarEvents(lm: ListenerManager): Promise<void> {
@@ -20,67 +22,25 @@ export async function setupCalendarEvents(lm: ListenerManager): Promise<void> {
 
   const timeZone = resolveTimezone(typeof window !== "undefined" ? window.mSettings?.timezone : undefined)
   const todayStr = householdToday()
-  const startParam = `${shiftCalendarDay(todayStr, -1)}T00:00:00Z`
-  const endParam = `${shiftCalendarDay(todayStr, 2)}T00:00:00Z`
 
+  const context = currentTaskApiContext()
+  const warn = (partial: boolean) => {
+    const message = document.createElement("p")
+    message.setAttribute("role", "status")
+    message.textContent = window.mI18n?.get(partial ? "today_calendar.partial" : "today_calendar.unavailable") ?? ""
+    list.prepend(message)
+  }
   try {
-    // Discover configured calendars for this board
-    const calRes = await fetch("/api/ha/calendars?configured=1", { signal: lm.signal })
-    if (!calRes.ok) return // HA not connected
-    const calData = await calRes.json() as {
-      entities?: string[]
-      calendars?: Array<{ entity_id: string; friendly_name?: string; name?: string }>
-    }
-    const sources: Array<{ entity_id: string; name: string }> = Array.isArray(calData.entities)
-      ? calData.entities.map(entity_id => ({
-          entity_id,
-          name: entity_id.replace(/^calendar\./, "").replace(/_/g, " "),
-        }))
-      : (calData.calendars ?? []).map(cal => ({
-          entity_id: cal.entity_id,
-          name: cal.friendly_name || cal.name || cal.entity_id,
-        }))
-    if (sources.length === 0) return
-
-    // Fetch events from configured calendars
-    interface CalEvent { summary: string; start: string; end: string; description?: string }
-    const allEvents: Array<CalEvent & { source: string }> = []
-
-    await Promise.all(sources.map(async (cal) => {
-      try {
-        const res = await fetch(
-          `/api/ha/events?entity_id=${encodeURIComponent(cal.entity_id)}&start=${encodeURIComponent(startParam)}&end=${encodeURIComponent(endParam)}`,
-          { signal: lm.signal },
-        )
-        if (!res.ok) return
-        const data = await res.json() as { events?: CalEvent[] }
-        if (Array.isArray(data.events)) {
-          for (const evt of data.events) {
-            if (!evt || typeof evt.start !== "string" || typeof evt.summary !== "string") continue
-            const startDay = calendarEventDay(evt.start, timeZone)
-            const endDay = typeof evt.end === "string" ? calendarEventDay(evt.end, timeZone, "exclusive-end") : startDay
-            if (startDay && endDay && startDay <= todayStr && endDay >= todayStr) {
-              allEvents.push({ ...evt, source: cal.name })
-            } else if (startDay === todayStr) {
-              allEvents.push({ ...evt, source: cal.name })
-            }
-          }
-        }
-      } catch { /* individual calendar fail OK */ }
-    }))
-
-    if (allEvents.length === 0) return
-
-    // Sort by start instant in household timezone
-    allEvents.sort((a, b) => compareCalendarStarts(a.start, b.start, timeZone))
+    const { events: allEvents, partial, available } = await loadCalendarDay(todayStr, timeZone, 100, lm.signal)
+    if (lm.signal.aborted || !calendarContextCurrent(context) || (!allEvents.length && !partial && available)) return
 
     // Render
-    countEl.textContent = `(${allEvents.length})`
+    countEl.textContent = available ? `(${allEvents.length})` : ""
     section.style.display = ""
     list.replaceChildren(
       ...allEvents.map(evt => {
         const startDate = new Date(evt.start)
-        const endDate = new Date(evt.end)
+        const endDate = new Date(evt.end ?? evt.start)
         const isAllDay = !evt.start.includes("T")
         const timeStr = isAllDay
           ? "All day"
@@ -100,13 +60,18 @@ export async function setupCalendarEvents(lm: ListenerManager): Promise<void> {
 
         const sourceDiv = document.createElement("div")
         sourceDiv.className = "calendar-event-card__source"
-        sourceDiv.textContent = evt.source
+        sourceDiv.textContent = evt.entity.replace(/^calendar\./, "").replace(/_/g, " ")
 
         card.append(timeDiv, titleDiv, sourceDiv)
         return card
       }),
     )
+    if (partial || !available) warn(available)
   } catch {
-    /* HA not available — fail silently */
+    if (lm.signal.aborted || !calendarContextCurrent(context)) return
+    list.replaceChildren()
+    countEl.textContent = ""
+    section.style.display = ""
+    warn(false)
   }
 }

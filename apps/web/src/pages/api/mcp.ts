@@ -27,6 +27,7 @@ import { readWithinLimit } from "@lib/bounded-body"
 import { dispatchTaskEvent } from "@lib/webhook-dispatcher"
 import { isClosedStatus, isDoneStatus } from "@lib/status-config"
 import type { ResolvedAgent } from "@lib/agent-token-guard"
+import webPackage from "../../../package.json" with { type: "json" }
 import precompiledMcpCatalog from "../../generated/mcp-tools.json" with { type: "json" }
 
 const mcpLogger = createLogger({
@@ -85,6 +86,7 @@ type CustomToolHandler = (
 
 /** Operations to exclude from MCP tools (internal/system endpoints) */
 const EXCLUDED_OPS = new Set([
+  "checkBrowserSession", "manageBrowserSession",
   "getAgentContext", "getWorkDestinations", "saveWorkDestination", // Credential bootstrap and human Board configuration
   "reviewTaskProposal", "acceptTaskProposal", // Human-only proposal decisions
   "createRule", "replaceRules", "updateRule", "deleteRule", "restoreRuleDefaults",
@@ -92,7 +94,9 @@ const EXCLUDED_OPS = new Set([
   "useLabelCleanup",
   "updateLabel", "deleteLabel", // Shared vocabulary requires a current administrator, never an agent token
   "taskInactivity",
-  "readCalendarAgenda",
+  "previewTaskRepeat", "changeTaskRepeat", "saveCalendarPlanner", "readCalendarNow", "reviewCalendarLink",
+  "readCalendarAgenda", "checkTaskWorkBlock",
+  "getHACalendars", "getHAEvents", "getCalendarSyncStatus", // Live calendars require a human Board session
   "mcpEndpoint",       // Self-reference
   "getA2AAgentCard", "sendA2AMessage", "getA2ATask", // Separate A2A protocol boundary
   "healthPing",        // HEAD-only liveness
@@ -762,7 +766,7 @@ export const POST: APIRoute = async context => {
     return new Response(null, { status: 202, headers: { "Cache-Control": "no-store" } })
   }
 
-  const serverInfo = { name: "meitheal", version: process.env.MEITHEAL_VERSION || "0.0.3" }
+  const serverInfo = { name: "meitheal", version: process.env.MEITHEAL_VERSION || webPackage.version }
   const result = (value: Record<string, unknown>) => mcpJson({
     jsonrpc: "2.0",
     id: reqId,
@@ -814,6 +818,8 @@ export const POST: APIRoute = async context => {
 
     // Execute tool
     if (method === "tools/call") {
+      // The internal tool request carries the bearer, but cannot preserve a Supervisor user.
+      if (locals.behindIngress) return rpcError(reqId, -32600, "Use the direct agent connection for tool calls.")
       const toolName = typeof params.name === "string" ? params.name : ""
       const args = params.arguments ?? {}
       if (!toolName || !isRecord(args)) return rpcError(reqId, -32602, "Expected a tool name and arguments object")

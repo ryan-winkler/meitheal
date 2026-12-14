@@ -6,6 +6,7 @@ import {
   loadFilterState,
   loadTableFilterState,
   saveTableFilterState,
+  saveFilterState,
   normalizeSavedFilter,
   readTableFilterParams,
   tableNeedsWorkflowColumns,
@@ -172,7 +173,8 @@ test("Table restores its Epic presentation without leaking it into shared view f
   let href = "http://localhost/tasks?view=table"
   const install = (name: string, value: unknown) => Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
   install("window", { __ingress_path: "" })
-  install("document", { dispatchEvent: () => true })
+  const dataset = { workAuthority: "alex-home", workPaused: "" }
+  install("document", { body: { dataset }, dispatchEvent: () => true })
   install("location", { get href() { return href } })
   install("history", { state: null, replaceState: (_state: unknown, _unused: string, url?: string | URL) => { if (url) href = String(url) } })
   install("localStorage", {
@@ -204,12 +206,29 @@ test("Table restores its Epic presentation without leaking it into shared view f
     saveTableFilterState({ groupBy: "status" })
     href = "http://localhost/tasks?view=table"
     expect(loadTableFilterState()).toEqual({ groupBy: "status" })
-    values.set("meitheal-table-grouping", "{broken")
+    values.set("meitheal-table-grouping:alex-home", "{broken")
     expect(loadTableFilterState()).toEqual({ groupBy: "status" })
     saveTableFilterState({ groupBy: "epic" })
     clearFilterState()
     expect(loadTableFilterState()).toEqual({})
     expect(values.size).toBe(0)
+
+    values.set("meitheal-task-view-filters", JSON.stringify({ search: "legacy" }))
+    saveFilterState({ search: "private", labels: ["family"] })
+    href = "http://localhost/tasks"
+    for (const authority of ["sam-home", "alex-work", ""]) {
+      dataset.workAuthority = authority
+      expect(loadFilterState()).toEqual({})
+      saveTableFilterState({ search: "other", groupBy: "epic" })
+      clearFilterState()
+    }
+    dataset.workAuthority = "alex-home"
+    dataset.workPaused = "true"
+    expect(loadFilterState()).toEqual({})
+    clearFilterState()
+    dataset.workPaused = ""
+    expect(loadFilterState()).toEqual({ search: "private", labels: ["family"] })
+    expect(values.get("meitheal-task-view-filters")).toBe(JSON.stringify({ search: "legacy" }))
   } finally {
     for (const name of names) {
       const descriptor = previous.get(name)

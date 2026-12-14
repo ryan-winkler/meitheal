@@ -49,7 +49,9 @@ The URL hash updates as you move, so the current section can be reloaded or shar
 1. Go to `Capture`.
 2. Use the inline quick-add form for the fastest path.
    The Dashboard quick-add reads the same shorthand as Today: a date such as `tomorrow`, a priority such as `p1` or `!!`, `#labels`, `@assignees`, and `shopping:` or `errand:` lists. A Dashboard task gets no due date unless you type one. `Smart Task Parsing` in Settings controls both forms.
-3. Use the `New Task` button in the shell when you need the full modal.
+3. After the save, follow the link below the form to open Details. Press **Escape** to return to the link and keep the next draft. Open the link in a new tab to go directly to the Board ticket. The link stays available even if you hide Recent tasks. You can start typing the next task while the first one saves.
+4. If the save is uncertain, check the Board before submitting the draft again.
+5. Use the `New Task` button in the shell when you need the full modal.
 
 Both paths keep the dashboard context intact.
 
@@ -86,6 +88,12 @@ to load the current layout.
 3. Use SearchHub scopes if you want to narrow from `All` to tasks, views, settings, or actions.
 
 The dashboard shell does not have its own local search implementation. It always hands off to SearchHub.
+
+### Open a task from Promoted or Focus Queue
+
+Press **Tab** to reach a task, then **Enter** to open Details. You can also copy the link or open it in a new tab. The link keeps the selected Board.
+
+Press **Escape** to return to the same row, even if the task appears in both lists. This also works when you start from a bookmark to **Focus Queue**. If the task leaves the queue, focus moves to the person filter. If you remove a task from Promoted, focus moves to the next promoted task or the previous one at the end of the list. When the widget disappears, use the Dashboard switcher or the widget controls to continue.
 
 ### Focus on one person’s queue
 
@@ -147,7 +155,7 @@ not establish that an installed App has the same source or loaded assets.
 
 ## Overdue counts and due labels
 
-A failed Overdue read leaves the other available counts and links visible. Refresh to retry the unavailable count. Favorites can update while the Focus Queue keeps its last available rows during a failed refresh.
+A failed Overdue read leaves the other available counts and links visible. Refresh to retry the unavailable count. Promoted tasks can update while the Focus Queue keeps its last available rows during a failed refresh.
 
 A date-only due date is a calendar day in the timezone from Settings. A task
 due today is not overdue. It becomes overdue on the next calendar day. A due
@@ -158,6 +166,24 @@ tomorrow", "Overdue by 2 days") use the same rule.
 If the counter disagrees with Today, check the timezone in **Settings → Language & Time**.
 `e2e/launch-layout-regressions.spec.ts` covers the counter with tasks due
 yesterday, today and tomorrow.
+
+## Calendar events on Today
+
+Today counts events from the calendars that respond. If some sources fail, a
+message above the events warns that the list is incomplete. If all sources
+fail, Today shows a warning without a count. Refresh Today to try again. A
+successful read with no events leaves the section hidden.
+
+In **New Task**, open **More options** and set a due date to see the calendar
+choice when manual export is enabled. Clearing the date removes that choice.
+After changing a deadline that a reminder already covers, wait for the task
+to save and check the new reminder status. Reopen the ticket if the check fails.
+
+Before you select **Create event**, finish editing the location and retry any
+failed checklist save. An end date without a time includes that day, even if
+the start has a time. When you switch tickets, the custom repeat dialog closes
+and discards an unfinished rule. A rejected repeat change restores the saved
+rule. Reload the task if Meitheal reports a conflicting change.
 
 ## First visit appearance
 
@@ -208,6 +234,10 @@ to the docked inspector or centered dialog for the current window size. Use
 even after a saved status refreshes the card. To verify this with the keyboard, open a recent card with **Edit
 task**, change its status, then close Details and check that **Edit task** has
 focus again.
+
+When you scroll past the title, the toolbar shows the saved title beside the
+ticket key if there is room. Scroll back to the top to see the full title and
+the dates. On a narrow screen, check the key before marking a task done.
 
 When testing new themes, check that the ticket ID stays readable in the toolbar
 in both Light and Dark.

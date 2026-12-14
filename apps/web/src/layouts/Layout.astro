@@ -25,6 +25,8 @@ import "../styles/global.css";
 import Confetti from "../components/gamification/Confetti.astro";
 import PomodoroTimer from "../components/pomodoro/PomodoroTimer.astro";
 import { getFeatureFlags } from "../lib/feature-flags";
+import { browserSessionAttributes, browserStreamView } from "@domains/auth"
+import browserLifetime from "../lib/browser-lifetime.js?raw"
 import { ClientRouter } from "astro:transitions";
 import { alternateClientTranslationJson, clientTranslationJson, t } from "../i18n/translations";
 import type { Locale } from "../lib/locale";
@@ -86,7 +88,10 @@ const [featureFlags, aiAssistDisabled, calendarPushPolicy, hasActivePlugins] = a
 const calendarManualPushVisible = shouldShowManualCalendarPush(calendarPushPolicy);
 const organizationState = await readRequestOrganizationLabels(Astro)
 const organizationUser = verifiedIngressUser(Astro.locals)
-const workspaceScope = organizationUser
+const localAccount = Astro.locals.localAccount
+const workspaceScope = localAccount
+  ? createHash("sha256").update("meitheal-browser\0").update(localAccount.installationId).update("\0").update(localAccount.id).digest("hex")
+  : organizationUser
   ? createHash("sha256").update("meitheal-workspace\0").update(organizationUser.id).digest("hex")
   : !Astro.locals.behindIngress && !Astro.locals.agentToken ? "browser" : undefined
 const dashboardEntry = Astro.url.pathname === "/"
@@ -142,6 +147,7 @@ const {
 
 const workNavigation = Astro.props.workNavigation
 let boardContext = Astro.props.boardContext
+let layoutBoardKey: string | undefined
 let layoutAuthority: string | undefined
 let layoutTaskCreate: boolean | undefined
 let layoutTaskActions: ReturnType<typeof taskActionHints> | undefined
@@ -158,12 +164,13 @@ if (!privatePageShell) {
   if (result?.ok) {
     retainBoardResponseScope(Astro.request, result.scope)
     mobilePlacement = workNavigation?.placement ?? await readBoardPagePlacement(result.scope, Astro.url)
+    layoutBoardKey = scopeBoardAccess(result.scope).ticketPrefix
     layoutAuthority = boardScopeAuthorityKey(result.scope)
     layoutTaskCreate = scopePermits(result.scope, { resource: "task", action: "create" })
     layoutTaskActions = taskActionHints(result.scope)
     const installationId = await readCachedWorkInstallationId(getPersistenceClient())
     const actorKey = installationId
-      ? createHash("sha256").update(JSON.stringify(["offline-v1", installationId, result.scope.principal.kind, result.scope.principal.id])).digest("hex") : undefined
+      ? createHash("sha256").update(JSON.stringify(["offline-v1", installationId, result.scope.principal.kind, result.scope.principal.id, ...(localAccount ? ["standalone", process.env.MEITHEAL_ORIGIN] : [])])).digest("hex") : undefined
     boardContext = { boardId: result.scope.boardId, session: boardSessionProof(result.scope.principal.id),
       boardName: scopeBoardAccess(result.scope).name, ...(actorKey ? { actorKey } : {}),
     }
@@ -178,7 +185,7 @@ const mobileTaskHref = mobileLinks?.tasks ?? "/boards"
 const mobileCalendar = taskViewUrl(new URL(mobileTaskHref, Astro.url), "calendar", true)
 const mobileCalendarHref = mobileCalendar.pathname + mobileCalendar.search + mobileCalendar.hash
 
-const protectWorkMain = Astro.props.scopeGuard !== false && Boolean(boardContext && layoutAuthority) && /^\/(?:$|boards\/|tasks|today|upcoming|planning|progress|habits|areas|projects|task\/|deferred|inactivity|triage|eisenhower|review|activity|pinned|mention-inbox|gamification)/.test(Astro.url.pathname)
+const protectWorkMain = Astro.props.scopeGuard !== false && Boolean(boardContext && layoutAuthority) && /^\/(?:$|boards\/|new$|tasks|today|upcoming|planning|progress|habits|areas|projects|task\/|deferred|inactivity|triage|eisenhower|review|activity|pinned|mention-inbox|gamification)/.test(Astro.url.pathname)
 
 const availabilityMask = (
   ["organizer", "groups", "projects", "planning", "goals", "pillars", "principles", "routines", "achievements", "home_assistant_area"] as const
@@ -197,7 +204,7 @@ const [hasBoardPrincipal, haAreaRev, taskDetailLayoutRaw, sidebarProfile, namedS
     : Promise.resolve(false),
 ])
 const bottomChromeCacheKey = JSON.stringify([
-  "bottom-v2",
+  "bottom-v3",
   Astro.routePattern,
   privatePageShell,
   suppressHouseholdTaskModals,
@@ -216,6 +223,7 @@ const bottomChromeCacheKey = JSON.stringify([
 const urlNavCtx = readBoardNavigationContext(Astro.url)
 const localsRecord = Astro.locals as unknown as Record<string, unknown>
 const sidebarCacheKey =
+  !localAccount &&
   !privatePageShell &&
   workNavigation &&
   (workNavigation.dailyStreak !== undefined || featureFlags.gamification === false) &&
@@ -243,6 +251,7 @@ const sidebarCacheKey =
 
 const headCacheKey = JSON.stringify([
   "head-v2",
+  Boolean(localAccount),
   title,
   description,
   behindIngress,
@@ -260,8 +269,10 @@ Astro.response.headers.set("X-Content-Type-Options", "nosniff");
 ---
 
 <!doctype html>
-<html lang={locale} dir="ltr" data-workspace-scope={workspaceScope} data-custom-theme-admin={canManageSystemSettings(Astro.request, Astro.locals) ? "" : undefined} data-plugins-active={hasActivePlugins ? "1" : undefined} data-ai-assist-disabled={aiAssistDisabled ? "" : undefined}>
+<html data-stream-view={localAccount && browserStreamView(localAccount)} {...browserSessionAttributes(localAccount)} lang={locale} dir="ltr" data-workspace-scope={workspaceScope} data-custom-theme-admin={canManageSystemSettings(Astro.request, Astro.locals) ? "" : undefined} data-plugins-active={hasActivePlugins ? "1" : undefined} data-ai-assist-disabled={aiAssistDisabled ? "" : undefined}>
   <head>
+    {localAccount && <script is:inline set:html={browserLifetime} />}
+    {layoutBoardKey && <meta name="meitheal-board-key" content={layoutBoardKey} />}
     {boardContext && <><meta name="meitheal-work-board" content={boardContext.boardId} /><meta name="meitheal-work-session" content={boardContext.session} /><meta name="meitheal-work-actor" content={boardContext.actorKey} /><meta name="meitheal-work-board-name" content={boardContext.boardName} />{layoutTaskCreate !== undefined && <meta name="meitheal-task-create" content={String(layoutTaskCreate)} />}{layoutTaskActions && <meta name="meitheal-task-actions" content={JSON.stringify(layoutTaskActions)} />}</>}
     <CachedHtmlSlot cacheKey={headCacheKey} asBytes={true}>
     <!-- Scroll-lock guard: prevent external tools from locking body scroll (P0) -->
@@ -346,6 +357,13 @@ Astro.response.headers.set("X-Content-Type-Options", "nosniff");
               && resultUrl.pathname.startsWith(ip + "/");
             var appResponse = response.headers.has("x-ingress-path")
               || /\bjson\b/i.test(response.headers.get("content-type") || "");
+            // A rejected create can mean that the signed-in person changed.
+            // Verify the open page before showing the original rejection.
+            if (ingressResponse && appResponse && resultUrl.pathname === ip + "/api/tasks"
+              && [401, 403].includes(response.status)
+              && (init.method || (input instanceof Request ? input.method : "GET")).toUpperCase() === "POST") {
+              window.dispatchEvent(new Event("meitheal:verify-capture"))
+            }
             var privateTaskResponse = ingressResponse &&
               [ip + "/api/task-pins", ip + "/api/task-drafts", ip + "/api/task-inactivity"].includes(resultUrl.pathname);
             var participantResponse = ingressResponse &&
@@ -355,32 +373,11 @@ Astro.response.headers.set("X-Content-Type-Options", "nosniff");
               // A background read can report its own failure without replacing the current page.
               var requestMethod = init.method || (input instanceof Request ? input.method : "GET");
               var requestHeaders = new Headers(init.headers ?? (input instanceof Request ? input.headers : undefined));
-              if (requestMethod.toUpperCase() === "GET" && requestHeaders.get("X-Meitheal-Session-Recovery") === "manual") return response;
-              var reloadKey = "meitheal-ingress-reload";
-              var lastReload = sessionStorage.getItem(reloadKey);
-              var now = Date.now();
-              var isStandalone = Boolean(
-                window.matchMedia?.("(display-mode: standalone)").matches ||
-                window.navigator.standalone
-              );
-              // Try one silent Supervisor validate_session refresh before prompting or reloading
-              if (!isStandalone && (!lastReload || now - Number(lastReload) > 30000)) {
-                sessionStorage.setItem(reloadKey, String(now));
-                var sessionMsg = window.mI18n?.get("toast.session_expired")
-                if (!sessionMsg || sessionMsg === "toast.session_expired") sessionMsg = "Home Assistant session expired. Refreshing…"
-                enqueueToast({ id: "ingress-session-expired", message: sessionMsg, type: "warning", icon: "refresh", duration: 2500 })
-                _f(location.origin + "/api/hassio/ingress/validate_session", { method: "POST", credentials: "include" })
-                  .then(function (r) {
-                    if (r.ok) window.location.reload();
-                    else window.dispatchEvent(new CustomEvent("meitheal:ingress-session-expired"));
-                  })
-                  .catch(function () {
-                    window.dispatchEvent(new CustomEvent("meitheal:ingress-session-expired"));
-                  });
-              } else {
-                // In standalone PWA mode (or if reload already attempted), avoid dead-ending on "You don't have access"
-                window.dispatchEvent(new CustomEvent("meitheal:ingress-session-expired"));
-              }
+              if (["GET", "HEAD"].includes(requestMethod.toUpperCase()) && requestHeaders.get("X-Meitheal-Session-Recovery") === "manual") return response
+              // A denial without an App marker cannot establish expiry or revocation.
+              // Remember an early denial if the page controller is still loading.
+              document.documentElement.dataset.ingressDenied = "true"
+              window.dispatchEvent(new Event("meitheal:ingress-session-expired"))
             }
             if (response.status === 409) {
               var headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
@@ -740,7 +737,7 @@ Astro.response.headers.set("X-Content-Type-Options", "nosniff");
     </script>
     </CachedHtmlSlot>
     {!privatePageShell && <meta property="og:url" content={Astro.url.href} />}
-    {!behindIngress && <ClientRouter fallback="swap" />}
+    {!localAccount && !behindIngress && <ClientRouter fallback="swap" />}
     {!privatePageShell && <JsonLd schema={jsonLd ?? {
       "@type": "SoftwareApplication",
       name: "Meitheal",
@@ -756,7 +753,8 @@ Astro.response.headers.set("X-Content-Type-Options", "nosniff");
     }} />}
     <slot name="head" />
   </head>
-  <body>
+  <body data-label-proof={organizationProof || undefined} data-label-settings={organizationSettings || undefined}
+    data-work-authority={layoutAuthority}>
     <!-- Page transition loading indicator -->
     <div class="meitheal-loading-bar" aria-hidden="true" data-no-scroll-lock="true"></div>
 
@@ -777,44 +775,6 @@ Astro.response.headers.set("X-Content-Type-Options", "nosniff");
         if (e.persisted) hideLoading();
       });
     </script>
-
-    {organizationProof && <script define:vars={{ organizationProof, organizationSettings }}>
-      let labelCheck
-      let frozen = false
-      const freezeLabels = () => {
-        frozen = true
-        labelCheck?.abort()
-        document.body.style.visibility = "hidden"
-      }
-      async function checkLabels() {
-        labelCheck?.abort()
-        const pending = new AbortController()
-        labelCheck = pending
-        try {
-          const suffix = organizationSettings ? "?settings" : ""
-          const response = await fetch("/api/organization-labels" + suffix, {
-            method: "HEAD", cache: "no-store",
-            signal: AbortSignal.any([pending.signal, AbortSignal.timeout(4_000)]),
-          })
-          if (pending.signal.aborted) return
-          if (response.headers.get("x-meitheal-rendered-labels") !== organizationProof) {
-            freezeLabels()
-            window.location.reload()
-            return
-          }
-          if (frozen) document.body.style.removeProperty("visibility")
-          frozen = false
-        } catch {
-          if (!pending.signal.aborted) {
-            freezeLabels()
-            window.location.reload()
-          }
-        }
-      }
-      window.addEventListener("pagehide", freezeLabels)
-      window.addEventListener("pageshow", event => { if (event.persisted) void checkLabels() })
-      window.addEventListener("focus", () => { if (!document.hidden) void checkLabels() })
-    </script>}
 
     <!-- Sidebar collapse: restore state immediately to avoid FOUC -->
     <script is:inline>
@@ -844,13 +804,6 @@ Astro.response.headers.set("X-Content-Type-Options", "nosniff");
       <span class="pwa-status-bar__dot" aria-hidden="true"></span>
       <span id="meitheal-offline-banner-text">Offline mode — showing cached app shell. Changes sync when back online.</span>
     </div>
-    <div id="meitheal-session-reconnect-banner" class="pwa-status-bar pwa-status-bar--session" role="alert" hidden>
-      <span>Home Assistant session expired. Reconnect to restore access without losing your place.</span>
-      <div class="pwa-status-bar__actions">
-        <button type="button" id="meitheal-session-retry-btn" class="btn btn-ghost btn-sm">Retry</button>
-        <a href="/" id="meitheal-session-reconnect-link" class="btn btn-primary btn-sm">Reconnect Home Assistant</a>
-      </div>
-    </div>
     <style is:inline>
       .pwa-status-bar {
         position: fixed;
@@ -872,13 +825,22 @@ Astro.response.headers.set("X-Content-Type-Options", "nosniff");
         font-size: 0.8125rem;
         box-shadow: var(--shadow-lg);
       }
-      .pwa-status-bar[hidden] { display: none; }
+      .pwa-status-bar[hidden],
+      [data-board-verification] [hidden] { display: none !important; }
       .pwa-status-bar--offline {
         border-color: color-mix(in srgb, var(--warning, #f59e0b) 55%, var(--border));
         justify-content: flex-start;
       }
-      .pwa-status-bar--session {
-        border-color: color-mix(in srgb, var(--danger, #ef4444) 55%, var(--border));
+      body[data-work-paused] > :not([data-board-verification], [data-board-expired], [data-layout-board-expired]) {
+        display: none !important;
+      }
+      body[data-work-paused] > :is([data-board-verification], [data-board-expired], [data-layout-board-expired]) {
+        position: fixed;
+        inset: 12px 12px auto;
+        max-height: calc(100dvh - 24px);
+        overflow: auto;
+        margin-inline: auto;
+        z-index: 260;
       }
       .pwa-status-bar__dot {
         width: 8px;
@@ -886,12 +848,6 @@ Astro.response.headers.set("X-Content-Type-Options", "nosniff");
         border-radius: 999px;
         background: var(--warning, #f59e0b);
         flex-shrink: 0;
-      }
-      .pwa-status-bar__actions {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        margin-inline-start: auto;
       }
       @media (max-width: 768px) {
         .pwa-status-bar {
@@ -925,7 +881,7 @@ Astro.response.headers.set("X-Content-Type-Options", "nosniff");
         id="main-content"
         style="padding: 0 24px 24px;"
       >
-        {dashboardEntry && workspaceScope && (
+        {dashboardEntry && workspaceScope && (!localAccount || localAccount.isAdmin) && (
           <>
             <aside data-setup-invite hidden class="setup-invite" aria-label={t("setup.title", locale)}>
               <a href="/setup" class="btn btn-secondary"><Icon name="settings" size={16} /> {t("setup.open", locale)}</a>
@@ -940,7 +896,7 @@ Astro.response.headers.set("X-Content-Type-Options", "nosniff");
         )}
         <slot />
       </main>
-      {protectWorkMain && <p data-layout-board-expired hidden role="status">Board access changed. <button type="button" class="btn btn-ghost" data-board-refresh>Refresh Board</button></p>}
+      <p data-layout-board-expired hidden role="status" class="board-expired-banner">Access changed. <button type="button" class="btn btn-ghost" data-board-refresh>Refresh Board</button></p>
     </div>
 
     <!-- PRA-16: Mobile bottom tab bar — thumb-zone navigation for HA Companion App -->
@@ -1030,6 +986,24 @@ Astro.response.headers.set("X-Content-Type-Options", "nosniff");
     <!-- Unified Toast & Growler Region (single root mount) -->
     <ToastRegion locale={locale} />
 
+    {!localAccount && workspaceScope && (behindIngress || canManageSystemSettings(Astro.request, Astro.locals)) && (
+      <dialog id="browser-pause" aria-labelledby="browser-pause-title" aria-describedby="browser-pause-message">
+        <h2 id="browser-pause-title">Meitheal paused</h2>
+        <p id="browser-pause-message">Your work is still here. Anyone using this browser can continue and restart the timer.</p>
+        <button type="button" class="btn btn-primary">Continue</button>
+      </dialog>
+    )}
+    <style is:inline>
+      #browser-pause {
+        width: min(26rem, calc(100% - 2rem));
+        padding: 1.5rem;
+        background: var(--bg-card);
+        color: var(--text-primary);
+        border-radius: var(--radius-md);
+      }
+      #browser-pause::backdrop { background: var(--bg-primary); animation: none; }
+    </style>
+
     <script>
       import "@lib/mobile-sidebar-controller"
     </script>
@@ -1046,10 +1020,16 @@ Astro.response.headers.set("X-Content-Type-Options", "nosniff");
     <script>
       import "@lib/task-api";
       import { bindBoardPage } from "@lib/boards-page"
+      import { bindBrowserPause } from "@lib/browser-pause"
       import { pageLifecycle } from "@lib/page-lifecycle"
       pageLifecycle.onPageLoad(signal => {
+        bindBrowserPause(signal)
         const root = document.querySelector<HTMLElement>("[data-board-scope-root]")
         if (root) bindBoardPage(signal, root)
+        else if (!document.querySelector("[data-board-directory]")) {
+          const main = document.querySelector<HTMLElement>("#main-content")
+          if (main) bindBoardPage(signal, main)
+        }
       })
       import "@lib/search-hub-controller";
       import "@lib/webmcp-controller";

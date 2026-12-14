@@ -76,15 +76,6 @@ export function mountReactions(host: HTMLElement, url: string, signal: AbortSign
   if (isTaskLevel) {
     // Eagerly hydrate task reactions so active chips appear directly in the conversation header.
     ensureInit(true)
-
-    const emojiBtn = document.getElementById("td-chat-emoji-btn")
-    emojiBtn?.addEventListener("click", () => {
-      panel.open = !panel.open
-      if (panel.open) {
-        ensureInit(true)
-        panel.scrollIntoView({ block: "nearest", behavior: "smooth" })
-      }
-    }, { signal })
   }
 }
 
@@ -332,4 +323,62 @@ function initReactionPanel(
   return {
     reload: () => { void load(pageCursor) },
   }
+}
+
+// Emoji belong to the unsent draft. Reactions have their own remote controls.
+export function bindCommentEmoji(input: HTMLTextAreaElement, signal: AbortSignal, canEdit: () => boolean): void {
+  const trigger = document.querySelector<HTMLButtonElement>("#td-chat-emoji-btn")
+  const picker = document.getElementById("td-comment-emoji")
+  const error = document.getElementById("td-comment-error")
+  if (!trigger || !picker || !error || !canEdit()) return
+
+  let selection: { value: string, start: number, end: number } | undefined
+  const close = () => {
+    selection = undefined
+    picker.hidden = true
+    trigger.setAttribute("aria-expanded", "false")
+  }
+  trigger.disabled = false
+  signal.addEventListener("abort", () => {
+    close()
+    trigger.disabled = true
+  }, { once: true })
+  trigger.addEventListener("click", () => {
+    if (selection || !canEdit()) return close()
+    selection = { value: input.value, start: input.selectionStart, end: input.selectionEnd }
+    trigger.setAttribute("aria-expanded", "true")
+    picker.hidden = false
+    picker.querySelector("button")?.focus()
+  }, { signal })
+  const dismissOutside = (event: Event) => {
+    if (selection && !picker.contains(event.target as Node) && !trigger.contains(event.target as Node)) close()
+  }
+  document.addEventListener("pointerdown", dismissOutside, { signal })
+  document.addEventListener("focusin", dismissOutside, { signal })
+  picker.addEventListener("keydown", event => {
+    if (event.key !== "Escape") return
+    event.preventDefault()
+    event.stopPropagation()
+    close()
+    trigger.focus()
+  }, { signal })
+  picker.addEventListener("click", event => {
+    const emoji = (event.target as Element).closest("button")?.textContent
+    if (!emoji || !selection || !canEdit() || input.value !== selection.value) return close()
+    const { start, end } = selection
+    close()
+    input.focus()
+    if (input.value.length - (end - start) + emoji.length > input.maxLength) {
+      error.textContent = picker.dataset.tooLong ?? ""
+      error.hidden = false
+      return
+    }
+    input.setSelectionRange(start, end)
+    if (document.execCommand("insertText", false, emoji)) return
+    input.setRangeText(emoji, start, end, "end")
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+  }, { signal })
+  input.addEventListener("input", () => {
+    if (error.textContent === picker.dataset.tooLong) error.hidden = true
+  }, { signal })
 }

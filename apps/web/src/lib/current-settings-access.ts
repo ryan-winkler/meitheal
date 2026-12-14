@@ -6,6 +6,10 @@ import { verifiedIngressUser } from "./verified-ingress-user"
 const noStore = { "cache-control": "private, no-store" }
 
 export async function currentSettingsAccess(request: Request, locals: App.Locals, requireAdmin: boolean): Promise<{ admin: boolean } | Response> {
+  if (process.env.MEITHEAL_MODE === "standalone" && locals.localAccount &&
+    !locals.agentToken && !locals.behindIngress && (!requireAdmin || locals.localAccount.isAdmin)) {
+    return { admin: locals.localAccount.isAdmin }
+  }
   if (!process.env.SUPERVISOR_TOKEN && canManageSystemSettings(request, locals)) return { admin: true }
 
   const user = verifiedIngressUser(locals)

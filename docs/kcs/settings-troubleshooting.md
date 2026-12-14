@@ -72,7 +72,7 @@ Open **Settings → Connected Services → Home Assistant** and choose **Test Co
 
 ## Administrator access
 
-Manage integration credentials, outbound integration tests, Node-RED deployment, custom CSS and factory reset through a verified Home Assistant administrator session. For standalone development, open the app on the machine running it using the loopback address. A Meitheal HTTP 403 can indicate either a regular user session or an installed Supervisor without the required trusted identity headers. Settings stays open so you can read the error and keep any work in progress. An expired Supervisor ingress session may reload to recover its connection.
+Manage integration credentials, outbound integration tests, Node-RED deployment, custom CSS and factory reset through a verified Home Assistant administrator session. For standalone development, open the app on the machine running it using the loopback address. A Meitheal HTTP 403 can indicate either a regular user session or an installed Supervisor without the required trusted identity headers. Settings stays open so you can read the error and keep any work in progress. If access verification pauses, keep the page open. Choose **Open Home Assistant**, open Meitheal with the same account, then return to the original page and choose **Retry verification**. A working connection alone cannot confirm permission. See [Keep an unfinished task during sign-in](pwa-offline-guide.md#keep-an-unfinished-task-during-sign-in).
 
 Settings downloads exclude credential values. Settings imports also skip credential fields in older files. After an import, re-enter integration secrets separately in Settings. A masked value in Settings means the existing value is kept if the mask is submitted unchanged.
 

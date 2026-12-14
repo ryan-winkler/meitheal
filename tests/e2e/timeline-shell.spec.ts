@@ -1,3 +1,4 @@
+import AxeBuilder from "@axe-core/playwright"
 import { expect, test } from "@playwright/test"
 import { currentBoardWriteHeaders } from "../helpers/current-board-http"
 import { shouldSkipBrowserSpecs } from "./_helpers"
@@ -40,16 +41,178 @@ test.describe("Tasks Shell (Timeline/GANTT)", () => {
     expect(ganttVisible || emptyVisible).toBe(true)
   })
 
-  test("timeline chart exposes grid semantics for assistive technology", async ({ page }) => {
-    const ganttChart = page.locator("#gantt-chart")
+  test("Timeline names the chart without promising grid navigation", async ({ page }) => {
+    const chart = page.locator("#gantt-chart")
+    await expect(chart).toHaveAttribute("role", "group")
+    await expect(chart).toHaveAttribute("aria-label", "Task timeline Gantt chart")
+    await expect(chart).not.toHaveAttribute("aria-rowcount")
+    await expect(chart).not.toHaveAttribute("aria-colcount")
+  })
 
-    await expect(ganttChart).toHaveAttribute("role", "grid")
-    await expect(ganttChart).toHaveAttribute("aria-label", "Task timeline Gantt chart")
+  test("grouped Timeline keeps phone controls accessible with either task pane setting", async ({ page, request, baseURL }) => {
+    const headers = await currentBoardWriteHeaders(request, "household", { origin: new URL(baseURL!).origin })
+    const prefix = `Kitchen ${crypto.randomUUID().slice(0, 8)}`
+    const cleanup: string[] = []
+    async function create(path: string, data: object) {
+      const result = await request.post(path, { headers, data })
+      expect(result.status(), await result.text()).toBe(201)
+      const { id } = await result.json() as { id: string }
+      cleanup.push(`${path}/${id}`)
+      return id
+    }
+    const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10)
+    try {
+      const area_id = await create("/api/areas", { name: prefix })
+      await create("/api/tasks", { area_id, title: `${prefix} Order`, start_date: day(-2), due_date: day(-2) })
+      await create("/api/tasks", { area_id, title: `${prefix} Fit`, start_date: day(0), due_date: day(2) })
+      await create("/api/tasks", { area_id, title: `${prefix} Paint` })
+      await page.setViewportSize({ width: 375, height: 812 })
+      await page.evaluate(() => localStorage.setItem("meitheal-theme", "dark"))
+      const query = new URLSearchParams({ view: "timeline", search: prefix, area: "", groupBy: "area" })
+      await page.goto(`/tasks?${query}#timeline`)
+      const chart = page.getByRole("group", { name: "Task timeline Gantt chart" })
+      const pane = page.getByRole("button", { name: "Task pane" })
+      const milestone = chart.getByRole("button", { name: /Milestone: .*Order, overdue/ })
+      const bar = chart.getByRole("button", { name: /Task: .*Fit/ })
+      for (const expanded of [false, true]) {
+        if (expanded) await pane.press("Enter")
+        await expect(pane).toHaveAttribute("aria-expanded", String(expanded))
+        await expect(milestone).toBeVisible()
+        await expect(bar).toBeVisible()
+        await expect(chart.locator("[aria-rowindex], [role=grid]")).toHaveCount(0)
+        const { violations } = await new AxeBuilder({ page }).include("#gantt-chart")
+          .withRules(["aria-allowed-attr", "aria-required-children"]).analyze()
+        expect(violations).toEqual([])
+      }
+      const unscheduled = chart.getByRole("button", { name: "Unscheduled (1)", exact: true })
+      const paint = chart.getByRole("button", { name: /Unscheduled: .*Paint/ })
+      await expect(paint).toBeVisible()
+      await unscheduled.press("Enter")
+      await expect(unscheduled).toBeFocused()
+      await expect(unscheduled).toHaveAttribute("aria-expanded", "false")
+      await expect(paint).toHaveCount(0)
+      await unscheduled.press("Space")
+      await expect(unscheduled).toBeFocused()
+      await expect(unscheduled).toHaveAttribute("aria-expanded", "true")
+      await expect(paint).toBeVisible()
+      const group = chart.getByRole("heading", { name: `Group: ${prefix}` }).getByRole("button")
+      await pane.press("ArrowDown")
+      await expect(pane).toBeFocused()
+      await group.press("Enter")
+      await expect(bar).toHaveCount(0)
+      await pane.press("Enter")
+      await expect(pane).toHaveAttribute("aria-expanded", "false")
+      await pane.press("Enter")
+      await expect(group).toHaveAttribute("aria-expanded", "false")
+      await group.press("Space")
+      await expect(group).toBeFocused()
+      await group.press("ArrowDown")
+      await expect(milestone).toBeFocused()
+      await page.keyboard.press("Equal")
+      await expect(page.locator("#timeline-zoom-label")).toHaveText("Day")
+      await expect(milestone).toBeFocused()
+      await page.keyboard.press("ArrowDown")
+      await expect(bar).toBeFocused()
+      await page.keyboard.press("Enter")
+      const details = page.getByRole("button", { name: "View Details" })
+      await expect(details).toBeFocused()
+      await page.keyboard.press("ArrowDown")
+      await expect(details).toBeFocused()
+      await page.keyboard.press("Escape")
+      await expect(bar).toBeFocused()
+      await page.keyboard.press("ArrowDown")
+      await expect(unscheduled).toBeFocused()
+      await page.keyboard.press("ArrowDown")
+      await expect(paint).toBeFocused()
+      await page.keyboard.press("Minus")
+      await expect(page.locator("#timeline-zoom-label")).toHaveText("Week")
+      await expect(paint).toBeFocused()
+      await page.keyboard.press("ArrowUp")
+      await expect(unscheduled).toBeFocused()
+    } finally {
+      for (const path of cleanup.reverse()) await request.delete(path, { headers, data: {} })
+    }
+  })
 
-    const rowCount = Number(await ganttChart.getAttribute("aria-rowcount"))
-    const columnCount = Number(await ganttChart.getAttribute("aria-colcount"))
-    expect(rowCount).toBeGreaterThanOrEqual(0)
-    expect(columnCount).toBeGreaterThanOrEqual(1)
+  test("switching Boards does not carry collapsed status groups into the next Timeline", async ({ page, request, baseURL }) => {
+    test.skip(process.env.MEITHEAL_TEST_BROWSER !== "1", "Requires disposable Boards")
+    const origin = new URL(baseURL!).origin
+    const headers = await currentBoardWriteHeaders(request, "household", { origin })
+    const title = `Kitchen ${crypto.randomUUID().slice(0, 8)}`
+    const created = await request.post("/api/boards", { headers, data: { name: title } })
+    expect(created.status(), await created.text()).toBe(201)
+    const board = (await created.json()).id
+    const query = new URLSearchParams({ view: "timeline", groupBy: "status", search: title })
+    for (const id of ["household", board]) {
+      const response = await request.post("/api/tasks", {
+        headers: await currentBoardWriteHeaders(request, id, { origin }),
+        data: { title, status: "active", due_date: new Date().toISOString().slice(0, 10) },
+      })
+      expect(response.status(), await response.text()).toBe(201)
+    }
+    await page.goto(`/tasks?${query}#timeline`)
+    const group = page.getByRole("heading", { name: "Group: Active" }).getByRole("button")
+    await group.press("Enter")
+    await expect(group).toHaveAttribute("aria-expanded", "false")
+    await page.evaluate(() => { document.dispatchEvent(new Event("meitheal:board-verified")) })
+    await expect(group).toHaveAttribute("aria-expanded", "false")
+    await page.evaluate(() => {
+      document.querySelector<HTMLMetaElement>('meta[name="meitheal-work-session"]')!.content = "new-session"
+      document.dispatchEvent(new Event("meitheal:board-verified"))
+    })
+    await expect(group).toHaveAttribute("aria-expanded", "true")
+    await group.press("Enter")
+    await expect(group).toHaveAttribute("aria-expanded", "false")
+    // Mount a real second Board document without resetting the JS module.
+    const next = await request.get(`/boards/${board}?${query}`)
+    expect(next.ok()).toBe(true)
+    await page.evaluate(html => {
+      const incoming = new DOMParser().parseFromString(html, "text/html")
+      document.dispatchEvent(Object.assign(new Event("astro:before-swap"), { newDocument: incoming }))
+      const selector = 'meta[name="meitheal-work-board"]'
+      document.querySelector(selector)!.replaceWith(incoming.querySelector(selector)!)
+      document.getElementById("tasks-view-timeline")!.replaceWith(incoming.getElementById("tasks-view-timeline")!)
+      document.dispatchEvent(new Event("astro:page-load"))
+    }, await next.text())
+    await expect(group).toHaveAttribute("aria-expanded", "true")
+    await expect(page.locator("#gantt-chart").getByRole("button", { name: new RegExp(title) }).first()).toBeVisible()
+  })
+
+  test("filtering during a Timeline drag restores the cursor without saving dates", async ({ page, request, baseURL }) => {
+    const headers = await currentBoardWriteHeaders(request, "household", { origin: new URL(baseURL!).origin })
+    const title = "Install shelving " + crypto.randomUUID()
+    const result = await request.post("/api/tasks", { headers, data: {
+      title, start_date: new Date().toISOString().slice(0, 10),
+      due_date: new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10),
+    } })
+    expect(result.status()).toBe(201)
+    const { id } = await result.json()
+    const writes: string[] = []
+    page.on("request", r => {
+      if (r.url().includes("/api/tasks/" + id) && ["PUT", "PATCH"].includes(r.method())) writes.push(r.method())
+    })
+    try {
+      await page.reload()
+      const bar = page.locator(`.gantt-bar[data-task-id="${id}"]`)
+      const search = page.locator("#timeline-filter-bar").getByRole("textbox", { name: "Filter by text" })
+      for (const filter of [title, "No matching rows " + title]) {
+        await expect(bar).toBeAttached()
+        const previous = await bar.elementHandle()
+        await bar.evaluate(el => {
+          el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, clientX: 100 }))
+          document.dispatchEvent(new MouseEvent("mousemove", { clientX: 154 }))
+        })
+        await expect(bar).toHaveClass(/gantt-bar--dragging/)
+        await search.fill(filter)
+        await expect.poll(() => previous!.evaluate(el => !el.classList.contains("gantt-bar--dragging"))).toBe(true)
+        expect(await page.evaluate(() => document.body.style.cursor)).toBe("")
+        await page.mouse.up()
+      }
+      await expect(page.locator("#timeline-empty")).toBeVisible()
+      expect(writes).toEqual([])
+    } finally {
+      await request.delete(`/api/tasks/${id}`, { headers, data: {} })
+    }
   })
 
   test("native GANTT chart renders SVG when tasks have dates", async ({ page, request, baseURL }) => {
@@ -106,6 +269,9 @@ test.describe("Tasks Shell (Timeline/GANTT)", () => {
       await expect(paint).toHaveCount(0)
       await status.selectOption("")
       await expect(paint).toBeVisible()
+      await search.focus()
+      await page.keyboard.press("ArrowDown")
+      await expect(search).toBeFocused()
       await search.fill(`${prefix} Radiator`)
       await expect(paint).toHaveCount(0)
 

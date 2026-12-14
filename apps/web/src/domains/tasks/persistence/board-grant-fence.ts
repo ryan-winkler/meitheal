@@ -47,7 +47,10 @@ export async function changeBoardGrants<TNext, TUnchanged = TNext>(
     const revision = await databaseRevision(transaction)
     // Only enrolled, independently current installations can change authority.
     if (!revision || !(await publishCommittedMarker(path, revision))) return { status: "locked" }
-    if (!principalProof(principal)) throw new BoardOperationError("stale")
+    const proof = principalProof(principal)
+    if (!proof || (proof.checkSession && !await proof.checkSession(transaction))) {
+      throw new BoardOperationError("stale")
+    }
     const result = await change(transaction, revision)
     if ("unchanged" in result) {
       if (!principalProof(principal)) throw new BoardOperationError("stale")
@@ -77,7 +80,9 @@ export async function changeBoardGrants<TNext, TUnchanged = TNext>(
       )
         throw new BoardOperationError("stale")
     }
-    if (!principalProof(principal)) throw new BoardOperationError("stale")
+    if (!principalProof(principal) || (proof.checkSession && !await proof.checkSession(transaction))) {
+      throw new BoardOperationError("stale")
+    }
     commitAttempted = true
     await transaction.commit()
     committed = result.next

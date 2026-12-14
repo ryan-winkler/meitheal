@@ -62,13 +62,15 @@ test.describe("Task Experience Unification (R01-R20)", () => {
       await page.goto("/tasks")
       await openTaskCard(page, epicBody.id)
 
-      // Launch Full form child creator from Epic detail
+      // Carry a partially entered title into the full editor.
+      await page.locator("#td-add-subtask-btn").click()
+      await page.locator("#td-add-subtask-input").fill("Child Story From Full Form")
       await page.locator("#td-add-subtask-full-btn").click()
       await expect(overlay).toHaveClass(/active/)
       await expect(overlay.locator("#nt-parent-banner")).toBeVisible()
       await expect(overlay.locator('#new-task-type option[value="story"]')).toBeAttached()
       await overlay.locator("#new-task-type").selectOption("story")
-      await overlay.locator("#new-task-title-input").fill("Child Story From Full Form")
+      await expect(overlay.locator("#new-task-title-input")).toHaveValue("Child Story From Full Form")
       const childCreate = page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/tasks")
       await overlay.locator("#submit-new-task-btn").click()
       const childBody = await (await childCreate).json()
@@ -90,14 +92,27 @@ test.describe("Task Experience Unification (R01-R20)", () => {
 
       const convertBtn = page.locator('[title="Convert to child task"]').first()
       await expect(convertBtn).toBeVisible()
-      const convertReq = page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/tasks")
+      // Save both receipts before the editor can navigate away from the response.
+      const receipts: Array<{ id: string, replay: string }> = []
+      await page.route("**/api/tasks", async route => {
+        if (route.request().method() !== "POST") return route.continue()
+        const response = await route.fetch()
+        expect(response.status()).toBe(201)
+        const { id } = await response.json()
+        expect(id).toBeTruthy()
+        receipts.push({ id, replay: response.headers()["idempotency-key-status"] })
+        if (receipts.length === 1) return route.abort()
+        await route.fulfill({ response })
+      })
       await convertBtn.click()
-      expect((await convertReq).status()).toBe(201)
-
-      await page.goto("/tasks")
-      await openTaskCard(page, epicBody.id)
+      await expect(page.getByText("Retry the same step or reopen the parent to check Child Items.", { exact: true })).toBeVisible()
+      await expect(checklistInput).toHaveValue("Checklist Step To Convert")
+      await convertBtn.click()
       await expect(page.locator("#td-link-children")).toContainText("Checklist Step To Convert")
-      await expect(page.locator("#td-checklists")).not.toContainText("Checklist Step To Convert")
+      await expect(page.locator("#td-checklists textarea")).toHaveCount(0)
+      expect(receipts).toHaveLength(2)
+      expect(receipts[0]?.replay).toBe("processed")
+      expect(receipts[1]).toEqual({ id: receipts[0]?.id, replay: "cached" })
 
       const descendantsRes = await request.get(`/api/tasks?parent_id=${epicBody.id}`)
       const descendantsBody = await descendantsRes.json().catch(() => null) as { tasks?: Array<{ id: string }> } | null

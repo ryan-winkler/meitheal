@@ -43,7 +43,7 @@ const currentPath = Astro.url.pathname
 const workNavigation = Astro.props.workNavigation
 const selectedScope = workNavigation ? { ok: true as const, scope: workNavigation.scope } : await resolveBoardPageScope(Astro).catch(() => null)
 const captureDenied = selectedScope?.ok === true && !scopePermits(selectedScope.scope, { resource: "task", action: "create" })
-const boardContext = readBoardNavigationContext(Astro.url) ?? (selectedScope?.ok ? { boardId: selectedScope.scope.boardId } : undefined)
+const boardContext = selectedScope?.ok ? { ...readBoardNavigationContext(Astro.url), boardId: selectedScope.scope.boardId } : undefined
 const boardLinks = boardContext ? boardNavigationLinks(boardContext) : undefined
 const settingsHref = boardContext?.boardId ? `/settings?board_id=${encodeURIComponent(boardContext.boardId)}` : "/settings"
 
@@ -170,9 +170,10 @@ try {
 
 const eligibleBuiltInKeys = Object.keys(NAV_ITEMS).filter(key => {
   if (key === "planning" && ff.planning === false) return false
+  if (key === "progress" && Astro.locals.localAccount && !Astro.locals.localAccount.isAdmin && !boardContext) return false
   if (key === "progress" && ff.pillars === false && ff.goals === false && ff.habits === false && ff.gamification === false) return false
   if (key === "boards" && !hierarchyEnabled) return false
-  if ((key === "activity" || key === "mentionInbox") && !Astro.locals.hassUserId) return false
+  if ((key === "activity" || key === "mentionInbox") && !Astro.locals.hassUserId && !Astro.locals.localAccount) return false
   return true
 })
 
@@ -267,7 +268,10 @@ const cachedHaRosterName = hassUserId ? getCachedHAUserName(hassUserId) : undefi
 const withoutRawHaId = (name?: string) => name && !/^[0-9a-f]{32}$/i.test(name.trim()) ? name.trim() : undefined
 const haDisplayName = withoutRawHaId(Astro.locals.hassDisplayName || cachedHaRosterName || Astro.locals.hassUserName)
 const haUsername = withoutRawHaId(Astro.locals.hassUserName)
-const userProfile: UserProfile = normalizeUserProfile(rawUserProfile, {
+const local = Astro.locals.localAccount
+const userProfile: UserProfile = local ? {
+  username: local.handle, displayName: local.displayName, role: local.isAdmin ? "Admin" : "", avatarColor: "theme",
+} : normalizeUserProfile(rawUserProfile, {
   displayName: haDisplayName ?? "Household Member",
   username: haUsername ?? (haDisplayName ? haDisplayName.toLowerCase().replace(/[^a-z0-9]+/g, "").slice(0, 24) : "local"),
   role: Astro.locals.hassIsAdmin ? "Admin" : "",

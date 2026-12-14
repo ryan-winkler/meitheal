@@ -87,10 +87,15 @@ test.describe("workspace setup", () => {
   test("a pending Quick Add cannot be dismissed and resubmitted before the result", async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("meitheal-workspace-v1:browser", JSON.stringify({ capture: "quick" })))
     const release = deferred<void>()
-    let submits = 0
+    const attempts: Array<{ key?: string, payload: string | null }> = []
     await page.route("**/api/tasks", async route => {
-      if (route.request().method() !== "POST") return route.continue()
-      submits += 1
+      const request = route.request()
+      if (request.method() !== "POST") return route.continue()
+      const headers = request.headers()
+      attempts.push({
+        key: headers["x-meitheal-capture-attempt"] ?? headers["idempotency-key"],
+        payload: request.postData(),
+      })
       await release.promise
       await route.fulfill({ status: 503, json: { error: "Result unconfirmed" } })
     })
@@ -98,9 +103,12 @@ test.describe("workspace setup", () => {
     await page.locator("#dashboard-bar-new-task").click()
     const quick = page.getByRole("dialog", { name: "Quick Add" })
     await quick.getByRole("textbox").fill("One uncertain task")
-    await quick.getByRole("button", { name: "Add task", exact: true }).click()
+    const submit = quick.getByRole("button", { name: "Add task", exact: true })
+    await submit.click()
     try {
       await expect(quick.getByText("Saving task…")).toBeVisible()
+      await expect(submit).toBeDisabled()
+      await expect(quick.getByRole("button", { name: "Open full task form" })).toBeDisabled()
       await page.keyboard.press("Escape")
       await expect(quick).toBeVisible()
     } finally {
@@ -108,9 +116,13 @@ test.describe("workspace setup", () => {
     }
     await expect(quick.getByRole("alert")).toContainText("Check your tasks")
     await expect(quick.getByRole("textbox")).toHaveValue("One uncertain task")
-    await expect(quick.getByRole("button", { name: "Add task", exact: true })).toBeDisabled()
+    await expect(quick.getByRole("textbox")).not.toBeEditable()
     await expect(quick.getByRole("button", { name: "Open full task form" })).toBeDisabled()
-    expect(submits).toBe(1)
+    expect(attempts).toHaveLength(1)
+    expect(attempts[0]?.key).toBeTruthy()
+    await submit.click()
+    await expect(quick.getByRole("alert")).toBeVisible()
+    expect(attempts).toEqual([attempts[0], attempts[0]])
   })
 
   test("a failed Quick Add bundle opens the full form or reports that capture is unavailable", async ({ page }) => {

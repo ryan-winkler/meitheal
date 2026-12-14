@@ -444,6 +444,20 @@ test.describe("CalDAV credential key initialization and legacy migration", () =>
       const stored = String(row.rows[0]!.value)
       expect(stored.startsWith('"')).toBe(false)
       expect(acceptedPasswords).toContain(decryptCalDAVPassword(stored))
+      const db = getPersistenceClient()
+      const legacy = encryptLegacyFallback("same-password")
+      await db.execute({ sql: "UPDATE settings SET value=? WHERE key='caldav_password_enc'", args: [legacy] })
+      const resaved = await runWithIngressTransport(transport, () => saveCredentials({
+        locals: {},
+        request: new Request(url, { method: "POST", headers, body: JSON.stringify({
+          action: "save", url: "https://dav.example/", username: "u", password: "same-password",
+        }) }),
+      } as Parameters<typeof saveCredentials>[0]))
+      expect(resaved.status).toBe(200)
+      const upgraded = String((await db.execute("SELECT value FROM settings WHERE key='caldav_password_enc'")).rows[0]!.value)
+      expect(upgraded).not.toBe(legacy)
+      expect(decryptCalDAVPassword(upgraded, { readOnly: true })).toBe("same-password")
+
       expect(() => decryptCalDAVPassword("c2hvcnQ=")).toThrow(/enter it again/)
 
       // A ciphertext from another key is reported plainly, not as a crypto error.
@@ -505,6 +519,10 @@ test.describe("CalDAV credential key initialization and legacy migration", () =>
         sql: "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
         args: ["caldav_password_enc", legacyCiphertext, Date.now()],
       })
+
+      expect(decryptCalDAVPassword(legacyCiphertext, { readOnly: true })).toBe("upgraded-caldav-pass")
+      expect(readdirSync(directory)).not.toContain("caldav-credentials.key")
+      expect((await db.execute("SELECT value FROM settings WHERE key='caldav_password_enc'")).rows[0]!.value).toBe(legacyCiphertext)
 
       // First read decrypts the legacy ciphertext, creates caldav-credentials.key, and re-encrypts raw base64 in SQLite.
       expect(decryptCalDAVPassword(legacyCiphertext)).toBe("upgraded-caldav-pass")

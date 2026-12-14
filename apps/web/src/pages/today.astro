@@ -31,18 +31,21 @@ import UnifiedBar from "../components/layout/UnifiedBar.astro"
 import EmptyState from "../components/ui/EmptyState.astro"
 import InlineHelper from "../components/ui/InlineHelper.astro"
 import TaskListItem from "../components/tasks/TaskListItem.astro"
+import { t } from "../i18n/translations"
 import QuickAddHelpPopover from "../components/tasks/QuickAddHelpPopover.astro"
 import StatusBadge from "../components/ui/StatusBadge.astro"
 import { taskSurface } from "../lib/task-surface"
 import { taskDetailPath } from "../lib/task-page-url"
 import { effectiveTaskScheduledDate } from "@meitheal/domain-tasks"
 import { scopePermits } from "@domains/tasks/board-scope"
+import { canReadBoardAggregate } from "@domains/tasks"
 import { mapEntityEmojiToTabler } from "@lib/tabler-svg"
 import { getPersistenceClient } from "@domains/tasks/persistence/store"
 import { TemplateRepository } from "@domains/tasks/persistence/template-repository"
 import type { HabitWithStats } from "@domains/tasks/persistence/template-repository"
-import { getTodayTaskRows, todayCompletionPercent, todayDueSection, type TaskViewItem } from "../lib/task-queries"
+import { getTodayTaskRows, todayCompletionPercent, todayDueSection, type TodayTaskViewItem } from "../lib/task-queries"
 import { calendarDayFromInput, calendarEventSpanDays, calendarToday, formatDayHeading, formatRelativeDue, shiftCalendarDay } from "../lib/date"
+import { logApiError } from "../lib/api-logger"
 import { db503Response } from "../lib/db-fallback"
 import { isFeatureEnabled } from "../lib/feature-flags"
 import { isOrganizationFeatureAvailable } from "../lib/organization-request-context"
@@ -62,17 +65,19 @@ try {
 } catch { /* fallback to default label */ }
 
 
-let carriedForwardTasks: TaskViewItem[] = []
-let pinnedTasks: TaskViewItem[] = []
-let todayTasks: TaskViewItem[] = []
-let noDueTasks: TaskViewItem[] = []
-let suggestedTasks: TaskViewItem[] = []
-let focusStackTasks: TaskViewItem[] = []
+let tasksUnavailable = false
+let unscheduled: ReturnType<typeof getUnscheduledPage> = null
+let carriedForwardTasks: TodayTaskViewItem[] = []
+let pinnedTasks: TodayTaskViewItem[] = []
+let todayTasks: TodayTaskViewItem[] = []
+const plannedTasks: TodayTaskViewItem[] = []
+let noDueTasks: TodayTaskViewItem[] = []
+let suggestedTasks: TodayTaskViewItem[] = []
+let focusStackTasks: TodayTaskViewItem[] = []
 let focusCandidateIds = new Set<string>()
 let completedTodayCount = 0
 let completedTaskSummaries: Awaited<ReturnType<typeof getTodayTaskRows>>["completedTasks"] = []
 let unscheduledCount = 0
-let totalOpenCount = 0
 let currentStreak = 0
 let dailyStreak: number | undefined
 let todayXP = 0
@@ -83,9 +88,11 @@ const todayTimeZone = Astro.locals.timezone || "Europe/Dublin"
 const todayDate = new Date()
 const todayIsoDate = calendarToday(todayTimeZone, todayDate)
 const reopening = Astro.url.searchParams.has("todayRefresh")
-const canCompleteRoutine = scopePermits(workScope, { resource: "routine", action: "read" }) && scopePermits(workScope, { resource: "task", action: "complete" }) && scopePermits(workScope, { resource: "task", action: "create" })
+const canCreate = scopePermits(workScope, { resource: "task", action: "create" })
+const canArchive = scopePermits(workScope, { resource: "task", action: "delete" })
+const canCompleteRoutine = canCreate && scopePermits(workScope, { resource: "routine", action: "read" }) && scopePermits(workScope, { resource: "task", action: "complete" })
 
-function focusDueLabel(task: TaskViewItem): string | undefined {
+function focusDueLabel(task: TodayTaskViewItem): string | undefined {
   const scheduled = effectiveTaskScheduledDate(task)
   if (!scheduled) return
   return task.is_overdue ? "Overdue" : formatRelativeDue(scheduled, todayTimeZone, todayDate)
@@ -105,37 +112,24 @@ try {
 
   // Partition tasks into sections
   for (const task of tasks) {
-    // Promoted tasks
-    if (task.is_promoted) {
-      pinnedTasks.push(task)
-    }
-
     const span = calendarEventSpanDays(task, todayTimeZone)
-    if (span) {
-      const { startDay, endDay } = span
-      const ongoingEventToday = task.task_kind === "calendar_event" && startDay <= todayStr && endDay >= todayStr
-      const section = ongoingEventToday ? "due" : todayDueSection(startDay, todayStr, todayTimeZone)
-
-      if (section === "carried") {
-        // Carried forward (overdue)
-        carriedForwardTasks.push(task)
-      } else if (section === "due") {
-        // Due today
-        todayTasks.push(task)
-      }
-      // Future dates go to suggested if high priority
-    } else if (includeUnscheduled) {
-      // No scheduled date → unscheduled
-      noDueTasks.push(task)
-    }
+    const section = span && span.startDay <= todayStr && span.endDay >= todayStr
+      ? "due"
+      : span && todayDueSection(span.startDay, todayStr, todayTimeZone)
+    if (task.is_promoted) pinnedTasks.push(task)
+    else if (section === "carried") carriedForwardTasks.push(task)
+    else if (section === "due") todayTasks.push(task)
+    else if (task.plannedToday) plannedTasks.push(task)
+    else if (includeUnscheduled && !span && !task.workBlock) noDueTasks.push(task)
   }
+  plannedTasks.sort((a, b) => a.workBlock!.start.localeCompare(b.workBlock!.start))
 
   // Suggested: high-priority tasks due within 3 days + top-RICE unscheduled
   const threeDaysStr = shiftCalendarDay(todayStr, 3)
   const todayTaskIds = new Set(todayTasks.map(task => task.id))
 
   suggestedTasks = tasks.filter(t => {
-    if (t.is_done || todayTaskIds.has(t.id)) return false
+    if (t.is_done || t.is_promoted || t.workBlock || todayTaskIds.has(t.id)) return false
     const scheduled = effectiveTaskScheduledDate(t)
     const dueDay = scheduled ? calendarDayFromInput(scheduled, todayTimeZone) : null
     // Already in today or carried forward
@@ -176,13 +170,18 @@ try {
   focusStackTasks = focusCandidates.slice(0, 3)
   if (reopening) focusCandidateIds = new Set(focusCandidates.map(task => task.id))
 
-  const unscheduledAfterSuggestions = openUnscheduledCount - suggestedIds.size
-  totalOpenCount = carriedForwardTasks.length + todayTasks.length + unscheduledAfterSuggestions
-  unscheduledCount = unscheduledAfterSuggestions - pinnedTasks.filter(task => !effectiveTaskScheduledDate(task) && !suggestedIds.has(task.id)).length
+  unscheduledCount = openUnscheduledCount - suggestedIds.size -
+    pinnedTasks.filter(task => !effectiveTaskScheduledDate(task) && !task.workBlock).length
+
+  unscheduled = getUnscheduledPage(noDueTasks, Astro.url.searchParams)
 } catch (error) {
   if (reopening || Astro.request.headers.get("x-meitheal-refresh") === "1") {
     return db503Response("today-refresh", error)
   }
+  tasksUnavailable = true
+  Astro.response.status = 503
+  Astro.response.headers.set("Cache-Control", "private, no-store")
+  logApiError("today", "Could not load Today tasks", error, Astro.locals.requestId)
 }
 
 // G36: Fetch gamification stats for streak/XP display.
@@ -201,30 +200,32 @@ try {
   }
 } catch { /* habits may not be available */ }
 
-// Remove pinned duplicates from other sections (keep in Pinned section)
-const pinnedIds = new Set(pinnedTasks.map(t => t.id))
-carriedForwardTasks = carriedForwardTasks.filter(t => !pinnedIds.has(t.id))
-todayTasks = todayTasks.filter(t => !pinnedIds.has(t.id))
-noDueTasks = noDueTasks.filter(t => !pinnedIds.has(t.id))
-
-const unscheduled = getUnscheduledPage(noDueTasks, Astro.url.searchParams)
 if (unscheduled) Astro.response.headers.set("Cache-Control", "private, no-store")
 function unscheduledLink(page: number): string {
   const url = setUnscheduledPage(new URL(Astro.url), page)
   return `${url.pathname}${url.search}#today-work`
 }
 
-const remainingCount = carriedForwardTasks.length + todayTasks.length + pinnedTasks.length
+const remainingCount = carriedForwardTasks.length + todayTasks.length + pinnedTasks.length + plannedTasks.length
 const todayHeroSignal = `${todayTasks.length} due today · ${carriedForwardTasks.length} carried forward`
 const locale = Astro.cookies.get("meitheal-locale")?.value === "ga" ? "ga-IE" : "en-IE"
+const language = locale === "ga-IE" ? "ga" : "en"
 const todayDateLabel = formatDayHeading(todayDate, locale, todayTimeZone)
+const planning = {
+  canEdit: scopePermits(workScope, { resource: "task", action: "edit" }),
+  timezone: todayTimeZone,
+  locale: language,
+} as const
 const completionPercent = todayCompletionPercent(completedTodayCount, remainingCount)
+const showRightNow = !tasksUnavailable && !Astro.locals.agentToken &&
+  await canReadBoardAggregate(getPersistenceClient(), workScope).catch(() => false)
 ---
 
 <Layout title="Meitheal — Today" workNavigation={{ scope: workScope, placement: pagePlacement,
   ...(dailyStreak !== undefined ? { dailyStreak } : {}),
 }}>
   <UnifiedBar
+    showNewTask={canCreate}
     title="Today"
     titleIcon="today"
     tabs={TODAY_SECTIONS.map((section) => ({
@@ -237,8 +238,8 @@ const completionPercent = todayCompletionPercent(completedTodayCount, remainingC
     barId="today-bar"
     slot="custom-header"
   >
-    <button
-      slot="actions"
+    <Fragment slot="actions">
+    {!tasksUnavailable && canArchive && <button
       type="button"
       class="unified-bar__new-task-btn today-shell__clear-btn"
       id="clear-completed-btn"
@@ -247,7 +248,8 @@ const completionPercent = todayCompletionPercent(completedTodayCount, remainingC
       aria-label="Archive completed"
     >
       <span class="unified-bar__new-task-label">Archive completed</span>
-    </button>
+    </button>}
+    </Fragment>
   </UnifiedBar>
 
   <div id="page-shell" class="page-shell" data-today-day={todayIsoDate} data-today-timezone={todayTimeZone} data-today-board={workScope.boardId} data-today-area={placement.areaId ?? undefined} data-today-project={placement.projectId ?? undefined}>
@@ -264,9 +266,15 @@ const completionPercent = todayCompletionPercent(completedTodayCount, remainingC
           <h1>Today</h1>
           <p class="today-summary__date"><time datetime={todayIsoDate}>{todayDateLabel}</time></p>
         </div>
-        <p class="today-summary__signal" id="today-signal-summary">{todayHeroSignal}</p>
+        {!tasksUnavailable && <p class="today-summary__signal" id="today-signal-summary">{todayHeroSignal}</p>}
       </header>
 
+      {tasksUnavailable ? (
+        <div class="alert alert-warning" role="status">
+          Today’s tasks are unavailable.
+          <button type="button" class="btn btn-sm" data-today-refresh>Retry</button>
+        </div>
+      ) : (
       <div class="daily-stats-container" id="daily-stats-container">
         <div class="daily-stats" id="daily-stats">
           <a href="#today-work" class="stat-item" data-today-section-link>
@@ -306,29 +314,55 @@ const completionPercent = todayCompletionPercent(completedTodayCount, remainingC
         </div>
       </div>
 
-      <div class="card today-shell__capture-card">
+      )}
+      {showRightNow && <details id="today-now" class="card">
+        <summary><Icon name="clock" size={16} /> Right now <span>Current and next events</span></summary>
+        <div class="today-now-options">
+          <label><input type="checkbox" data-show-details autocomplete="off" /> Show names and titles</label>
+          {verifiedIngressUser(Astro.locals)?.isAdmin &&
+            <label><input type="checkbox" data-show-presence autocomplete="off" disabled /> Show Home or Away</label>}
+          <a class="btn btn-secondary btn-sm" href={contextHref("/today/right-now")} data-astro-reload data-astro-prefetch="false">
+            <Icon name="calendar" size={15} /> Discreet wall display
+          </a>
+        </div>
+        <p role="status" data-now-status></p>
+        <ul data-now-list></ul>
+      </details>}
+      {canCreate && <div class="card today-shell__capture-card">
         <form id="quick-add-form" class="quick-add-form">
-          <label class="sr-only" for="quick-add-input">Add a task for today</label>
+          <label class="sr-only" for="quick-add-input">{t("quick_help.today", language)}</label>
           <input
             type="text"
             id="quick-add-input"
             class="form-input flex-1 quick-add-input"
-            placeholder="Add a task for today…"
+            placeholder={t("quick_help.today", language) + "…"}
             autocomplete="off"
           />
           <QuickAddHelpPopover targetInputId="quick-add-input" align="right" />
           <button type="submit" class="btn btn-primary quick-add-submit">
-            Add
+            {t("dashboard.add", language)}
           </button>
         </form>
-        <p class="quick-add-hint">Dates and lists work here too. Try “call dentist tomorrow” or “shopping: milk, eggs”.</p>
+        <p class="quick-add-hint">{t("quick_help.hint", language)}</p>
         <div
           id="quick-add-feedback"
+          role="status"
+          data-due={t("quick_help.due", language)}
+          data-priority={t("quick_help.priority", language)}
+          data-shopping={t("quick_help.shopping_list", language)}
+          data-errand={t("quick_help.errand_list", language)}
+          data-default-due={t("quick_help.default_due", language)}
           style="display: none; font-size: 11px; color: var(--text-muted); margin-top: 4px; padding-left: 2px;"
         ></div>
-      </div>
+      </div>}
     </section>
 
+    {tasksUnavailable ? TODAY_SECTIONS.filter(({ id }) => id === "today-focus" || id === "today-triage").map(({ id, label }) => (
+      <section id={id} class="page-shell__section" data-today-section>
+        <h2 class="page-shell__title">{label}</h2>
+        <p>{label} needs the task list. <a href="#today-work" data-today-section-link>Go to Work to retry</a></p>
+      </section>
+    )) : <>
     <CachedHtmlSlot cacheKey={focusStackTasks.length === 0 ? "today-focus-empty" : null}>
       <section id="today-focus" class="page-shell__section" data-today-section>
         <div class="page-shell__intro">
@@ -466,7 +500,7 @@ const completionPercent = todayCompletionPercent(completedTodayCount, remainingC
           </button>
           <div class="today-section__list" id="today-carried-list" data-today-task-list>
             {carriedForwardTasks.map(task => (
-              <TaskListItem task={task} showSnooze showActions focusDueLabel={reopening ? focusDueLabel(task) : undefined} section="Carried Forward" />
+              <TaskListItem task={task} planning={planning} showSnooze showActions focusDueLabel={reopening ? focusDueLabel(task) : undefined} section="Carried Forward" />
             ))}
           </div>
         </div>
@@ -483,21 +517,23 @@ const completionPercent = todayCompletionPercent(completedTodayCount, remainingC
           </button>
           <div class="today-section__list" id="today-suggested-list" data-today-task-list>
             {suggestedTasks.map(task => (
-              <TaskListItem task={task} showFocusToday showActions section="Suggested" />
+              <TaskListItem task={task} planning={planning} showFocusToday showActions section="Suggested" />
             ))}
           </div>
         </div>
       </section>
     </CachedHtmlSlot>
 
+    </>}
+
     <section id="today-work" class="page-shell__section" data-today-section>
       <div class="page-shell__intro">
         <div>
           <div class="page-shell__eyebrow">Work</div>
           <h2 class="page-shell__title">Your task list</h2>
-          <p class="page-shell__description">
-            Open Unscheduled to find tasks without a due date, including ones added by Home Assistant automations.
-          </p>
+          {!tasksUnavailable && <p class="page-shell__description">
+            Open Unscheduled to find tasks without a deadline or planned time, including ones added by Home Assistant automations.
+          </p>}
         </div>
       </div>
 
@@ -517,6 +553,28 @@ const completionPercent = todayCompletionPercent(completedTodayCount, remainingC
         </div>
       </div>
 
+      {tasksUnavailable ? (
+        <div class="alert alert-warning" role="status">
+          We couldn’t load the tasks for this Board.
+          <button type="button" class="btn btn-sm" data-today-refresh>Retry</button>
+        </div>
+      ) : <>
+      <div class="today-section" id="section-work-blocks" hidden={plannedTasks.length === 0}>
+        <button type="button" class="today-section__header today-section__toggle"
+          aria-controls="today-work-blocks-list" aria-expanded="true">
+          <Icon name="chevron-down" size={14} class="today-section__icon" />
+          <span class="today-section__title">
+            <Icon name="clock" size={16} /> {t("work_block.section", language)}
+          </span>
+          <span class="today-section__count">{plannedTasks.length}</span>
+        </button>
+        <div class="today-section__list" id="today-work-blocks-list" data-today-task-list>
+          {plannedTasks.map(task => (
+            <TaskListItem task={task} planning={planning} showActions section={t("work_block.section", language)} />
+          ))}
+        </div>
+      </div>
+
       <div class="today-section" id="section-pinned" hidden={pinnedTasks.length === 0}>
         <button type="button" class="today-section__header today-section__toggle"
           aria-controls="today-pinned-list" aria-expanded="true">
@@ -528,7 +586,7 @@ const completionPercent = todayCompletionPercent(completedTodayCount, remainingC
         </button>
         <div class="today-section__list" id="today-pinned-list" data-today-task-list>
           {pinnedTasks.map(task => (
-            <TaskListItem task={task} showSnooze showActions focusDueLabel={focusCandidateIds.has(task.id) ? focusDueLabel(task) : undefined} section="Promoted" />
+            <TaskListItem task={task} planning={planning} showSnooze showActions focusDueLabel={focusCandidateIds.has(task.id) ? focusDueLabel(task) : undefined} section="Promoted" />
           ))}
         </div>
       </div>
@@ -547,23 +605,26 @@ const completionPercent = todayCompletionPercent(completedTodayCount, remainingC
             <EmptyState
               title={remainingCount === 0 && completedTodayCount > 0 ? "Today’s tasks are complete" : "Nothing due today"}
               icon="check"
-              actionText="Add a task"
+              actionText={canCreate ? "Add a task" : undefined}
               actionEvent="meitheal:new-task"
             />
           </div>
           {todayTasks.map(task => (
-            <TaskListItem task={task} showSnooze showActions focusDueLabel={reopening ? focusDueLabel(task) : undefined} section="Due Today" />
+            <TaskListItem task={task} planning={planning} showSnooze showActions focusDueLabel={reopening ? focusDueLabel(task) : undefined} section="Due Today" />
           ))}
         </div>
       </div>
 
+      </>}
+
       <BoardRoutineCheckins scope={workScope} placement={placement} contextName={pagePlacement.project?.name ?? pagePlacement.area?.name} />
 
 
+      {!tasksUnavailable && <>
       <details class="today-completed-tasks" hidden={completedTaskSummaries.length === 0}>
         <summary>Completed today ({completedTodayCount})</summary>
         <p hidden={completedTaskSummaries.length >= completedTodayCount}>
-          Showing {completedTaskSummaries.length} of {completedTodayCount} completions. Archive applies to all {completedTodayCount}.
+          Showing {completedTaskSummaries.length} of {completedTodayCount} completions.{canArchive && ` Archive applies to all ${completedTodayCount}.`}
         </p>
         <ul>
           {completedTaskSummaries.map(task => (
@@ -575,11 +636,11 @@ const completionPercent = todayCompletionPercent(completedTodayCount, remainingC
             </li>
           ))}
         </ul>
-        <div class="today-completed-tasks__actions">
+        {canArchive && <div class="today-completed-tasks__actions">
           <button type="button" class="btn btn-outline" data-today-archive={todayIsoDate}>
             <Icon name="check" size={16} /> Archive completed
           </button>
-        </div>
+        </div>}
       </details>
 
       <div class:list={["today-section", { "today-section--collapsed": !unscheduled }]} id="section-unscheduled" hidden={!unscheduled && unscheduledCount <= 0}>
@@ -599,7 +660,7 @@ const completionPercent = todayCompletionPercent(completedTodayCount, remainingC
                   {unscheduled.total ? `Showing ${unscheduled.first}–${unscheduled.last} of ${unscheduled.total}` : "No unscheduled tasks match these filters"}
                 </p>
                 {unscheduled.items.map(task => (
-                  <TaskListItem task={task} showActions section="Unscheduled" />
+                  <TaskListItem task={task} planning={planning} showActions section="Unscheduled" />
                 ))}
                 {unscheduled.pages > 1 && <nav class="today-unscheduled-pagination" aria-label="Unscheduled tasks pages">
                   {unscheduled.number > 1 && (
@@ -616,6 +677,7 @@ const completionPercent = todayCompletionPercent(completedTodayCount, remainingC
           <button type="button" class="btn btn-sm" id="today-unscheduled-retry" hidden>Retry</button>
         </div>
       </div>
+      </>}
     </section>
 
     <CachedHtmlSlot cacheKey={habits.length === 0 ? `today-habits-empty:${habitsEnabled}` : null}>
@@ -654,6 +716,7 @@ const completionPercent = todayCompletionPercent(completedTodayCount, remainingC
                     <span class="habit-card__meta">
                       {habit.currentStreak > 0 && <span class="habit-card__streak"><Icon name="flame" size={14} sprite />{habit.currentStreak}</span>}
                       <span class="habit-card__total">{habit.totalCompletions} total</span>
+                      {habit.scheduleActive === false && <span class="habit-card__inactive">{t("routine_preview.end", language)}</span>}
                       {!habit.projectActive && <span class="habit-card__inactive">Paused project</span>}
                       {habit.todayTaskId && <a class="habit-card__task-link" href={taskDetailPath(habit.todayTaskId)}>View task</a>}
                     </span>
@@ -661,7 +724,7 @@ const completionPercent = todayCompletionPercent(completedTodayCount, remainingC
                   <button
                     type="button"
                     class="habit-card__complete btn btn-sm"
-                    disabled={habit.todayCompleted || !canCompleteRoutine || !habit.projectActive}
+                    disabled={habit.todayCompleted || !canCompleteRoutine || !habit.projectActive || habit.scheduleActive === false}
                     aria-pressed={habit.todayCompleted ? "true" : "false"}
                   >
                     {habit.todayCompleted ? <><Icon name="check" size={14} sprite /> Done</> : "Complete"}
@@ -727,6 +790,52 @@ const completionPercent = todayCompletionPercent(completedTodayCount, remainingC
 </Layout>
 
 <style is:inline>
+  #today-now {
+    padding: 0 16px;
+    margin-bottom: 16px;
+    display: block;
+  }
+  #today-now summary, .today-now-options, .today-now-options label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  #today-now summary {
+    cursor: pointer;
+    min-height: 44px;
+    font-weight: 600;
+  }
+  #today-now summary::after {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border: solid currentColor;
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg);
+    margin-inline-start: auto;
+  }
+  #today-now[open] summary::after { transform: rotate(-135deg); }
+  #today-now summary span, #today-now [data-now-status] { font-size: .85rem; font-weight: 400; }
+  .today-now-options { gap: 8px 20px; font-size: .875rem; margin-block: 4px 12px; }
+  .today-now-options input { accent-color: var(--accent); }
+  .today-now-options label { min-height: 36px; }
+  .today-now-options a { margin-inline-start: auto; }
+  #today-now ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+    gap: 12px;
+    list-style: none;
+    padding: 0;
+    margin-bottom: 12px;
+    font-size: .9rem;
+  }
+  #today-now li {
+    padding-left: 12px;
+    border-left: 3px solid var(--accent);
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+  }
   /* Shared section and flow styles are in _page-shell.css. */
   #page-shell {
     gap: 1.5rem;

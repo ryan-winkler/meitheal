@@ -1413,9 +1413,9 @@ coreTest("verified members receive durable receipts and queue APIs fail closed",
     const agent = { authorization: `Bearer ${token}` }
     expect((await api.get(at("/api/feedback"), { headers: { ...admin, ...agent } })).status()).toBe(403)
     expect((await api.post(at("/api/export/database.sqlite"), { headers: { ...admin, ...agent } })).status()).toBe(403)
-    const tools = await api.post(at("/api/mcp"), {
-      headers: { ...agent, origin }, data: { jsonrpc: "2.0", id: 1, method: "tools/list" },
-    })
+    const listTools = { headers: { ...agent, origin }, data: { jsonrpc: "2.0", id: 1, method: "tools/list" } }
+    expect((await api.post(at("/api/mcp"), listTools)).status()).toBe(403)
+    const tools = await api.post(origin + "/api/mcp", listTools)
     expect(tools.status(), await tools.text()).toBe(200)
     const catalog = (await tools.json()).result.tools as { name: string }[]
     expect(catalog.some(tool => tool.name === "createTask")).toBe(true)
@@ -1504,8 +1504,8 @@ coreTest("a live ingress role change prevents reuse of an administrator's Custom
 
 coreTest("Settings offers GitHub support without a local feedback form or queue", async ({ browser }) => {
   const cases = [
-    { role: "member", locale: "ga", issue: "Fadhbanna ar GitHub", discussions: "Plé ar GitHub", guides: "Treoracha" },
-    { role: "admin", locale: "en", issue: "GitHub Issues", discussions: "GitHub Discussions", guides: "Guides" },
+    { role: "member", locale: "ga", issue: "Tuairiscigh fadhb", discussions: "Plé ar GitHub", guides: "Treoracha" },
+    { role: "admin", locale: "en", issue: "Report a problem", discussions: "GitHub Discussions", guides: "Guides" },
   ]
   for (const { role, locale, issue, discussions, guides } of cases) {
     const context = await browser.newContext({ extraHTTPHeaders: {}, viewport: { width: 320, height: 812 } })
@@ -1522,9 +1522,9 @@ coreTest("Settings offers GitHub support without a local feedback form or queue"
 
       const help = appPanel.locator("#help-support-card")
       const links = [
-        { name: issue, href: "https://github.com/ryan-winkler/meitheal/issues/new/choose" },
+        { name: issue, href: "https://github.com/ryan-winkler/meitheal-ha-addon/issues/new/choose" },
         { name: discussions, href: "https://github.com/ryan-winkler/meitheal/discussions" },
-        { name: guides, href: "https://github.com/ryan-winkler/meitheal/blob/main/docs/index.md" },
+        { name: guides, href: "https://github.com/ryan-winkler/meitheal/blob/dev/docs/index.md" },
       ]
       for (const { name, href } of links) {
         const link = help.getByRole("link", { name, exact: true })
@@ -1536,6 +1536,8 @@ coreTest("Settings offers GitHub support without a local feedback form or queue"
       }
 
       const issues = help.getByRole("link", { name: issue, exact: true })
+      await expect(issues).toHaveAccessibleDescription(locale === "ga" ? /poiblí/ : /public/)
+      await expect(help.locator(".settings-security-link")).toHaveAttribute("href", "mailto:hi@ryanw.eu")
       const bounds = await issues.boundingBox()
       expect(bounds).not.toBeNull()
       expect(bounds!.x).toBeGreaterThanOrEqual(0)

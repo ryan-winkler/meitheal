@@ -1,3 +1,4 @@
+import { browserStreamView } from "@domains/auth"
 import { currentBoardGrantRevision } from "../../domains/tasks/persistence/board-grant-fence"
 import { resolveBoardRequestScope } from "../../lib/board-request-context"
 import { boardScopeErrorResponse, boardScopeResponse } from "../../lib/board-http"
@@ -183,6 +184,9 @@ export const HEAD: APIRoute = async context => {
 }
 
 export const GET: APIRoute = async context => {
+  if (context.locals.localAccount && context.url.searchParams.get("view") !== browserStreamView(context.locals.localAccount)) {
+    return new Response(null, { status: 401 })
+  }
   const { request } = context
   const transport = getIngressTransport()
   const socket = transport?.sseSocket

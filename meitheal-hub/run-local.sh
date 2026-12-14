@@ -1,7 +1,7 @@
 #!/bin/bash
-# Meitheal Hub — Local testing entrypoint (no bashio/Supervisor)
+# Explicit isolated operator or authenticated standalone service.
 #
-# Usage: podman run --rm -p 127.0.0.1:3333:3000 -v /tmp/meitheal-data:/data --entrypoint /run-local.sh local/meitheal-hub
+# Usage: podman run --rm --network host -v meitheal-local:/data --entrypoint /run-local.sh local/meitheal-hub
 set -eu
 if (set -o pipefail) 2>/dev/null; then
   set -o pipefail
@@ -103,27 +103,27 @@ export MEITHEAL_LOG_REDACTION="${MEITHEAL_LOG_REDACTION:-true}"
 export MEITHEAL_AUDIT_ENABLED="${MEITHEAL_AUDIT_ENABLED:-true}"
 export MEITHEAL_DB_URL="${MEITHEAL_DB_URL:-file:/data/meitheal.db}"
 export MEITHEAL_RUNTIME="${MEITHEAL_RUNTIME:-standalone}"
-export HOST="${HOST:-0.0.0.0}"
+export NODE_ENV=production
+export MEITHEAL_MODE="${MEITHEAL_MODE-local}"
+case "$MEITHEAL_MODE" in
+  local|standalone) ;;
+  *) echo "Use local or standalone mode with /run-local.sh." >&2; exit 1 ;;
+esac
+export HOST="${HOST:-127.0.0.1}"
 export PORT="${PORT:-3000}"
+export HOME=/data
 apply_resolved_node_options
 
-echo "=== Meitheal Hub — Local Testing Mode ==="
-echo "Runtime: ${MEITHEAL_RUNTIME} | DB: ${MEITHEAL_DB_URL} | Port: ${PORT}"
-
 cd /opt/meitheal/apps/web
-
-# Ensure data dir is writable
-mkdir -p /data 2>/dev/null || true
-
-# Run migrations before starting the web server.
-node scripts/migrate.mjs
-export MEITHEAL_STARTUP_BACKUP_HANDLED=1
-
-# Verify build output exists
-if [ ! -f dist/server/entry.mjs ]; then
-  echo "ERROR: Missing dist/server/entry.mjs"
-  exit 1
+test -f scripts/serve.mjs && test -f dist/server/entry.mjs || exit 1
+if [ "$(id -u)" = 0 ]; then
+  s6-setuidgid meitheal node scripts/check-launch.mjs
+  mkdir -p /data
+  if [ -z "$(ls -A /data)" ]; then
+    chown meitheal:meitheal /data
+    chmod 0700 /data
+  fi
+  exec s6-setuidgid meitheal node scripts/serve.mjs
 fi
-
-echo "Starting Meitheal on ${HOST}:${PORT}..."
-exec node dist/server/entry.mjs
+node scripts/check-launch.mjs
+exec node scripts/serve.mjs

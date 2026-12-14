@@ -10,25 +10,26 @@ import {
   type ShoppingCategoryOption,
 } from "./shopping-items"
 import { settingsStore } from "./settings-store"
+import { byId, domEl } from "./settings-utils"
 import { showToast } from "./toast"
 
 export function initSettingsShoppingCategories(signal: AbortSignal): void {
-  const root = document.getElementById("shopping-categories-editor")
+  const root = byId("shopping-categories-editor")
   if (!root || root.dataset.shoppingCatReady === "true") return
   root.dataset.shoppingCatReady = "true"
   signal.addEventListener("abort", () => {
     delete root.dataset.shoppingCatReady
   }, { once: true })
 
-  const listEl = document.getElementById("shopping-cat-list")
-  const addForm = document.getElementById("shopping-cat-add-form") as HTMLFormElement | null
-  const addInput = document.getElementById("shopping-cat-new-input") as HTMLInputElement | null
-  const fileInput = document.getElementById("shopping-cat-file-input") as HTMLInputElement | null
-  const resetBtn = document.getElementById("shopping-cat-reset-btn") as HTMLButtonElement | null
-  const pasteInput = document.getElementById("shopping-cat-paste-input") as HTMLTextAreaElement | null
-  const mergeBtn = document.getElementById("shopping-cat-merge-btn") as HTMLButtonElement | null
-  const replaceBtn = document.getElementById("shopping-cat-replace-btn") as HTMLButtonElement | null
-  const statusEl = document.getElementById("shopping-cat-status")
+  const listEl = byId("shopping-cat-list")
+  const addForm = byId<HTMLFormElement>("shopping-cat-add-form")
+  const addInput = byId<HTMLInputElement>("shopping-cat-new-input")
+  const fileInput = byId<HTMLInputElement>("shopping-cat-file-input")
+  const resetBtn = byId<HTMLButtonElement>("shopping-cat-reset-btn")
+  const pasteInput = byId<HTMLTextAreaElement>("shopping-cat-paste-input")
+  const mergeBtn = byId<HTMLButtonElement>("shopping-cat-merge-btn")
+  const replaceBtn = byId<HTMLButtonElement>("shopping-cat-replace-btn")
+  const statusEl = byId("shopping-cat-status")
 
   let categories: ShoppingCategoryOption[] = defaultShoppingCategories()
 
@@ -60,16 +61,14 @@ export function initSettingsShoppingCategories(signal: AbortSignal): void {
     if (!listEl) return
     listEl.replaceChildren(
       ...categories.map((cat) => {
-        const chip = document.createElement("div")
-        chip.className = "shopping-cat-chip"
+        const chip = domEl("div", "shopping-cat-chip")
         chip.setAttribute("role", "listitem")
 
-        const label = document.createElement("span")
-        label.className = "shopping-cat-chip__label"
+        const label = domEl("span", "shopping-cat-chip__label")
         label.textContent = cat.label
         label.title = `${cat.label} (${cat.slug})`
 
-        const removeBtn = document.createElement("button")
+        const removeBtn = domEl("button")
         removeBtn.type = "button"
         removeBtn.className = "shopping-cat-chip__remove"
         removeBtn.setAttribute("aria-label", `Remove ${cat.label}`)

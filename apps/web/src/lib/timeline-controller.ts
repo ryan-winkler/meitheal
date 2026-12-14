@@ -520,9 +520,13 @@ function hideTooltip() {
 
 // ── T5: Click Popup ────────────────────────────────────────────────────────
 
-function showPopup(bar: GanttBar, x: number, y: number, _parent: HTMLElement, renderSignal?: AbortSignal) {
-  const existing = document.querySelector(".gantt-popup")
-  if (existing) existing.remove()
+let popupController: AbortController | undefined
+
+function showPopup(bar: GanttBar, x: number, y: number, renderSignal: AbortSignal, opener?: SVGGElement) {
+  popupController?.abort()
+  const controller = new AbortController()
+  popupController = controller
+  const signal = AbortSignal.any([controller.signal, renderSignal])
 
   const popup = document.createElement("div")
   popup.className = "gantt-popup"
@@ -577,12 +581,12 @@ function showPopup(bar: GanttBar, x: number, y: number, _parent: HTMLElement, re
   detailLink.textContent = "View Details →"
   detailLink.addEventListener("click", () => {
     window.dispatchEvent(new CustomEvent("meitheal:open-task", { detail: { taskId: bar.id } }))
-    popup.remove()
-    cleanupClose()
-  })
+    controller.abort()
+  }, { signal })
   popup.appendChild(detailLink)
 
   document.body.appendChild(popup)
+  if (opener) detailLink.focus({ preventScroll: true })
 
   // Ensure popup is within viewport
   requestAnimationFrame(() => {
@@ -599,35 +603,16 @@ function showPopup(bar: GanttBar, x: number, y: number, _parent: HTMLElement, re
     }
   })
 
-  // M1: Close on click outside — properly cleaned up
-  const cleanupClose = () => {
-    document.removeEventListener("click", close)
-    document.removeEventListener("keydown", escClose)
-  }
-  const close = (e: MouseEvent) => {
-    if (!popup.contains(e.target as Node)) {
-      popup.remove()
-      cleanupClose()
-    }
-  }
-  // P8: Escape key also closes popup
-  const escClose = (e: KeyboardEvent) => {
-    if (e.key === "Escape") {
-      popup.remove()
-      cleanupClose()
-    }
-  }
-  setTimeout(() => {
-    document.addEventListener("click", close)
-    document.addEventListener("keydown", escClose)
-  }, 10)
-
-  // P8: Auto-close popup on re-render (signal aborted)
-  // Also cleans up click/keydown listeners as a safety net against leaks
-  renderSignal?.addEventListener("abort", () => {
-    popup.remove()
-    cleanupClose()
-  })
+  signal.addEventListener("abort", () => popup.remove(), { once: true })
+  document.addEventListener("click", event => {
+    if (!popup.contains(event.target as Node)) controller.abort()
+  }, { signal })
+  document.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || event.defaultPrevented || hasPriorityOverlay()) return
+    const restoreFocus = popup.contains(document.activeElement)
+    controller.abort()
+    if (restoreFocus) opener?.focus({ preventScroll: true })
+  }, { signal })
 }
 
 // ── M1: Data-Level Bar Filter ──────────────────────────────────────────────
@@ -689,6 +674,7 @@ interface HierarchyBar extends GanttBar {
 /** Collapsed parent IDs — persisted in module scope across re-renders */
 const collapsedParents = new Set<string>()
 const collapsedGroups = new Set<string>()
+let collapseContext: TaskApiContext | null = null
 const GROUP_ROW_SELECTOR = "[role=heading][data-row-index]"
 
 function readAreaGroupLabels(json: string): typeof areaLookup {
@@ -1262,8 +1248,12 @@ function renderGantt(
   onManualReorder?: (orderedTaskIds: string[], movedTaskId: string, newGroupField?: string, newGroupRawValue?: string | null) => Promise<void>,
 ) {
   if (groupByKey === "assigned") groupByKey = "assignee"
-  const focusedGroup = document.activeElement?.closest<HTMLElement>(GROUP_ROW_SELECTOR)
-  const focusGroupId = showSidebar && focusedGroup && outerContainer.contains(focusedGroup) &&
+  const focused = outerContainer.contains(document.activeElement) ? document.activeElement : null
+  const focusedGroup = focused?.closest<HTMLElement>(GROUP_ROW_SELECTOR)
+  const focusedTask = focused?.matches(".gantt-bar, .gantt-milestone, .gantt-sidebar-row[data-task-id]:not([role=heading])")
+    ? focused.getAttribute("data-task-id") : null
+  const focusedDivider = showSidebar && focused?.matches(".gantt-unscheduled-divider")
+  const focusGroupId = showSidebar && focusedGroup &&
     outerContainer.dataset.timelineGrouping === groupByKey ? focusedGroup.dataset.taskId : undefined
   outerContainer.dataset.timelineGrouping = groupByKey
   // Preserve horizontal & vertical scroll across re-renders (e.g. inline drag/resize, collapse, or edge expansion)
@@ -1323,6 +1313,7 @@ function renderGantt(
   }
 
   if (undatedTasks.length > 0) {
+    if (showSidebar) navigableRowIndices.push(displayRows.length)
     displayRows.push({ kind: "divider", rowIndex: displayRows.length, count: undatedTasks.length })
     if (!unscheduledCollapsed) {
       for (let ui = 0; ui < undatedTasks.length; ui++) {
@@ -1330,6 +1321,7 @@ function renderGantt(
         const rowIndex = displayRows.length
         displayRows.push({ kind: "unscheduled", rowIndex, task: ut, unscheduledIndex: ui })
         taskRowIndexById.set(ut.id, rowIndex)
+        if (showSidebar) navigableRowIndices.push(rowIndex)
       }
     }
   }
@@ -1337,12 +1329,6 @@ function renderGantt(
   const totalRowCount = displayRows.length
   const totalRowsHeight = totalRowCount * ROW_HEIGHT + 20
   const totalHeight = HEADER_HEIGHT + totalRowsHeight
-  const totalColumnCount = Math.max(1, Math.ceil(totalDays / config.unitDays))
-
-  outerContainer.setAttribute("role", "grid")
-  outerContainer.setAttribute("aria-label", "Task timeline Gantt chart")
-  outerContainer.setAttribute("aria-rowcount", String(totalRowCount))
-  outerContainer.setAttribute("aria-colcount", String(totalColumnCount))
 
   // Clear previous render
   outerContainer.replaceChildren()
@@ -1612,7 +1598,7 @@ function renderGantt(
       const nextMonth = new Date(hCursor.getFullYear(), hCursor.getMonth() + 1, 1)
       const colW = Math.max(40, daysBetween(hCursor, nextMonth) * pxPerDay)
       const lower = svgEl("text", {
-        x: x + colW / 2, y: HEADER_HEIGHT - 10,
+        x: x + colW / 2, y: HEADER_HEIGHT - 6,
         "text-anchor": "middle", fill: "var(--text-muted)", "font-size": 11, "font-family": "inherit",
       })
       lower.textContent = SHORT_MONTHS[hCursor.getMonth()] ?? config.headerFormat(hCursor)
@@ -1622,7 +1608,7 @@ function renderGantt(
       if (upperText !== lastUpper) {
         lastUpper = upperText
         const upper = svgEl("text", {
-          x: x + 4, y: 18, "text-anchor": "start",
+          x: x + 4, y: 15, "text-anchor": "start",
           fill: "var(--text-primary)", "font-size": 12, "font-weight": 600, "font-family": "inherit",
         })
         upper.textContent = upperText
@@ -1635,7 +1621,7 @@ function renderGantt(
       const date = addDays(rangeStart, d)
       const x = d * pxPerDay
       const lower = svgEl("text", {
-        x: x + config.columnWidth / 2, y: HEADER_HEIGHT - 10,
+        x: x + config.columnWidth / 2, y: HEADER_HEIGHT - 6,
         "text-anchor": "middle", fill: "var(--text-muted)", "font-size": 11, "font-family": "inherit",
       })
       lower.textContent = config.headerFormat(date)
@@ -1645,7 +1631,7 @@ function renderGantt(
       if (upperText !== lastUpper) {
         lastUpper = upperText
         const upper = svgEl("text", {
-          x: x + 4, y: 18, "text-anchor": "start",
+          x: x + 4, y: 15, "text-anchor": "start",
           fill: "var(--text-primary)", "font-size": 12, "font-weight": 600, "font-family": "inherit",
         })
         upper.textContent = upperText
@@ -1673,15 +1659,16 @@ function renderGantt(
     todayHeaderClone = svgEl("g", { class: "gantt-today" })
     todayHeaderClone.appendChild(
       svgEl("polygon", {
-        points: `${todayX},4 ${todayX + 6},12 ${todayX},20 ${todayX - 6},12`,
+        points: `${todayX},23 ${todayX + 5},28 ${todayX},33 ${todayX - 5},28`,
         fill: "#EF4444",
       }),
     )
+    // Use the space between the two date rows, including at the chart edges.
+    const placeBefore = todayX + 48 > totalWidth
     const todayLabel = svgEl("text", {
-      x: todayX, y: HEADER_HEIGHT - 2,
-      "text-anchor": "middle", fill: "#EF4444",
+      x: todayX + (placeBefore ? -9 : 9), y: 32,
+      "text-anchor": placeBefore ? "end" : "start", fill: "var(--danger-text)",
       "font-size": 10, "font-weight": 700, "font-family": "inherit",
-      opacity: 0.95,
     })
     todayLabel.textContent = "Today"
     todayHeaderClone.appendChild(todayLabel)
@@ -1836,7 +1823,6 @@ function renderGantt(
       row.setAttribute("role", "heading")
       row.setAttribute("aria-label", `Group: ${groupName}`)
       row.setAttribute("aria-level", "3")
-      row.setAttribute("aria-rowindex", String(rowIndex + 1))
       row.dataset.rowIndex = String(rowIndex)
       row.dataset.taskId = bar.id
       if (bar.groupRawField) row.dataset.groupRawField = bar.groupRawField
@@ -1891,7 +1877,6 @@ function renderGantt(
       const groupSvg = svgEl("g", {
         class: "gantt-group-row",
         "data-row-index": rowIndex,
-        "aria-rowindex": rowIndex + 1,
       })
       groupSvg.appendChild(svgEl("rect", {
         x: 0, y: svgRowY, width: totalWidth, height: ROW_HEIGHT,
@@ -1904,10 +1889,12 @@ function renderGantt(
     }
 
     if (dRow.kind === "divider") {
-      const divider = document.createElement("div")
+      const divider = document.createElement("button")
+      divider.type = "button"
       divider.className = "gantt-unscheduled-divider"
+      divider.setAttribute("aria-expanded", String(!unscheduledCollapsed))
+      divider.setAttribute("aria-label", `Unscheduled (${dRow.count})`)
       divider.dataset.rowIndex = String(rowIndex)
-      divider.setAttribute("aria-rowindex", String(rowIndex + 1))
       divider.style.cssText = `
         ${useFlowLayout ? "position:relative;" : `position:absolute;left:0;right:0;top:${rowTop}px;`}height:${ROW_HEIGHT}px;
         display:flex;align-items:center;padding:0 8px;
@@ -1927,7 +1914,6 @@ function renderGantt(
       const divSvg = svgEl("g", {
         class: "gantt-divider-row",
         "data-row-index": rowIndex,
-        "aria-rowindex": rowIndex + 1,
       })
       divSvg.appendChild(svgEl("rect", {
         x: 0, y: svgRowY, width: totalWidth, height: ROW_HEIGHT,
@@ -1956,7 +1942,6 @@ function renderGantt(
       utRow.setAttribute("role", "button")
       utRow.setAttribute("tabindex", "0")
       utRow.setAttribute("aria-label", `Unscheduled: ${utName}`)
-      utRow.setAttribute("aria-rowindex", String(rowIndex + 1))
       utRow.dataset.rowIndex = String(rowIndex)
       utRow.dataset.taskId = ut.id
       const baseBg = ui % 2 === 0 ? "transparent" : "var(--bg-secondary, rgba(255,255,255,0.02))"
@@ -2052,7 +2037,6 @@ function renderGantt(
       const utSvg = svgEl("g", {
         class: "gantt-unscheduled-row",
         "data-row-index": rowIndex,
-        "aria-rowindex": rowIndex + 1,
       })
       const hintText = svgEl("text", {
         x: totalWidth / 2, y: svgRowY + ROW_HEIGHT / 2 + 1,
@@ -2133,7 +2117,6 @@ function renderGantt(
     row.setAttribute("role", "button")
     row.setAttribute("tabindex", "0")
     row.setAttribute("aria-label", `Navigate to ${bar.name}`)
-    row.setAttribute("aria-rowindex", String(rowIndex + 1))
     row.dataset.rowIndex = String(rowIndex)
     row.dataset.taskId = bar.id
     if (useFlowLayout) {
@@ -2265,7 +2248,6 @@ function renderGantt(
         "data-task-id": bar.id,
         "data-row-index": rowIndex,
         "data-bar-index": rowIndex,
-        "aria-rowindex": rowIndex + 1,
         ...(activeTimelineWrites.has(bar.id) ? { "aria-busy": "true" } : {}),
         tabindex: 0,
         role: "button",
@@ -2305,7 +2287,6 @@ function renderGantt(
       "data-task-id": bar.id,
       "data-row-index": rowIndex,
       "data-bar-index": rowIndex,
-      "aria-rowindex": rowIndex + 1,
       ...(activeTimelineWrites.has(bar.id) ? { "aria-busy": "true" } : {}),
       tabindex: 0,
       role: "button",
@@ -2469,9 +2450,9 @@ function renderGantt(
     if (force) measureVirtualWindow()
     const startRow = useFlowLayout ? 0 : Math.max(0, Math.floor(latestScrollTop / ROW_HEIGHT) - 8)
     const endRow = useFlowLayout ? totalRowCount - 1 : Math.min(totalRowCount - 1, Math.ceil((latestScrollTop + latestViewportHeight) / ROW_HEIGHT) + 8)
-    const group = document.activeElement?.closest<HTMLElement>(GROUP_ROW_SELECTOR)
-    const focusRow = group && sidebarTrack.contains(group)
-      ? Number(group.dataset.rowIndex)
+    const focusedRow = document.activeElement?.closest<HTMLElement>("[data-row-index]")
+    const focusRow = focusedRow && sidebarTrack.contains(focusedRow)
+      ? Number(focusedRow.dataset.rowIndex)
       : taskRowIndexById.get(activeFocusedTaskId ?? "") ?? -1
     const dragRow = activeDragTaskId !== null ? (taskRowIndexById.get(activeDragTaskId) ?? -1) : -1
     const windowKey = `${startRow}:${endRow}:${focusRow}:${dragRow}`
@@ -2535,9 +2516,9 @@ function renderGantt(
 
   sidebarTrack.addEventListener("focusin", (e) => {
     const target = e.target as Element | null
-    const group = target?.closest<HTMLElement>(GROUP_ROW_SELECTOR)
-    if (group) {
-      const rowIndex = Number(group.dataset.rowIndex)
+    const sidebarRow = target?.closest<HTMLElement>(`${GROUP_ROW_SELECTOR}, .gantt-unscheduled-divider, .gantt-sidebar-row--unscheduled`)
+    if (sidebarRow) {
+      const rowIndex = Number(sidebarRow.dataset.rowIndex)
       focusedNavPos = navigableRowIndices.indexOf(rowIndex)
       activeFocusedTaskId = null
       scrollRowIntoView(rowIndex)
@@ -2583,7 +2564,7 @@ function renderGantt(
         behavior: REDUCED_MOTION ? "instant" : "smooth",
       })
     }
-    showPopup(dRow.bar, e.clientX, e.clientY, document.body, signal)
+    showPopup(dRow.bar, e.clientX, e.clientY, signal)
   }, { signal })
 
   // Mount SortableJS on sidebarTrack when using flow layout (reorder/swap + nested group move)
@@ -2706,7 +2687,7 @@ function renderGantt(
     const dRow = displayRows[rIdx]
     if (dRow?.kind !== "bar" || activeTimelineWrites.has(dRow.bar.id)) return
     hideTooltip()
-    showPopup(dRow.bar, e.clientX, e.clientY, document.body, signal)
+    showPopup(dRow.bar, e.clientX, e.clientY, signal)
   }, { signal })
 
   barsGroup.addEventListener("keydown", (e) => {
@@ -2718,7 +2699,7 @@ function renderGantt(
     if (dRow?.kind !== "bar") return
     e.preventDefault()
     const rect = groupEl.getBoundingClientRect()
-    showPopup(dRow.bar, rect.left, rect.bottom, document.body, signal)
+    showPopup(dRow.bar, rect.left, rect.bottom, signal, groupEl)
   }, { signal })
 
   // ── Sync sidebar + header scroll with chart (rAF-coalesced windowing) ─
@@ -2864,16 +2845,23 @@ function renderGantt(
   if (preservedScrollTop > 0) {
     scrollWrapper.scrollTop = preservedScrollTop
   }
-  const groupFocusRow = focusGroupId === undefined ? -1 : displayRows.findIndex(row =>
-    row.kind === "group" && row.bar.id === focusGroupId,
-  )
-  if (groupFocusRow >= 0) scrollRowIntoView(groupFocusRow)
+  let restoreRow = -1
+  if (focusGroupId !== undefined) {
+    restoreRow = displayRows.findIndex(row => row.kind === "group" && row.bar.id === focusGroupId)
+  } else if (focusedDivider) {
+    restoreRow = displayRows.findIndex(row => row.kind === "divider")
+  } else if (focusedTask) {
+    restoreRow = taskRowIndexById.get(focusedTask) ?? -1
+  }
   sidebarTrack.style.transform = `translateY(-${scrollWrapper.scrollTop}px)`
   headerSvg.style.transform = `translateX(-${scrollWrapper.scrollLeft}px)`
   updateVisibleRangeLabel()
   syncVirtualWindow(true)
   recentlySettledBarId = null
-  mountedRows.get(groupFocusRow)?.sidebarEl.querySelector("button")?.focus({ preventScroll: true })
+  if (restoreRow >= 0) {
+    const position = navigableRowIndices.indexOf(restoreRow)
+    if (position >= 0) focusNavigableRow(position)
+  }
 
   // ── T5: Scroll-to-Today FAB + Toolbar Date Steppers ──────────────────
 
@@ -2950,6 +2938,10 @@ function renderGantt(
     sidebarRowEl?.classList.add("gantt-sidebar-row--focused")
     setChartRowHighlight(targetRowIndex)
 
+    if (targetRow?.kind === "divider" || targetRow?.kind === "unscheduled") {
+      mountedRows.get(targetRowIndex)?.sidebarEl.focus({ preventScroll: true })
+      return
+    }
     if (targetRow?.kind === "group") {
       sidebarRowEl?.querySelector("button")?.focus({ preventScroll: true })
       return
@@ -2970,8 +2962,12 @@ function renderGantt(
     const shortcutHelpOpen = Boolean(document.querySelector("#shortcut-modal:not(.hidden)"))
     if (hasPriorityOverlay() || modalTdOpen || searchHubOpen || shortcutHelpOpen) return
 
-    const tag = (e.target as HTMLElement).tagName
-    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target as HTMLElement)?.isContentEditable) return
+    const target = e.target
+    if (e.defaultPrevented || !(target instanceof Element)) return
+    if (target !== document.body && target !== document.documentElement) {
+      if (!outerContainer.contains(target)) return
+      if (!target.matches(".gantt-bar, .gantt-milestone, .gantt-sidebar-row, .gantt-sidebar-toggle, .gantt-unscheduled-divider")) return
+    }
     if (isDisabledCharacterShortcut(e.key)) return
 
     switch (e.key) {
@@ -3032,11 +3028,56 @@ function renderGantt(
   document.addEventListener("keydown", keyHandler, { signal })
 
   svg.addEventListener("click", () => {
-    document.querySelectorAll(".gantt-popup").forEach(p => p.remove())
+    popupController?.abort()
   }, { signal })
 }
 
 // ── T3: Drag Helpers (In-Place Attribute Mutation on Retained Node) ────────
+
+function trackTimelineDrag(
+  parent: AbortSignal,
+  start: MouseEvent | TouchEvent,
+  redraw: () => void,
+  onDragStateChange: (dragging: boolean) => void,
+  group: SVGGElement | null,
+  onMove: (event: MouseEvent | TouchEvent) => void,
+  onUp: (event: MouseEvent | TouchEvent) => void,
+): AbortController {
+  const drag = new AbortController()
+  const signal = AbortSignal.any([parent, drag.signal])
+  const cursor = document.body.style.cursor
+  onDragStateChange(true)
+  // A redraw cancels the gesture. Only a pointer release can commit dates.
+  signal.addEventListener("abort", () => {
+    document.body.style.cursor = cursor
+    group?.classList.remove("gantt-bar--dragging", "gantt-milestone--dragging")
+    onDragStateChange(false)
+  }, { once: true })
+  const finish = (event: MouseEvent | TouchEvent) => {
+    drag.abort()
+    onUp(event)
+  }
+  if ("touches" in start) {
+    const cancel = () => {
+      drag.abort()
+      redraw()
+    }
+    document.addEventListener("touchstart", event => {
+      if (event.touches.length > 1) cancel()
+    }, { signal, capture: true })
+    // Allow a tap to generate the native click. A drag must not open the popup.
+    document.addEventListener("touchmove", event => {
+      if (event.cancelable) event.preventDefault()
+      onMove(event)
+    }, { signal, passive: false })
+    document.addEventListener("touchend", finish, { signal })
+    document.addEventListener("touchcancel", cancel, { signal })
+  } else {
+    document.addEventListener("mousemove", onMove, { signal })
+    document.addEventListener("mouseup", finish, { signal })
+  }
+  return drag
+}
 
 function setupMilestoneDrag(
   milestoneGroup: SVGGElement,
@@ -3048,7 +3089,6 @@ function setupMilestoneDrag(
   onDragStateChange: (dragging: boolean) => void,
   onComplete: () => void,
 ) {
-  let isDragging = false
   let dragOriginX = 0
   let origPoints = ""
   let dragAbort: AbortController | null = null
@@ -3061,7 +3101,6 @@ function setupMilestoneDrag(
     }).join(" ")
 
   const onMove = (e: MouseEvent | TouchEvent) => {
-    if (!isDragging) return
     if ("touches" in e && (!e.touches || e.touches.length === 0)) return
     const clientX = "touches" in e ? e.touches[0]!.clientX : (e as MouseEvent).clientX
     const totalDx = clientX - dragOriginX
@@ -3071,13 +3110,6 @@ function setupMilestoneDrag(
   }
 
   const onUp = async (e: MouseEvent | TouchEvent) => {
-    if (!isDragging) return
-    isDragging = false
-    dragAbort?.abort()
-    dragAbort = null
-    onDragStateChange(false)
-    document.body.style.cursor = ""
-    milestoneGroup.classList.remove("gantt-milestone--dragging")
     if ("changedTouches" in e && (!e.changedTouches || e.changedTouches.length === 0)) {
       onComplete()
       return
@@ -3101,37 +3133,24 @@ function setupMilestoneDrag(
     }, onComplete)
   }
 
-  const attachActive = () => {
-    dragAbort?.abort()
-    dragAbort = new AbortController()
-    const activeSig = AbortSignal.any([signal, dragAbort.signal])
-    document.addEventListener("mousemove", onMove, { signal: activeSig })
-    document.addEventListener("mouseup", onUp, { signal: activeSig })
-    document.addEventListener("touchmove", onMove as unknown as EventListener, { signal: activeSig, passive: false })
-    document.addEventListener("touchend", onUp as unknown as EventListener, { signal: activeSig })
-  }
-
   milestoneGroup.addEventListener("mousedown", (e) => {
     if (e.button !== 0 || timelineWriteBlocked(bar.id)) return
-    isDragging = true
-    onDragStateChange(true)
     dragOriginX = e.clientX
     origPoints = poly.getAttribute("points") || ""
-    attachActive()
+    dragAbort?.abort()
+    dragAbort = trackTimelineDrag(signal, e, onComplete, onDragStateChange, milestoneGroup, onMove, onUp)
     e.preventDefault()
     e.stopPropagation()
   }, { signal })
 
   milestoneGroup.addEventListener("touchstart", (e) => {
     if (e.touches.length !== 1 || timelineWriteBlocked(bar.id)) return
-    isDragging = true
-    onDragStateChange(true)
     dragOriginX = e.touches[0]!.clientX
     origPoints = poly.getAttribute("points") || ""
-    attachActive()
-    e.preventDefault()
+    dragAbort?.abort()
+    dragAbort = trackTimelineDrag(signal, e, onComplete, onDragStateChange, milestoneGroup, onMove, onUp)
     e.stopPropagation()
-  }, { signal, passive: false })
+  }, { signal, passive: true })
 }
 
 function setupBarDrag(
@@ -3146,13 +3165,11 @@ function setupBarDrag(
   onDragStateChange: (dragging: boolean) => void,
   onComplete: () => void,
 ) {
-  let isDragging = false
   let dragOriginX = 0
   let dragAbort: AbortController | null = null
   const elemOrigPositions = new Map<Element, number>()
 
   const onMove = (e: MouseEvent | TouchEvent) => {
-    if (!isDragging) return
     if ("touches" in e && (!e.touches || e.touches.length === 0)) return
     const clientX = "touches" in e ? e.touches[0]!.clientX : (e as MouseEvent).clientX
     const totalDx = clientX - dragOriginX
@@ -3164,13 +3181,6 @@ function setupBarDrag(
   }
 
   const onUp = async (e: MouseEvent | TouchEvent) => {
-    if (!isDragging) return
-    isDragging = false
-    dragAbort?.abort()
-    dragAbort = null
-    onDragStateChange(false)
-    document.body.style.cursor = ""
-    barGroup.classList.remove("gantt-bar--dragging")
     if ("changedTouches" in e && (!e.changedTouches || e.changedTouches.length === 0)) {
       onComplete()
       return
@@ -3195,51 +3205,29 @@ function setupBarDrag(
     }, onComplete)
   }
 
-  const attachActiveDragListeners = () => {
+  const beginDrag = (e: MouseEvent | TouchEvent, clientX: number) => {
+    dragOriginX = clientX
+    elemOrigPositions.clear()
+    barGroup.querySelectorAll("rect, text").forEach(el => {
+      elemOrigPositions.set(el, Number(el.getAttribute("x") || 0))
+    })
     dragAbort?.abort()
-    dragAbort = new AbortController()
-    const activeSig = AbortSignal.any([signal, dragAbort.signal])
-    document.addEventListener("mousemove", onMove, { signal: activeSig })
-    document.addEventListener("mouseup", onUp, { signal: activeSig })
-    document.addEventListener("touchmove", onMove as unknown as EventListener, { signal: activeSig, passive: false })
-    document.addEventListener("touchend", onUp as unknown as EventListener, { signal: activeSig })
+    dragAbort = trackTimelineDrag(signal, e, onComplete, onDragStateChange, barGroup, onMove, onUp)
   }
 
   barGroup.addEventListener("mousedown", (e) => {
     const target = e.target as SVGElement
     if (target.style.cursor === "ew-resize") return
     if (e.button !== 0 || timelineWriteBlocked(bar.id)) return
-    isDragging = true
-    onDragStateChange(true)
-    dragOriginX = e.clientX
-    elemOrigPositions.clear()
-    barGroup.querySelectorAll("rect").forEach((r) => {
-      elemOrigPositions.set(r, Number(r.getAttribute("x") || 0))
-    })
-    barGroup.querySelectorAll("text").forEach((t) => {
-      elemOrigPositions.set(t, Number(t.getAttribute("x") || 0))
-    })
-    attachActiveDragListeners()
+    beginDrag(e, e.clientX)
     e.preventDefault()
     e.stopPropagation()
   }, { signal })
 
   barGroup.addEventListener("touchstart", (e) => {
     if (e.touches.length !== 1 || timelineWriteBlocked(bar.id)) return
-    const touch = e.touches[0]!
-    isDragging = true
-    onDragStateChange(true)
-    dragOriginX = touch.clientX
-    elemOrigPositions.clear()
-    barGroup.querySelectorAll("rect").forEach((r) => {
-      elemOrigPositions.set(r, Number(r.getAttribute("x") || 0))
-    })
-    barGroup.querySelectorAll("text").forEach((t) => {
-      elemOrigPositions.set(t, Number(t.getAttribute("x") || 0))
-    })
-    attachActiveDragListeners()
-    e.preventDefault()
-  }, { signal, passive: false })
+    beginDrag(e, e.touches[0]!.clientX)
+  }, { signal, passive: true })
 }
 
 function setupResizeDrag(
@@ -3259,7 +3247,6 @@ function setupResizeDrag(
   onDragStateChange: (dragging: boolean) => void,
   onComplete: () => void,
 ) {
-  let isDragging = false
   let dragOriginX = 0
   let origBarX = pos.x
   let origBarW = 0
@@ -3289,7 +3276,6 @@ function setupResizeDrag(
   }
 
   const onMove = (e: MouseEvent | TouchEvent) => {
-    if (!isDragging) return
     if ("touches" in e && (!e.touches || e.touches.length === 0)) return
     document.body.style.cursor = "ew-resize"
     const clientX = "touches" in e ? e.touches[0]!.clientX : (e as MouseEvent).clientX
@@ -3305,12 +3291,6 @@ function setupResizeDrag(
   }
 
   const onUp = async (e: MouseEvent | TouchEvent) => {
-    if (!isDragging) return
-    isDragging = false
-    dragAbort?.abort()
-    dragAbort = null
-    onDragStateChange(false)
-    document.body.style.cursor = ""
 
     if ("changedTouches" in e && (!e.changedTouches || e.changedTouches.length === 0)) {
       onComplete()
@@ -3348,36 +3328,24 @@ function setupResizeDrag(
     }
   }
 
-  const attachActiveResizeListeners = () => {
-    dragAbort?.abort()
-    dragAbort = new AbortController()
-    const activeSig = AbortSignal.any([signal, dragAbort.signal])
-    document.addEventListener("mousemove", onMove, { signal: activeSig })
-    document.addEventListener("mouseup", onUp, { signal: activeSig })
-    document.addEventListener("touchmove", onMove as unknown as EventListener, { signal: activeSig, passive: false })
-    document.addEventListener("touchend", onUp as unknown as EventListener, { signal: activeSig })
-  }
-
   handle.addEventListener("mousedown", (e) => {
     if (e.button !== 0 || timelineWriteBlocked(bar.id)) return
-    isDragging = true
-    onDragStateChange(true)
     dragOriginX = e.clientX
     origBarX = Number(bgRect.getAttribute("x") || pos.x)
     origBarW = Number(bgRect.getAttribute("width") || 0)
-    attachActiveResizeListeners()
+    dragAbort?.abort()
+    dragAbort = trackTimelineDrag(signal, e, onComplete, onDragStateChange, null, onMove, onUp)
     e.preventDefault()
     e.stopPropagation()
   }, { signal })
 
   handle.addEventListener("touchstart", (e) => {
     if (e.touches.length !== 1 || timelineWriteBlocked(bar.id)) return
-    isDragging = true
-    onDragStateChange(true)
     dragOriginX = e.touches[0]!.clientX
     origBarX = Number(bgRect.getAttribute("x") || pos.x)
     origBarW = Number(bgRect.getAttribute("width") || 0)
-    attachActiveResizeListeners()
+    dragAbort?.abort()
+    dragAbort = trackTimelineDrag(signal, e, onComplete, onDragStateChange, null, onMove, onUp)
     e.preventDefault()
     e.stopPropagation()
   }, { signal, passive: false })
@@ -3401,6 +3369,14 @@ export function initTimelineController(signal: AbortSignal) {
     return
   }
 
+  function resetGroups(context: TaskApiContext | null) {
+    if (sameTaskApiContext(context, collapseContext)) return false
+    collapsedGroups.clear()
+    collapsedParents.clear()
+    collapseContext = context
+    return true
+  }
+  resetGroups(currentTaskApiContext())
   timelineSignal = signal
   timelineWithheld = false
   const clearPendingEdits = () => { pendingTimelineEdits.clear(); document.getElementById("timeline-pending-edits")?.remove() }
@@ -3416,6 +3392,7 @@ export function initTimelineController(signal: AbortSignal) {
   document.addEventListener("meitheal:board-verified", () => {
     timelineWithheld = false
     const current = currentTaskApiContext()
+    if (resetGroups(current)) redrawTimeline?.()
     for (const [id, entry] of pendingTimelineEdits) {
       if (!current || current.boardId !== entry.context.boardId || current.actorKey !== entry.context.actorKey) pendingTimelineEdits.delete(id)
       else entry.context = current
@@ -3541,6 +3518,8 @@ export function initTimelineController(signal: AbortSignal) {
       sidebarToggle.setAttribute("aria-expanded", String(available && showSidebar))
     }
     if (!available) {
+      renderAbort?.abort()
+      renderAbort = null
       if (skeleton) skeleton.style.display = "none"
       if (emptyState) {
         emptyState.style.display = "flex"

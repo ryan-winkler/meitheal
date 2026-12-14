@@ -271,3 +271,79 @@ test("a lane menu move preserves focus and scroll on another destination card", 
     for (const id of ids) await request.delete("/api/tasks/" + id, { headers, data: {} })
   }
 })
+
+test.describe("Kanban touch gestures", () => {
+  test.use({ hasTouch: true, viewport: { width: 1440, height: 940 } })
+
+  test("a swipe, a cancelled drag and a second contact never move a card", async ({ page, request, baseURL, browserName }) => {
+    test.skip(browserName !== "chromium", "Multi-touch input uses Chromium's browser protocol")
+    const headers = await currentBoardWriteHeaders(request, "household", { origin: new URL(baseURL!).origin })
+    const created = await request.post("/api/tasks", { headers, data: { title: "Touch gesture", status: "pending" } })
+    expect(created.status()).toBe(201)
+    const { id } = await created.json()
+    const path = "/api/tasks/" + id
+    try {
+      await page.goto("/tasks#kanban")
+      await expect(page.locator("#kanban-board")).toHaveAttribute("data-sorting-ready", "true")
+      const card = page.locator(`.kanban-card[data-id="${id}"]`)
+      const pending = page.locator('.kanban-column[data-status="pending"]')
+      const active = page.locator('.kanban-column[data-status="active"]')
+      const title = card.locator(".kanban-title-text")
+      const ghost = page.locator("body > .kanban-sortable-fallback")
+      const client = await page.context().newCDPSession(page)
+      const send = (type: "touchStart" | "touchMove" | "touchEnd" | "touchCancel",
+        ...touchPoints: { x: number, y: number, id: number }[]) =>
+        client.send("Input.dispatchTouchEvent", { type, touchPoints })
+      const writes: string[] = []
+      page.on("request", r => {
+        if (r.method() !== "GET" && r.url().includes("/api/tasks/")) writes.push(r.method())
+      })
+      const checkSource = async () => {
+        await expect(ghost).toHaveCount(0)
+        await expect(page.locator("body")).not.toHaveClass(/kanban-dragging/)
+        await expect(active).not.toHaveClass(/drag-over/)
+        await expect(pending.locator(card)).toBeVisible()
+        expect((await (await request.get(path)).json()).status).toBe("pending")
+        expect(writes).toEqual([])
+      }
+      await title.scrollIntoViewIfNeeded()
+      const start = (await title.boundingBox())!
+      const target = (await active.locator(".kanban-cards").boundingBox())!
+      const from = { x: start.x + start.width / 2, y: start.y + start.height / 2, id: 0 }
+      const to = { x: target.x + target.width / 2, y: target.y + Math.min(20, target.height / 2), id: 0 }
+      const second = { x: 8, y: 8, id: 1 }
+      const drag = async () => {
+        await send("touchStart", from)
+        await expect(card).toHaveClass(/kanban-sortable-chosen/)
+        for (let i = 1; i <= 10; i++) {
+          await send("touchMove", { x: from.x + (to.x - from.x) * i / 10, y: from.y + (to.y - from.y) * i / 10, id: 0 })
+        }
+        await expect(ghost).toBeVisible()
+        await expect(active).toHaveClass(/drag-over/)
+      }
+      await send("touchStart", from)
+      await send("touchMove", { ...from, x: from.x + 50 })
+      await send("touchEnd")
+      await checkSource()
+      await send("touchStart", from)
+      await send("touchStart", from, second)
+      await send("touchEnd")
+      await checkSource()
+      await drag()
+      await send("touchCancel")
+      await checkSource()
+      await drag()
+      await send("touchStart", to, second)
+      await expect(ghost).toHaveCount(0)
+      await send("touchEnd")
+      await checkSource()
+      await drag()
+      await send("touchEnd")
+      await expect(active.locator(card)).toBeVisible()
+      await expect.poll(async () => (await (await request.get(path)).json()).status).toBe("active")
+      expect(writes).toEqual(["PUT"])
+    } finally {
+      await request.delete(path, { headers, data: {} })
+    }
+  })
+})

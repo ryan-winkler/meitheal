@@ -10,6 +10,7 @@ import { boardSessionProof } from "../../apps/web/src/lib/named-board-request"
 import { NamedBoardRepository } from "../../apps/web/src/domains/tasks/persistence/named-board-repository"
 import { POST as createTask } from "../../apps/web/src/pages/api/tasks/index"
 import { GET as readTask, PUT as updateTask, DELETE as deleteTask } from "../../apps/web/src/pages/api/tasks/[id]"
+import { GET as boardDirectory } from "../../apps/web/src/pages/api/boards/index"
 import { HEAD as verifyBoard, PATCH as updateBoard } from "../../apps/web/src/pages/api/boards/[id]/index"
 import { POST as createArea } from "../../apps/web/src/pages/api/areas/index"
 import { POST as createProject } from "../../apps/web/src/pages/api/projects/index"
@@ -27,6 +28,9 @@ const transport = { peer: "127.0.0.1", fromSupervisor: false, identityHeadersSaf
 const origin = "http://127.0.0.1:8930"
 const source = resolve(import.meta.dirname, "../../apps/web/src")
 const ts = createRequire(import.meta.url)("../../apps/web/node_modules/typescript/lib/typescript.js")
+const requireRuntime = createRequire(new URL("../../apps/web/package.json", import.meta.url))
+const vite = createRequire(requireRuntime.resolve("astro/package.json")).resolve("vite")
+const esbuild = createRequire(vite)("esbuild")
 let directory: string, session: string, work: string
 let previous: string | undefined
 let beforeVerify: (() => Promise<void>) | undefined
@@ -105,6 +109,13 @@ async function browser(page: Page, board: string, query = "", widget = false) {
       const raw = await readFile(resolve(import.meta.dirname, "../../packages/domain-strategy/src", filename + ".ts"), "utf8")
       return route.fulfill({ contentType: "text/javascript", body: ts.transpileModule(raw, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText })
     }
+    if (url.pathname === "/package-date") return route.fulfill({
+      contentType: "text/javascript",
+      body: esbuild.buildSync({
+        entryPoints: ["date-fns-tz"], absWorkingDir: resolve(source, ".."),
+        bundle: true, write: false, platform: "browser", format: "esm",
+      }).outputFiles[0].text,
+    })
     if (url.pathname === "/sortablejs") return route.fulfill({
       contentType: "text/javascript",
       body: await readFile(resolve(source, "../node_modules/sortablejs/modular/sortable.esm.js"), "utf8"),
@@ -128,6 +139,7 @@ async function browser(page: Page, board: string, query = "", widget = false) {
         .replaceAll('"@meitheal/domain-tasks/status-values"', '"/package-task/status-values"')
         .replaceAll('"@meitheal/domain-tasks"', '"/package-task/browser-values"')
         .replaceAll('"@meitheal/domain-strategy"', '"/package-strategy/index"')
+        .replaceAll('"date-fns-tz"', '"/package-date"')
         .replaceAll('"sortablejs"', '"/sortablejs"')
         .replaceAll('"@tabler/core/js/src/bootstrap/modal"', '"/tabler/modal"')
         .replaceAll("import.meta.env", '{ DEV: false, PROD: true }')
@@ -349,7 +361,7 @@ for (const key of ["d", "y", "u"] as const) {
   })
 }
 
-test("Timeline proposed dates survive reconnection verification and clear on proven revocation", async ({ page }) => {
+test("Timeline proposed dates survive reconnection, hide during retirement and clear after an authority change", async ({ page }) => {
   const created = await task(work)
   const authority = await call(verifyBoard, `/api/boards/${work}?view=authority`, work, undefined, "HEAD", { id: work })
   expect(authority.status).toBe(200)
@@ -401,7 +413,26 @@ test("Timeline proposed dates survive reconnection verification and clear on pro
   const revision = (await currentBoard.json()).board.revision
   const retired = await call(updateBoard, `/api/boards/${work}`, work, { action: "retire", revision }, "PATCH", { id: work })
   expect(retired.status, await retired.clone().text()).toBe(200)
+  // The owner retains restore access. A 403 alone cannot distinguish retirement
+  // from a temporary Home Assistant role lookup failure.
+  const refused = page.waitForResponse(response => response.request().method() === "HEAD" && response.status() === 403)
   await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+  await refused
+  const recovery = page.locator("[data-board-verification]")
+  await expect(recovery).toBeVisible()
+  await expect(page.locator("#actual-board")).toHaveCount(0)
+  await expect(proposed).toHaveCount(0)
+  const directory = await call(boardDirectory, "/api/boards", work, undefined, "GET")
+  expect(directory.status).toBe(200)
+  const deleted = (await directory.json()).deletedBoards.find((board: { id: string }) => board.id === work)
+  expect(deleted).toBeDefined()
+  const restored = await call(updateBoard, `/api/boards/${work}`, work, { action: "restore", revision: deleted.revision }, "PATCH", { id: work })
+  expect(restored.status, await restored.clone().text()).toBe(200)
+  const verified = page.waitForResponse(response => response.request().method() === "HEAD" && response.status() === 200)
+  await recovery.getByRole("button", { name: "Retry verification" }).click()
+  const changed = (await verified).headers()["x-meitheal-board-authority"]
+  expect(changed).toBeTruthy()
+  expect(changed).not.toBe(key)
   await expect(page.locator("[data-layout-board-expired]")).toBeVisible()
   await expect(proposed).toHaveCount(0)
   await page.evaluate(() => {

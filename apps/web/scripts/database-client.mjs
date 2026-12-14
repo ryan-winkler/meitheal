@@ -8,7 +8,7 @@ import { LibsqlBatchError, LibsqlError } from "@libsql/core/api"
 import { expandConfig, isInMemoryConfig } from "@libsql/core/config"
 import { ResultSetImpl } from "@libsql/core/util"
 import { boardGrantRevisionQuery, consumePreparedGrantMarker, consumePre0016LocalUpgrade, getBoardGrantPath, registerBoardGrantContext } from "./board-grant-context.mjs"
-import { TASK_EXPERIENCE_SCHEMA_VERSION } from "../drizzle/migrations/0018_task_experience.mjs"
+import { LOCAL_ACCOUNTS_SCHEMA_VERSION } from "../drizzle/migrations/0020_local_accounts.mjs"
 import {
   readTaskBoardMigrationState, taskBoardMigrationStateSteps,
 } from "../drizzle/migrations/task-board-upgrade.mjs"
@@ -358,7 +358,7 @@ export function resetDatabaseDiagnosticsForTests() {
   s.readLeaseSlowWarningsTotal = 0
 }
 
-export const DATABASE_SCHEMA_VERSION = TASK_EXPERIENCE_SCHEMA_VERSION
+export const DATABASE_SCHEMA_VERSION = LOCAL_ACCOUNTS_SCHEMA_VERSION
 
 const schemaMarkerTable = "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'app_settings' COLLATE NOCASE"
 const schemaMarkerRows = "SELECT value AS value FROM app_settings WHERE key = 'schema_version' LIMIT 2"

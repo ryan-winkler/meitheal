@@ -7,7 +7,7 @@
  * Extracted from today.astro inline <script>. Handles:
  * - Task checkbox completion with toast + celebration
  * - Favorite toggle with optimistic UI
- * - Keyboard navigation (j/k/x/e/n)
+ * - Keyboard navigation (j/k/x/e)
  * - Filter bar wiring with filter-state persistence
  * - Sort handler with 8 sort options
  * - Snooze/reschedule popover
@@ -23,7 +23,9 @@
  */
 
 import { createSpriteIconElement, type IconName } from "../generated/icon-registry"
+import { hasPriorityOverlay } from "@lib/layout-shortcuts-controller"
 import { isDisabledCharacterShortcut } from "@lib/single-key-shortcuts"
+import { currentTaskApiContext } from "./task-api"
 import { taskApi } from "./task-api-client"
 import { hydrateTaskAssignees } from "./task-assignee-display"
 import { showToast } from "./toast"
@@ -31,7 +33,8 @@ import { isClosedStatus } from "./status-config"
 import { confirmDialog } from "./confirm-dialog"
 import { onTaskCompleted } from "./gamification-hook"
 import { taskBackgroundUrl } from "./task-page-url"
-import { fetchQuickAddUsers, householdDayFromToday, householdToday, parseQuickTask, quickAddPayload } from "./quick-add"
+import { inlineTaskCreate } from "./inline-task-create"
+import { householdDayFromToday, householdToday, parseQuickTask } from "./quick-add"
 import {
   saveFilterState,
   loadFilterState,
@@ -49,12 +52,12 @@ import { setupUnscheduledSection } from "./controllers/today-unscheduled"
 import { setupHabitsSection } from "./controllers/today-habits"
 import { setupEveningReview } from "./controllers/today-evening-review"
 import { setupCalendarEvents } from "./controllers/today-calendar-events"
+import { setupRightNow } from "./controllers/today-right-now"
 import { setupBatchUI } from "./controllers/today-batch-actions"
 import { setupFocusStack } from "./controllers/today-focus-stack"
 import {
   setupMigrationPrompt,
   setupContextGrouping,
-  renderEffortIndicators,
   handleRecurrencePostComplete as _handleRecurrencePostComplete,
   cancelRecurrence as _cancelRecurrence,
 } from "./controllers/today-supplemental"
@@ -107,47 +110,60 @@ export function initTodayPage(options?: Partial<TodayControllerOptions>) {
   }
   bindCardPreferencesSync(document.getElementById("page-shell") ?? container, lm.signal)
 
-  setupQuickAdd(container)
   setupKeyboardNav(container)
   setupSectionCollapse(container)
   const initialSearch = window.location.search
   restoreFilterState()
   const enableDragReorder = setupDragReorder(container) // G31
   setupWipLimit(container)        // G32
-  setupAutoRefresh(container)     // G33
-  setupEveningReview(container, lm)   // G34
-  renderEffortIndicators(container) // G35
+  const refreshCounts = setupAutoRefresh(container)     // G33
+  const refreshReview = setupEveningReview(container, lm)
   void hydrateTaskAssignees(container, lm.signal)
-  const refreshUnscheduled = setupUnscheduledSection(container, lm, scope => {
+  const mountList = (scope: HTMLElement) => {
     addBatchCheckboxes(scope)
     void hydrateTaskAssignees(scope, lm.signal)
-  })
+    refreshReview?.()
+  }
+  const refreshUnscheduled = setupUnscheduledSection(container, lm, mountList)
   setupFilters(container, refreshUnscheduled)
   const restoreFocusCard = setupFocusStack(container, lm) // PRA-02
-  const refreshReopened = setupReopenedTodayTasks(container, restoreFocusCard, row => {
-    enableDragReorder(row)
-    const list = row.parentElement
-    if (!list) return
-    addBatchCheckboxes(list)
-    renderEffortIndicators(list)
-    void hydrateTaskAssignees(list, lm.signal)
+  const refreshReopened = setupReopenedTodayTasks(container, restoreFocusCard, enableDragReorder, mountList)
+  let pendingReplay = false
+  const refreshReplay = () => {
+    if (!pendingReplay || document.body.dataset.workPaused) return
+    pendingReplay = false
+    refreshReopened()
+    refreshUnscheduled(true)
+    void refreshCounts?.()
+  }
+  lm.on(document, "meitheal:tasks-changed", event => {
+    const change = (event as CustomEvent).detail
+    // A verified write can precede a later interruption in the same batch.
+    if (!change?.dataOnly || change.action) return
+    pendingReplay = true
+    refreshReplay()
   })
+  lm.on(document, "meitheal:board-verified", refreshReplay)
+  lm.on(document, "meitheal:board-revoked", () => { pendingReplay = false })
+  setupQuickAdd(container, refreshReopened)
   setupEventDelegation(container, refreshReopened)
   lm.on(document, "meitheal:task-status-saved", event => {
     const { id, status } = (event as CustomEvent<{ id: string; status: string }>).detail
     if (typeof status !== "string") return
-    refreshReopened(id, status)
+    if (!isClosedStatus(status)) refreshReopened(id, status)
     syncTodayTaskStatus(container, id, status)
   })
   lm.on(container, "meitheal:today-status-committed", event => {
     const { id, status } = (event as CustomEvent<{ id: string; status: string }>).detail
     if (isClosedStatus(status)) refreshReopened(id, status)
+    refreshReview?.()
     applyFilters(container)
     refreshUnscheduled(true)
   })
   if (window.location.search !== initialSearch) refreshUnscheduled()
   setupHabitsSection(container, lm)    // G38
   setupCalendarEvents(lm)              // G28
+  setupRightNow(lm)
   setupMigrationPrompt(container)  // G27
   setupContextGrouping(container)  // G29
 
@@ -167,7 +183,7 @@ export function initTodayPage(options?: Partial<TodayControllerOptions>) {
 
 // ── Event Delegation ──────────────────────────────────────────────────────
 
-function setupEventDelegation(container: HTMLElement, refreshReopened: (id: string, status: string) => void) {
+function setupEventDelegation(container: HTMLElement, refreshReopened: ReturnType<typeof setupReopenedTodayTasks>) {
   lm.on(container, "click", async (e: Event) => {
     const origin = e.target as HTMLElement
     const target = origin.closest("button") ?? origin
@@ -383,10 +399,20 @@ function setupEventDelegation(container: HTMLElement, refreshReopened: (id: stri
         showToast("common.task_updated")
         closeSnoozePopover()
         const item = document.querySelector(`.tli[data-id="${CSS.escape(id)}"]`) as HTMLElement | null
+        // Moving the deadline can leave the task in Planned work or Promoted.
+        container.dispatchEvent(new CustomEvent("meitheal:today-deadline-changed"))
+        if (item?.querySelector(".tli__planned") && !isClosedStatus(item.dataset.status ?? "")) {
+          refreshReopened(id, item.dataset.status ?? "pending", true)
+          return
+        }
         if (item) {
           item.style.opacity = "0"
           item.style.transition = "opacity 0.3s"
-          setTimeout(() => item.remove(), 300)
+          setTimeout(() => {
+            const list = item.closest<HTMLElement>("[data-today-task-list]")
+            item.remove()
+            if (list) updateTodaySection(container, list)
+          }, 300)
         }
       } catch {
         showToast("common.failed", "error")
@@ -554,31 +580,48 @@ async function handleAskAi(el: HTMLElement) {
 
 // ── Quick Add ─────────────────────────────────────────────────────────────
 
-function setupQuickAdd(container: HTMLElement) {
+function setupQuickAdd(container: HTMLElement, refreshRow: (id: string, status: string) => void) {
   const quickForm = container.querySelector("#quick-add-form") as HTMLFormElement | null
   const quickInput = container.querySelector("#quick-add-input") as HTMLInputElement | null
   const quickFeedback = container.querySelector("#quick-add-feedback") as HTMLElement | null
+  const submit = quickForm?.querySelector<HTMLButtonElement>('button[type="submit"]')
+  const shell = container.querySelector<HTMLElement>("#page-shell")
+  const signal = lm.signal
+  const unconfirmed = "Could not confirm the save. Check the Board before trying again."
 
-  if (!quickForm || !quickInput) return
+  if (!quickForm || !quickInput || !submit || !shell) return
 
+  const create = inlineTaskCreate(signal)
   lm.on(quickForm, "submit", async (e: Event) => {
     e.preventDefault()
-    const text = quickInput.value.trim()
-    if (!text) return
+    const draft = quickInput.value
+    if (!draft.trim() || submit.disabled) return
+    const context = currentTaskApiContext()
+    const { todayBoard, todayArea, todayProject } = shell.dataset
+    if (!context || context.boardId !== todayBoard) {
+      showToast("Refresh Today to confirm the selected Board.", "error")
+      return
+    }
 
-    const users = await fetchQuickAddUsers(lm.signal)
-    const { payload } = quickAddPayload(text, householdToday(), { users })
-
+    submit.disabled = true
+    submit.setAttribute("aria-busy", "true")
     try {
-      const result = await taskApi.createTask(payload)
-      if (result) {
+      const result = await create(draft.trim(), context, todayArea ?? null, todayProject ?? null, householdToday())
+      if (signal.aborted) return
+      const edited = quickInput.value !== draft
+      if (edited) {
+        refreshRow(result.id, result.status ?? "pending")
+      } else {
         quickInput.value = ""
         if (quickFeedback) quickFeedback.style.display = "none"
-        showToast("common.task_created")
-        document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", { detail: { action: "today-quick-add" } }))
       }
+      showToast("common.task_created")
+      document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", { detail: { action: "today-quick-add", dataOnly: edited } }))
     } catch {
-      showToast("common.failed", "error")
+      if (!signal.aborted) showToast(unconfirmed, "error")
+    } finally {
+      submit.disabled = false
+      submit.removeAttribute("aria-busy")
     }
   })
 
@@ -595,23 +638,24 @@ function setupQuickAdd(container: HTMLElement) {
       }
 
       const parsed = parseQuickTask(val)
+      const copy = quickFeedback?.dataset
       const parts: Array<[IconName, string]> = []
 
-      if (parsed.dueDate) parts.push(["calendar-event", `Due: ${parsed.dueDate}`])
-      if (parsed.priority) parts.push(["alert-triangle", `Priority: P${parsed.priority}`])
+      if (parsed.dueDate) parts.push(["calendar-event", `${copy?.due}: ${parsed.dueDate}`])
+      if (parsed.priority) parts.push(["alert-triangle", `${copy?.priority}: P${parsed.priority}`])
       if (parsed.labels.length > 0) parts.push(["tag", parsed.labels.join(", ")])
       if (parsed.assignee) parts.push(["user", parsed.assignee])
 
       if (/^shopping:/i.test(val)) {
         const count = val.replace(/^shopping:\s*/i, "").split(",").filter(s => s.trim()).length
-        parts.push(["shopping-cart", `Shopping list (${count} items)`])
+        parts.push(["shopping-cart", `${copy?.shopping} (${count})`])
       }
       if (/^errand:/i.test(val)) {
         const count = val.replace(/^errand:\s*/i, "").split(",").filter(s => s.trim()).length
-        parts.push(["pin", `Errand list (${count} items)`])
+        parts.push(["pin", `${copy?.errand} (${count})`])
       }
 
-      if (!parts.length) parts.push(["calendar-event", "Due: Today (default)"])
+      if (!parts.length) parts.push(["calendar-event", copy?.defaultDue ?? ""])
 
       if (quickFeedback) {
         quickFeedback.replaceChildren(...parts.map(([icon, text]) => {
@@ -660,6 +704,8 @@ function setupFilters(container: HTMLElement, refreshUnscheduled: () => void) {
 }
 
 function applyFilters(container: HTMLElement) {
+  // A failed initial read has no filter controls. Keep the bookmark intact for Retry.
+  if (!container.querySelector("#today-filter-bar")) return
   const filters: TodayFilters = {
     search: container.querySelector<HTMLInputElement>("#today-search")?.value.toLowerCase() ?? "",
     status: container.querySelector<HTMLSelectElement>("#today-filter-status")?.value ?? "",
@@ -742,9 +788,9 @@ function setupKeyboardNav(container: HTMLElement) {
   lm.on(document, "keydown", (evt: Event) => {
     const e = evt as KeyboardEvent
     const target = e.target
-    if (!(target instanceof HTMLElement) || target.closest("input, select, textarea, button, a") || target.isContentEditable) return
+    if (!(target instanceof HTMLElement) || target.closest("input, select, textarea, button, a, summary") || target.isContentEditable) return
 
-    if (isDisabledCharacterShortcut(e.key)) return
+    if (isDisabledCharacterShortcut(e.key) || hasPriorityOverlay()) return
 
     const items = getVisibleTasks()
     switch (e.key) {
@@ -773,11 +819,6 @@ function setupKeyboardNav(container: HTMLElement) {
         }
         break
       }
-      case "n":
-        if (!e.ctrlKey && !e.metaKey) {
-          document.dispatchEvent(new CustomEvent("meitheal:new-task"))
-        }
-        break
       case "s":
         if (!e.ctrlKey && !e.metaKey && focusedIndex >= 0 && focusedIndex < items.length) {
           // Snooze shortcut
@@ -834,6 +875,7 @@ function setupDragReorder(container: HTMLElement) {
   let reorderPending = false
 
   function enable(item: HTMLElement) {
+    if (item.closest("#today-work-blocks-list")) return
     item.setAttribute("draggable", "true")
 
     lm.on(item, "dragstart", (e: Event) => {
@@ -980,29 +1022,46 @@ function todayScopeParams(container: HTMLElement): URLSearchParams {
   return params
 }
 
+function updateTodaySection(container: HTMLElement, list: HTMLElement) {
+  const section = list.closest<HTMLElement>(".today-section")
+  if (!section) return
+  const openCount = list.querySelectorAll(".tli:not(.tli--done)").length
+  const count = section.querySelector(".today-section__count")
+  if (count) count.textContent = String(openCount)
+  if (list.id !== "today-due-list") section.hidden = !list.querySelector(".tli")
+  list.querySelector("[data-today-due-empty]")?.toggleAttribute("hidden", openCount > 0)
+  if (list.id === "today-carried-list") container.querySelector("[data-today-carried-empty]")?.toggleAttribute("hidden", Boolean(openCount))
+}
+
 function setupReopenedTodayTasks(
   container: HTMLElement,
   restoreFocusCard: (id: string, row?: HTMLElement) => void,
   mountRow: (row: HTMLElement) => void,
+  mountList: (list: HTMLElement) => void,
 ) {
   const lists = container.querySelectorAll<HTMLElement>("[data-today-task-list]")
   const shell = container.querySelector<HTMLElement>("#page-shell")
   const signal = lm.signal
-  const reopened = new Set<string>()
+  const pendingRows = new Set<string>()
+  const movedDeadlines = new Set<string>()
   let request: AbortController | undefined
   let refreshNumber = 0
+  let refreshAll = false
 
-  return (id: string, status: string) => {
+  return (id = "", status = "", movedDeadline = false) => {
     if (!shell) return
-    if (isClosedStatus(status)) {
-      if (!reopened.delete(id)) return
+    // Completion must replace an in-flight deadline read, even when the row now disappears.
+    if (movedDeadline) movedDeadlines.add(id)
+    if (!id) refreshAll = true
+    else if (isClosedStatus(status) && !movedDeadlines.has(id)) {
+      if (!pendingRows.delete(id) && !refreshAll) return
     } else {
       const row = container.querySelector<HTMLElement>(`.tli[data-id="${CSS.escape(id)}"]`)
-      if (!reopened.has(id) && row && !isClosedStatus(row.dataset.status ?? "")) return
-      reopened.add(id)
+      if (!movedDeadline && !pendingRows.has(id) && row && !isClosedStatus(row.dataset.status ?? "")) return
+      pendingRows.add(id)
     }
     request?.abort()
-    if (!reopened.size) return
+    if (!refreshAll && !pendingRows.size) return
     request = new AbortController()
     const current = request
     const url = taskBackgroundUrl()
@@ -1016,7 +1075,7 @@ function setupReopenedTodayTasks(
       const html = new DOMParser().parseFromString(await response.text(), "text/html")
       const incoming = html.querySelector<HTMLElement>("#page-shell")
       if (signal.aborted || current.signal.aborted) return
-      if (!incoming) throw new Error("Today response unavailable")
+      if (!incoming || incoming.dataset.todayBoard !== shell.dataset.todayBoard) throw new Error("Today response unavailable")
       if (incoming.dataset.todayDay !== shell.dataset.todayDay || incoming.dataset.todayTimezone !== shell.dataset.todayTimezone) {
         showTodayRollover(container)
       } else {
@@ -1024,11 +1083,13 @@ function setupReopenedTodayTasks(
         for (const list of lists) {
           const refreshedRows = incoming.querySelectorAll<HTMLElement>(`#${CSS.escape(list.id)} .tli[data-id]`)
           const currentRows = Array.from(list.querySelectorAll<HTMLElement>(".tli[data-id]"))
-          const affected = (row: HTMLElement) => reopened.has(row.dataset.id ?? "")
+          if (refreshAll) for (const row of [...currentRows, ...refreshedRows]) pendingRows.add(row.dataset.id!)
+          const affected = (row: HTMLElement) => pendingRows.has(row.dataset.id ?? "")
           const section = list.closest<HTMLElement>(".today-section")
           if (!section || (!Array.from(refreshedRows).some(affected) && !currentRows.some(affected))) continue
           const suggested = list.id === "today-suggested-list"
           const rows = new Map([...refreshedRows].filter(row => suggested || affected(row)).map(row => [row.dataset.id, row]))
+          let refocus: (() => void) | undefined
           for (const [id, row] of rows) if (id && row.dataset.focusDueLabel) focusRows.set(id, row)
           for (const row of currentRows) {
             const replacement = rows.get(row.dataset.id)
@@ -1039,7 +1100,7 @@ function setupReopenedTodayTasks(
               const index = focused ? [...row.querySelectorAll(selector)].indexOf(focused) : -1
               row.replaceWith(replacement)
               mountRow(replacement)
-              replacement.querySelectorAll<HTMLElement>(selector)[index]?.focus({ preventScroll: true })
+              if (focused) refocus = () => replacement.querySelectorAll<HTMLElement>(selector)[index]?.focus({ preventScroll: true })
             } else if (!replacement && (affected(row) || (suggested && !row.classList.contains("tli--done")))) {
               if (focused) section.querySelector<HTMLElement>(".today-section__toggle")?.focus()
               row.remove()
@@ -1049,14 +1110,11 @@ function setupReopenedTodayTasks(
             list.append(row)
             mountRow(row)
           }
-          const openCount = list.querySelectorAll(".tli:not(.tli--done)").length
-          const count = section.querySelector(".today-section__count")
-          if (count) count.textContent = String(openCount)
-          if (list.id !== "today-due-list") section.hidden = !list.querySelector(".tli")
-          list.querySelector("[data-today-due-empty]")?.toggleAttribute("hidden", openCount > 0)
-          if (list.id === "today-carried-list") container.querySelector("[data-today-carried-empty]")?.toggleAttribute("hidden", Boolean(openCount))
+          mountList(list)
+          refocus?.()
+          updateTodaySection(container, list)
         }
-        for (const id of reopened) restoreFocusCard(id, focusRows.get(id))
+        for (const id of pendingRows) restoreFocusCard(id, focusRows.get(id))
         const unscheduled = container.querySelector<HTMLElement>("#section-unscheduled")
         const refreshedUnscheduled = incoming.querySelector<HTMLElement>("#section-unscheduled")
         if (unscheduled && refreshedUnscheduled) {
@@ -1066,8 +1124,13 @@ function setupReopenedTodayTasks(
           if (count && refreshedCount !== undefined) count.textContent = refreshedCount
         }
         applyFilters(container)
+        if (movedDeadline && document.activeElement === document.body) {
+          container.querySelector<HTMLElement>(`.tli [data-work-block-task="${CSS.escape(id)}"]`)?.focus()
+        }
       }
-      reopened.clear()
+      pendingRows.clear()
+      refreshAll = false
+      movedDeadlines.clear()
     }).catch(() => {
       if (!signal.aborted && !current.signal.aborted) {
         showToast("Couldn’t refresh Today’s tasks. Reload Today to see the saved changes.", "warning")
@@ -1130,7 +1193,9 @@ function setupAutoRefresh(container: HTMLElement) {
     }
   }
   lm.on(container, "meitheal:today-status-committed", refreshCounts)
+  lm.on(container, "meitheal:today-deadline-changed", refreshCounts)
   lm.onInterval(refreshCounts, 30_000)
+  return refreshCounts
 }
 
 
@@ -1145,7 +1210,8 @@ function renderCompletedTasks(container: HTMLElement, counts: TodayTaskCounts): 
   const limit = completed.querySelector("p")
   if (limit) {
     limit.hidden = tasks.length >= counts.completedToday
-    limit.textContent = `Showing ${tasks.length} of ${counts.completedToday} completions. Archive applies to all ${counts.completedToday}.`
+    const archive = completed.querySelector("[data-today-archive]") ? ` Archive applies to all ${counts.completedToday}.` : ""
+    limit.textContent = `Showing ${tasks.length} of ${counts.completedToday} completions.${archive}`
   }
   const list = completed.querySelector("ul")
   // Keep existing links and focus during polling when the data is unchanged.

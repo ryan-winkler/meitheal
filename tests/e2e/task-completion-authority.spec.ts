@@ -111,6 +111,7 @@ for (const timeZone of ["America/Los_Angeles", "Pacific/Kiritimati"]) {
       const { api, db, path } = completion
       const cases = [
         { due: friday, rule: weekdayRule, next: monday },
+        { due: friday, rule: "FREQ=DAILY;COUNT=1", next: null },
         { due: "2031-02-14T23:30:00-08:00", rule: `${weekdayRule};UNTIL=20310217`, next: monday },
         { due: "2031-02-14 00:30:00+14:00", rule: weekdayRule, next: monday },
         { due: "2031-02-14T18:00:00", rule: weekdayRule, next: monday },

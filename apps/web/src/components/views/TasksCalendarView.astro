@@ -1,7 +1,5 @@
 ---
 import type { BoardScope } from "@domains/tasks/board-scope"
-const scope: BoardScope = Astro.props.scope
-
 import { ensureSchema, getPersistenceClient } from "@domains/tasks/persistence/store"
 import { TaskRepository, type CalendarDayInfo } from "@domains/tasks/persistence/task-repository"
 import { createCalendarTaskFilter } from "../../lib/calendar-task-filter"
@@ -15,20 +13,31 @@ import {
   type CalendarNavTarget,
   type CalendarViewMode,
 } from "../../lib/calendar-view-range"
-import { calendarOccurrenceStartKey, calendarToday, householdDayRanges } from "../../lib/date"
+import { linkedCalendarOccurrenceKey, calendarToday, householdDayRanges } from "../../lib/date"
 import { sanitizeCssColor } from "../../lib/safe-html"
 import { taskViewUrl } from "../../lib/task-view-route"
 import SignalBar from "../layout/SignalBar.astro"
 import FilterToolbar from "../ui/FilterToolbar.astro"
 import Icon from "../ui/Icon.astro"
+import { householdCalendar } from "@lib/household-calendar"
+import HouseholdCalendar from "./HouseholdCalendar.astro"
+import CalendarRoutinePreview from "./CalendarRoutinePreview.astro"
 
+interface Props {
+  scope: BoardScope
+  canCreate: boolean
+}
+
+const { scope, canCreate } = Astro.props
 const { weekStart = "monday", timezone = "Europe/Dublin" } = Astro.locals
 const tz = timezone || "Europe/Dublin"
 const todayStr = calendarToday(tz)
 const normalizedWeekStart = normalizeWeekStart(weekStart)
 
 const url = new URL(Astro.request.url)
+const plannerRequested = ["people", "agenda"].includes(url.searchParams.get("planner") || "")
 const cal = resolveCalendarViewState({
+  weekLength: plannerRequested && url.searchParams.get("span") === "3" ? 3 : 7,
   viewParam: url.searchParams.get("calView"),
   dateParam: url.searchParams.get("date"),
   yearParam: url.searchParams.get("year"),
@@ -37,7 +46,8 @@ const cal = resolveCalendarViewState({
   weekStart: normalizedWeekStart,
 })
 
-function calendarHref(targetSpec?: Partial<CalendarNavTarget>) {
+const household = cal.view !== "year" && plannerRequested
+function calendarHref(targetSpec?: Partial<CalendarNavTarget>, planner = household) {
   const target = taskViewUrl(url, "calendar")
   target.pathname = `/boards/${encodeURIComponent(scope.boardId)}`
   target.searchParams.delete("calendarRefresh")
@@ -45,7 +55,12 @@ function calendarHref(targetSpec?: Partial<CalendarNavTarget>) {
   target.searchParams.delete("comment")
 
   const nextView = targetSpec?.view ?? cal.view
-  if (nextView === "month") target.searchParams.delete("calView")
+  if (planner && nextView !== "year") {
+    target.searchParams.set("planner", url.searchParams.get("planner") === "agenda" ? "agenda" : "people")
+  } else {
+    for (const key of ["planner", "span", "countdown"]) target.searchParams.delete(key)
+  }
+  if (nextView === "month" && !planner) target.searchParams.delete("calView")
   else target.searchParams.set("calView", nextView)
 
   if (targetSpec?.year === undefined && targetSpec?.month === undefined && targetSpec?.date === undefined) {
@@ -65,14 +80,15 @@ function calendarHref(targetSpec?: Partial<CalendarNavTarget>) {
 }
 
 const filter = createCalendarTaskFilter(url.searchParams, tz)
-let calendarAvailable = true
-if (url.searchParams.has("calendarRefresh")) Astro.response.headers.set("Cache-Control", "no-store")
+const plannerData = household ? await householdCalendar(scope, cal.rangeStart, cal.rangeEnd, tz, url.searchParams).catch(() => null) : null
+let calendarAvailable = !household || plannerData !== null
+if (household || url.searchParams.has("calendarRefresh")) Astro.response.headers.set("Cache-Control", "no-store")
 
 const tasksByDay: Record<string, Pick<CalendarDayInfo, "count" | "colors" | "haEvents" | "scheduledEvents">> = {}
 let rangeTotal = 0
 let rangeHAEvents = 0
 
-try {
+if (!household) try {
   await ensureSchema()
   const repo = new TaskRepository(getPersistenceClient(), scope)
 
@@ -89,7 +105,7 @@ try {
   const syncedOccurrences = new Set<string>()
   for (const [dateStr, events] of Object.entries(haData)) {
     if (!events?.length) continue
-    for (const event of events) syncedOccurrences.add(event.id + "/" + calendarOccurrenceStartKey(event.start, tz))
+    for (const event of events) syncedOccurrences.add(linkedCalendarOccurrenceKey(event, tz))
     if (tasksByDay[dateStr]) {
       tasksByDay[dateStr].haEvents = events.length
     } else {
@@ -116,7 +132,7 @@ interface CalDay {
 
 const monthPrefix = `${String(cal.year).padStart(4, "0")}-${String(cal.month + 1).padStart(2, "0")}`
 const monthGrid: CalDay[][] = []
-if (cal.view === "month") {
+if (cal.view === "month" && !household) {
   const firstDow = new Date(Date.UTC(cal.year, cal.month, 1)).getUTCDay()
   const startDayOfWeek = (firstDow - weekStartIndex(normalizedWeekStart) + 7) % 7
   const totalDays = daysInUtcMonth(cal.year, cal.month)
@@ -154,7 +170,7 @@ const scheduledDayCount = Object.values(tasksByDay).filter(day => day.count > 0)
 const itemWord = rangeTotal === 1 ? "item" : "items"
 const dayWord = scheduledDayCount === 1 ? "day" : "days"
 const haEventWord = rangeHAEvents === 1 ? "synced event" : "synced events"
-const periodLabel = cal.view === "day" ? "day" : cal.view === "week" ? "week" : cal.view === "year" ? "year" : "month"
+const periodLabel = cal.weekDays.length === 3 ? "three days" : cal.view
 const agendaNote = filter.matches && !Object.values(tasksByDay).some(day => day.count)
   ? `No tasks match these filters this ${periodLabel}.`
   : cal.view === "day"
@@ -198,23 +214,31 @@ const hourlySlots = Array.from({ length: 24 }, (_, hour) => {
       data-calendar-mode={cal.view}
       data-calendar-anchor={cal.anchorDate}
       data-calendar-available={String(calendarAvailable)}
-      data-calendar-events={String(filter.showConnectedEvents)}
+      data-calendar-events={String(!household && filter.showConnectedEvents)}
     >
-      {calendarAvailable && <SignalBar>
+      {calendarAvailable && !household && <SignalBar>
         <span id="calendar-signal-summary">
           <strong>{rangeTotal}</strong> {itemWord} across <strong>{scheduledDayCount}</strong> {dayWord}
           {filter.showConnectedEvents && <> · <strong>{rangeHAEvents}</strong> {haEventWord}</>}
         </span>
       </SignalBar>}
 
+      {calendarAvailable && !household && <CalendarRoutinePreview {scope} today={todayStr} />}
+
       <section class="card calendar-card" aria-labelledby="calendar-month-heading">
         <div class="card-header calendar-controls">
           <div class="calendar-heading-group">
+            <a class="btn btn-sm btn-secondary household-toggle" data-calendar-nav="household"
+              href={calendarHref({ view: cal.view === "year" ? "month" : cal.view, year: cal.year, month: cal.month, date: cal.anchorDate }, !household)}
+              title={household ? "Return to Calendar" : "Household calendar"} aria-label={household ? "Return to Calendar" : "Household calendar"}>
+              <Icon name={household ? "calendar" : "users"} size={16}/>
+              <span>{household ? "Calendar" : "Household"}</span>
+            </a>
             <h2 class="card-title" id="calendar-month-heading">
               <span class="cal-heading__full">{cal.heading}</span>
               <span class="cal-heading__short">{cal.shortHeading}</span>
             </h2>
-            {cal.view === "month" && (
+            {!household && cal.view === "month" && (
               <button
                 type="button"
                 id="cal-mobile-month-toggle"
@@ -282,6 +306,8 @@ const hourlySlots = Array.from({ length: 24 }, (_, hour) => {
           </div>
         </div>
 
+        {household ? <HouseholdCalendar data={plannerData} {scope} {cal} {canCreate} timezone={tz} today={todayStr}
+          href={calendarHref({ view: cal.view, year: cal.year, month: cal.month, date: cal.anchorDate })}/> : <>
         {/* ───────── DAY VIEW ───────── */}
         {cal.view === "day" && (
           <div
@@ -299,7 +325,7 @@ const hourlySlots = Array.from({ length: 24 }, (_, hour) => {
                   {dayViewData?.count ?? 0} scheduled {(dayViewData?.count ?? 0) === 1 ? "item" : "items"}
                 </span>
               </div>
-              <div class="cal-day-view__actions">
+              {canCreate && <div class="cal-day-view__actions">
                 <button type="button" class="btn btn-outline" data-day-view-add="event" data-date={cal.anchorDate}>
                   <Icon name="calendar-event" size={15} />
                   <span>Add Event</span>
@@ -308,7 +334,7 @@ const hourlySlots = Array.from({ length: 24 }, (_, hour) => {
                   <Icon name="plus" size={15} />
                   <span>Add Task</span>
                 </button>
-              </div>
+              </div>}
             </div>
 
             {/* Google Calendar-inspired Hourly Day Timeline */}
@@ -534,6 +560,7 @@ const hourlySlots = Array.from({ length: 24 }, (_, hour) => {
         <p class="card-footer calendar-agenda-note">
           {calendarAvailable ? agendaNote : "Calendar counts are temporarily unavailable."}
         </p>
+        </>}
       </section>
     </div>
 
@@ -566,16 +593,16 @@ const hourlySlots = Array.from({ length: 24 }, (_, hour) => {
             </div>
             <button type="button" class="btn btn-outline day-drawer-more" id="day-drawer-more-tasks" hidden>Load more items</button>
           </div>
-          <div class="day-drawer-actions">
+          {canCreate && <div class="day-drawer-actions">
             <button type="button" class="btn day-drawer-add" id="day-drawer-add-event"><Icon name="plus" size={14} /> Add Event</button>
             <button type="button" class="btn btn-primary day-drawer-add" id="day-drawer-add-task"><Icon name="plus" size={14} /> Add Task</button>
-          </div>
+          </div>}
         </div>
       </div>
     </div>
 
     {/* Floating task capture for compact calendar views */}
-    <button
+    {canCreate && <button
       type="button"
       id="cal-mobile-fab"
       class="cal-mobile-fab"
@@ -583,7 +610,7 @@ const hourlySlots = Array.from({ length: 24 }, (_, hour) => {
       title="Add Task"
     >
       <Icon name="plus" size={24} />
-    </button>
+    </button>}
   </div>
 </div>
 
@@ -631,6 +658,47 @@ const hourlySlots = Array.from({ length: 24 }, (_, hour) => {
     opacity: .65;
     cursor: wait;
   }
+
+  .routine-preview {
+    min-width: 0;
+    border-block: 1px solid var(--border);
+    font-size: 13px;
+  }
+  .routine-preview summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding-inline: 8px;
+    cursor: pointer;
+    font-weight: 600;
+  }
+  .routine-preview summary::-webkit-details-marker { display: none; }
+  .routine-preview span { color: var(--text-muted); }
+  .routine-preview summary span { margin-inline-end: auto; }
+  .routine-preview summary svg:last-child { transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+  .routine-preview[open] summary svg:last-child { transform: rotate(180deg); }
+  .routine-preview summary:active svg:first-child { transform: scale(0.97); }
+  .routine-preview ul { padding: 0; margin: 0; list-style: none; max-height: 40vh; overflow-y: auto; }
+  .routine-preview li {
+    display: grid;
+    grid-template-columns: minmax(0, 1.5fr) 1fr 1.5fr 1fr;
+    align-items: center;
+    gap: 8px 16px;
+    padding: 12px 8px;
+    border-top: 1px solid var(--border);
+    overflow-wrap: anywhere;
+  }
+  .routine-preview li span { display: block; font-size: 12px; }
+  .routine-preview a { display: inline-flex; align-items: center; min-height: 44px; margin-block: -10px; color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+  @media (max-width: 760px) {
+    .routine-preview li { grid-template-columns: 1fr 1fr; }
+    .routine-preview li > div:last-child { grid-column: 2; grid-row: 1; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .routine-preview summary svg:last-child { transition: none; }
+    .routine-preview summary:active svg:first-child { transform: none; }
+  }
   .calendar-card {
     position: relative;
     overflow: hidden;
@@ -644,6 +712,8 @@ const hourlySlots = Array.from({ length: 24 }, (_, hour) => {
     gap: 10px 16px;
     padding: 12px 16px;
   }
+  .calendar-heading-group { display:flex; align-items:center; gap:10px; min-width:0 }
+  .household-toggle { flex-shrink:0; gap:5px }
   .calendar-controls h2 {
     font-size: 16px;
     margin: 0;
@@ -1411,6 +1481,7 @@ const hourlySlots = Array.from({ length: 24 }, (_, hour) => {
     .calendar-month {
       gap: 0;
     }
+    .calendar-card:has(.household) { padding: 6px }
     .calendar-month > .signal-bar,
     #calendar-signal-summary {
       display: none;
@@ -1439,28 +1510,20 @@ const hourlySlots = Array.from({ length: 24 }, (_, hour) => {
       color: var(--accent-text, var(--accent));
     }
     .calendar-controls {
-      padding: 8px 12px;
+      padding: 8px;
       gap: 8px;
       display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-columns: minmax(0, 1fr);
       align-items: center;
     }
-    .calendar-heading-group {
-      grid-column: 1;
-      grid-row: 1;
-      min-width: 0;
-    }
+    .calendar-heading-group, .calendar-navigation { justify-content:space-between }
     .calendar-toolbar-actions {
       display: contents;
     }
     .calendar-navigation {
-      grid-column: 2;
-      grid-row: 1;
       gap: 4px;
     }
     .cal-view-switcher {
-      grid-column: 1 / -1;
-      grid-row: 2;
       width: 100%;
     }
     .cal-view-switcher > .btn {
@@ -1470,7 +1533,10 @@ const hourlySlots = Array.from({ length: 24 }, (_, hour) => {
       font-size: 12px;
       min-height: 32px;
     }
-    .calendar-month[data-calendar-mode="month"] #calendar-month-heading {
+    .household-toggle { padding:6px; min-width:40px; min-height:40px }
+    .calendar-heading-group > .household-toggle span { display:none }
+    .calendar-heading-group > :is(h2,.cal-mobile-month-toggle) { min-width:0; white-space:normal; text-align:right }
+    .calendar-month[data-calendar-mode="month"]:not(:has(.household)) #calendar-month-heading {
       display: none;
     }
     #calendar-month-heading {
@@ -1673,6 +1739,7 @@ const hourlySlots = Array.from({ length: 24 }, (_, hour) => {
       padding: 8px 12px;
     }
     .cal-day-view__summary,
+    #calendar-shell:has(.household) .cal-mobile-fab,
     #calendar-shell:has(.calendar-month[data-calendar-mode="day"]) .cal-mobile-fab {
       display: none;
     }
@@ -1730,5 +1797,18 @@ const hourlySlots = Array.from({ length: 24 }, (_, hour) => {
   import { initCalendarPage } from "../../lib/calendar-controller"
   import { pageLifecycle } from "../../lib/page-lifecycle"
 
-  pageLifecycle.onPageLoad(initCalendarPage)
+  import { openTaskDetailHandoff } from "../../lib/task-detail-handoff"
+
+  pageLifecycle.onPageLoad(signal => {
+    initCalendarPage(signal)
+    // The shell survives month replacements. Leave modified links to the browser.
+    document.getElementById("calendar-shell")?.addEventListener("click", event => {
+      if (event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+      const link = event.target instanceof Element && event.target.closest<HTMLAnchorElement>("[data-routine-ticket]")
+      if (!link || !link.dataset.routineTicket) return
+      event.preventDefault()
+      link.focus({ preventScroll: true })
+      openTaskDetailHandoff(link.dataset.routineTicket)
+    }, { signal })
+  })
 </script>

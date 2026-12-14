@@ -70,6 +70,7 @@ retainBoardResponseScope(Astro.request, scope)
 const boardId = scope.boardId
 const session = boardSessionProof(scope.principal.id)
 const authorityKey = boardScopeAuthorityKey(scope)
+const canManageBoard = scopePermits(scope, { resource: "board", action: "manage" })
 const canEdit = scopePermits(scope, { resource: "task", action: "edit" })
 const canCreate = scopePermits(scope, { resource: "task", action: "create" })
 const canComplete = scopePermits(scope, { resource: "task", action: "complete" })
@@ -108,7 +109,8 @@ await ensureSchema();
 const db = getPersistenceClient();
 const repo = new TaskRepository(db, scope);
 const hierarchyRepo = new HierarchyRepository(db, scope);
-if (!compactRefresh && canCreate && (await isFeatureEnabled("habits").catch(() => false))) {
+// Calendar navigation and preview refreshes must never generate work.
+if (renderedView !== "calendar" && !compactRefresh && canCreate && (await isFeatureEnabled("habits").catch(() => false))) {
   await new TemplateRepository(db, scope).ensureDueRoutineTasks(timezone || "UTC").catch(() => 0)
 }
 const { rows: [boardMetadata] } = await db.execute({ sql: "SELECT name FROM task_boards WHERE id = ?", args: [boardId] })
@@ -320,6 +322,7 @@ if (groupByProject) {
   <BoardsStyles />
 
   <UnifiedBar
+    showNewTask={canCreate}
     title={boardName}
     newTaskLabel={newOrganizationLabel(organization("task"), locale)}
     titleIcon={TASK_VIEW_ICONS[renderedView]}
@@ -345,7 +348,7 @@ if (groupByProject) {
     area={(selectedProject?.area_id ?? kanbanFilters.area) ? { id: selectedProject?.area_id ?? kanbanFilters.area!, name: areas.find(area => area.id === (selectedProject?.area_id ?? kanbanFilters.area))?.name ?? organization("group") } : undefined}
     project={selectedProject ? { id: selectedProject.id, name: selectedProject.title } : undefined}
     fromArea={Astro.url.searchParams.get("from") ?? undefined}
-    settingsHref={scopePermits(scope, { resource: "board", action: "manage" }) ? boardWorkspaceHref(boardId, { groups: true }, "settings") : undefined} />
+    settingsHref={canManageBoard ? boardWorkspaceHref(boardId, { groups: true }, "settings") : undefined} />
 
 
   {renderedView === "kanban" && !explicitRequestedView && !compactRefresh && (
@@ -394,10 +397,10 @@ if (groupByProject) {
         aria-label="Customize card fields" aria-controls="kanban-fields-panel" aria-expanded="false">
         <Icon name="layout-grid" size={16} /> Fields
       </button>
-      <button type="button" class="btn btn-outline btn-sm kanban-toolbar-btn" id="manage-lanes-btn"
+      {canManageBoard && <button type="button" class="btn btn-outline btn-sm kanban-toolbar-btn" id="manage-lanes-btn"
         aria-label="Lanes" aria-controls="lane-mgmt" aria-expanded="false">
         <Icon name="list-check" size={16} /> Lanes
-      </button>
+      </button>}
     </div>}
   </div>
 
@@ -423,7 +426,7 @@ if (groupByProject) {
       <CardCustomizer {boardId} {cardFieldNames} />
     </div>
 
-      <div class="lane-mgmt hidden" id="lane-mgmt" role="dialog" aria-modal="true" aria-labelledby="lane-mgmt-title">
+      {canManageBoard && <div class="lane-mgmt hidden" id="lane-mgmt" role="dialog" aria-modal="true" aria-labelledby="lane-mgmt-title">
         <div class="lane-mgmt-inner card">
           <div class="lane-mgmt-header card-header">
             <div class="lane-mgmt-title-group">
@@ -487,7 +490,7 @@ if (groupByProject) {
             </div>
           </div>
         </div>
-      </div>
+      </div>}
 
   <p class="kanban-project-notice" role="status" data-project-catalog-unavailable hidden={!projectCatalogUnavailable}>
     {t("kanban.project_catalog_failed", locale)}
@@ -522,6 +525,7 @@ if (groupByProject) {
     >
     {
       columns.map((col) => {
+        const allowLaneCapture = canCreate && (canComplete || col.key !== "complete")
         const lane = kanbanPages?.get(col.key)
         const colTasks = lane?.cards ?? []
         const laneTotal = lane?.total ?? 0
@@ -590,6 +594,7 @@ if (groupByProject) {
                       type="button"
                       class="kanban-add-btn swimlane-add-btn"
                       data-status={col.key}
+                      disabled={!allowLaneCapture}
                       data-task-type={type}
                       aria-label={`Add ${type} to ${col.label}`}
                     >
@@ -660,6 +665,7 @@ if (groupByProject) {
                     promoted={promoted}
                     canEdit={canEdit}
                     canCreate={canCreate}
+                    showMoreButton={canEdit || canCreate || canDelete}
                     dateFormat={dateFormat}
                     timezone={timezone}
                     dueStatus={dueStatus}
@@ -705,7 +711,7 @@ if (groupByProject) {
             <button
               class="kanban-add-btn"
               data-status={col.key}
-              disabled={!canCreate || (!canComplete && col.key === "complete")}
+              disabled={!allowLaneCapture}
               aria-label={`Add task to ${col.label}`}
             >
               {t("kanban.add_task", locale)}
@@ -742,7 +748,7 @@ if (groupByProject) {
     canComplete={canComplete}
     canDelete={canDelete}
   />}
-  {renderedView === "calendar" && <TasksCalendarView {scope} />}
+  {renderedView === "calendar" && <TasksCalendarView {scope} {canCreate} />}
   {renderedView === "timeline" && <TasksTimelineView {scope} />}
 
   </div>

@@ -32,7 +32,7 @@ pageLifecycle.onPageLoad(signal => {
   const previous = select<HTMLButtonElement>("previous")
   const next = select<HTMLButtonElement>("next")
   const pagination = select<HTMLElement>("pages")
-  const back = select<HTMLAnchorElement>("back")
+  const tabs = root.querySelectorAll<HTMLAnchorElement>(".work-queue-tabs a")
   const heading = document.getElementById("inactivity-review")
   const dateOptions = { dateStyle: "medium", timeStyle: "short" } as const
   let dateFormat: Intl.DateTimeFormat
@@ -98,9 +98,13 @@ pageLifecycle.onPageLoad(signal => {
       else url.searchParams.delete(key)
     }
     history.replaceState(history.state, "", url)
-    const tasks = new URL(back.href)
-    tasks.searchParams.set("area", scope ?? "")
-    back.href = tasks.href
+    for (const tab of tabs) {
+      const destination = new URL(tab.href)
+      // Tasks needs an explicit empty Area to override its last selected filter.
+      if (scope || tab.hasAttribute("data-inactivity-back")) destination.searchParams.set("area", scope ?? "")
+      else destination.searchParams.delete("area")
+      tab.href = destination.href
+    }
   }
 
   function render(preview: InactivityPreview, proposed: number | undefined, resetEdit: boolean) {

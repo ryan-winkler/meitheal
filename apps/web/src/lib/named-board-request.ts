@@ -1,5 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
 import type { BoardActor } from "@domains/tasks/persistence/named-board-repository"
+import { getPersistenceClient } from "@domains/tasks"
 import { getCurrentHAUserRoster } from "@domains/ha/ha-users"
 import { readWithinLimit } from "./bounded-body"
 import { verifiedIngressUser } from "./verified-ingress-user"
@@ -62,6 +63,17 @@ export async function currentBoardUser(
   return { isAdmin: role === "admin", actor, principal: actor, roster }
 }
 
+export async function localBoardRoster(boardId?: string) {
+  const { rows } = await getPersistenceClient().execute({
+    sql: `SELECT id, display_name, handle FROM local_accounts WHERE disabled_at IS NULL
+      AND (? IS NULL OR EXISTS (SELECT 1 FROM board_access_grants WHERE board_id = ?
+        AND principal_type = 'local_operator' AND principal_id = local_accounts.id))
+      ORDER BY display_name COLLATE NOCASE, handle`,
+    args: [boardId ?? null, boardId ?? null]
+  })
+  return new Map(rows.map(row => [String(row.id), `${row.display_name} (@${row.handle})`]))
+}
+
 export async function currentBoardContext(
   context: { request: Request; locals: App.Locals },
   write = false
@@ -71,7 +83,9 @@ export async function currentBoardContext(
   const roster =
     principal.kind === "ha_user"
       ? await getCurrentHAUserRoster(principal.id, context.request.signal)
-      : new Map<string, string>()
+      : principalProof(principal)?.checkSession
+        ? await localBoardRoster()
+        : new Map<string, string>()
   if (!roster) return null
   return {
     principal,

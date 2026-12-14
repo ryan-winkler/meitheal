@@ -100,7 +100,8 @@ function connectSSE(): void {
   try {
     const context = currentTaskApiContext()
     if (!context) return
-    const sseUrl = apiUrl(`/api/sse?board_id=${encodeURIComponent(context.boardId)}`);
+    const view = document.documentElement.dataset.streamView
+    const sseUrl = apiUrl(`/api/sse?board_id=${encodeURIComponent(context.boardId)}${view ? "&view=" + view : ""}`);
     sseConnection = new EventSource(sseUrl, { withCredentials: true });
 
     sseConnection.onopen = () => {

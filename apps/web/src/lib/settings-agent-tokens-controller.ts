@@ -382,43 +382,34 @@ export function initAgentTokensSettings(): void {
       info.append(head, meta, boardsBar)
 
       const actions = el("div", "agent-tokens__row-actions")
+      function addAction(
+        action: "Renew" | "Rotate" | "Revoke" | "Delete",
+        title: string,
+        label: string = action,
+      ): void {
+        const button = el("button", action === "Renew" ? "btn btn-secondary btn-sm" : "btn btn-ghost btn-sm")
+        button.type = "button"
+        button.dataset[action.toLowerCase()] = token.id
+        button.title = title
+        button.setAttribute("aria-label", `${action} token ${token.name}${action === "Delete" ? " permanently" : ""}`)
+        if (action === "Renew" || action === "Rotate") {
+          button.dataset.tokenName = token.name
+          button.append(createTablerSvgElement("refresh", 13), " " + label)
+        } else {
+          button.append(createTablerSvgElement(action === "Revoke" ? "x" : "trash", 14))
+        }
+        actions.append(button)
+      }
       if (!token.revoked) {
         if (token.expiresAt) {
-          const renewBtn = el("button", "btn btn-secondary btn-sm")
-          renewBtn.type = "button"
-          renewBtn.dataset.renew = token.id
-          renewBtn.dataset.tokenName = token.name
-          renewBtn.title = expired
+          addAction("Renew", expired
             ? "Restore token immediately by removing its expiry (no need to re-paste in Home Assistant)"
-            : "Renew token and remove expiry"
-          renewBtn.setAttribute("aria-label", `Renew token ${token.name}`)
-          renewBtn.append(createTablerSvgElement("refresh", 13), document.createTextNode(expired ? " Restore" : " Renew"))
-          actions.append(renewBtn)
+            : "Renew token and remove expiry", expired ? "Restore" : "Renew")
         }
-        const rotateBtn = el("button", "btn btn-ghost btn-sm")
-        rotateBtn.type = "button"
-        rotateBtn.dataset.rotate = token.id
-        rotateBtn.dataset.tokenName = token.name
-        rotateBtn.title = "Rotate token secret (keeps all scopes & Board grants)"
-        rotateBtn.setAttribute("aria-label", `Rotate token ${token.name}`)
-        rotateBtn.append(createTablerSvgElement("refresh", 13), document.createTextNode(" Rotate"))
-        actions.append(rotateBtn)
-
-        const revokeBtn = el("button", "btn btn-ghost btn-sm")
-        revokeBtn.type = "button"
-        revokeBtn.dataset.revoke = token.id
-        revokeBtn.title = "Revoke"
-        revokeBtn.setAttribute("aria-label", `Revoke token ${token.name}`)
-        revokeBtn.append(createTablerSvgElement("x", 14))
-        actions.append(revokeBtn)
+        addAction("Rotate", "Rotate token secret (keeps all scopes & Board grants)")
+        addAction("Revoke", "Revoke")
       }
-      const deleteBtn = el("button", "btn btn-ghost btn-sm")
-      deleteBtn.type = "button"
-      deleteBtn.dataset.delete = token.id
-      deleteBtn.title = "Delete permanently"
-      deleteBtn.setAttribute("aria-label", `Delete token ${token.name} permanently`)
-      deleteBtn.append(createTablerSvgElement("trash", 14))
-      actions.append(deleteBtn)
+      addAction("Delete", "Delete permanently")
 
       row.append(info, actions)
       listEl!.append(row)

@@ -1,3 +1,4 @@
+import { pushToActiveSyncs } from "../../apps/web/src/lib/sync-outbound"
 import { integrationFixture, integrationRoute } from "../helpers/ordinary-integration-fixture"
 import { ordinaryTask } from "../helpers/ordinary-sync-fixture"
 import { fixturePrincipal } from "../helpers/current-board-scope"
@@ -310,13 +311,14 @@ test("HA connection, services, users, todo-bridge, and ha-startup work against l
       end: "2026-11-25",
       description: "Autumn prep",
     })).toBe(true)
-    expect(await haServices.updateCalendarEvent("calendar.family", {
-      uid: "ev-1",
-      summary: "Boiler service updated",
-      start: "2026-11-20T09:00:00Z",
-      end: "2026-11-20T10:30:00Z",
-    })).toBe(true)
-    expect(await haServices.deleteCalendarEvent("calendar.family", "ev-1")).toBe(true)
+    const calendarWrites = () => recordedCommands.filter(command =>
+      command.startsWith("call_service:calendar.") && command !== "call_service:calendar.get_events")
+    expect(calendarWrites()).toEqual(["call_service:calendar.create_event"])
+    expect(await haServices.createCalendarEvent("calendar.family", {
+      summary: "Not approved", start: "2026-11-24", end: "2026-11-25",
+    }, { operationAllowed: () => false })).toBe(false)
+
+    expect(calendarWrites()).toEqual(["call_service:calendar.create_event"])
 
     const items = await haServices.getTodoItems("todo.household")
     expect(items.length).toBe(2)
@@ -470,7 +472,9 @@ test("HA connection, services, users, todo-bridge, and ha-startup work against l
     if (!calendarDeleted.ok) throw new Error("Actual committed Calendar task deletion required")
     const calendarReceipt = await readTaskDeletionReceipt(client, calendar.scope, calendarDeleted.eventId, calendarTask.task.id)
     if (!calendarReceipt) throw new Error("Owned Calendar deletion receipt required")
-    await calendarBridge.removeTaskCalendarEvent(calendarDeleteContext.value, calendarReceipt)
+    const writesBeforeDeletion = calendarWrites()
+    await pushToActiveSyncs("task.deleted", { id: calendarTask.task.id }, calendar.scope, calendarReceipt)
+    expect(calendarWrites()).toEqual(writesBeforeDeletion)
     calendarBridge.stopCalendarSync()
 
     // 5. ha-startup initialization end-to-end with persisted settings (Todo, Grocy, Webhooks)

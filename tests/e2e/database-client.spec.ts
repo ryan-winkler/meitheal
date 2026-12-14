@@ -158,6 +158,7 @@ test("starts with remote transports unloaded and sends remote requests through l
   const requests: Array<{ baton: string | undefined; stmt: Statement }> = []
   const storedSql = new Map<number, string>()
   const catalogSql = /FROM main\.sqlite_schema AS objects/
+  const installationSql = /^SELECT name FROM main\.sqlite_schema WHERE type='table' AND name IN \('auth_installation','app_settings','tasks'\)$/
   const markerSql = /^SELECT value(?: AS value)? FROM (?:main\.)?app_settings/
   let version = DATABASE_SCHEMA_VERSION + 1
   let refuseWriterOnce = false
@@ -179,6 +180,9 @@ test("starts with remote transports unloaded and sends remote requests through l
       if (catalogSql.test(sql)) {
         cols = ["name", "type", "table_name"]
         rows = [["app_settings", "table", "app_settings"].map(textCell)]
+      } else if (installationSql.test(sql)) {
+        cols = ["name"]
+        rows = [[textCell("app_settings")]]
       } else if (markerSql.test(sql)) {
         cols = ["value"]
         rows = [[textCell(String(version))]]
@@ -267,6 +271,7 @@ test("starts with remote transports unloaded and sends remote requests through l
     expect(takeStatements()).toEqual([
       ...markerReads,
       ["startup-read", expect.stringMatching(/pragma_table_xinfo/)],
+      [undefined, expect.stringMatching(installationSql)],
       ...markerReads,
       ["startup-read", expect.stringMatching(/pragma_table_xinfo/)],
       ["startup-read", expect.stringMatching(/^SELECT 1 FROM main\.sqlite_schema .*name = '__meitheal_migrations'/)],

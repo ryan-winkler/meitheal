@@ -144,6 +144,7 @@ export function resolveCalendarViewState(input: {
   monthParam?: string | null
   todayStr: string
   weekStart?: string | null
+  weekLength?: 3 | 7
 }): CalendarViewState {
   const view = parseCalendarViewMode(input.viewParam)
   const weekStart = normalizeWeekStart(input.weekStart)
@@ -168,8 +169,9 @@ export function resolveCalendarViewState(input: {
 
   const anchorDate = formatIsoDate(year, month, day)
   const labels = weekDayLabels(weekStart)
-  const weekStartDate = startOfCalendarWeek(anchorDate, weekStart)
-  const weekDays: CalendarWeekDay[] = Array.from({ length: 7 }, (_, i) => {
+  const length = view === "week" && input.weekLength === 3 ? 3 : 7
+  const weekStartDate = length === 3 ? anchorDate : startOfCalendarWeek(anchorDate, weekStart)
+  const weekDays: CalendarWeekDay[] = Array.from({ length }, (_, i) => {
     const dateStr = shiftCalendarDay(weekStartDate, i)
     const [wy, wm, wd] = dateStr.split("-").map(Number) as [number, number, number]
     const dow = new Date(Date.UTC(wy, wm - 1, wd)).getUTCDay()
@@ -230,9 +232,9 @@ export function resolveCalendarViewState(input: {
 
   if (view === "week") {
     const first = weekDays[0]!
-    const last = weekDays[6]!
-    const prevDate = shiftCalendarDay(weekStartDate, -7)
-    const nextDate = shiftCalendarDay(weekStartDate, 7)
+    const last = weekDays[length - 1]!
+    const prevDate = shiftCalendarDay(weekStartDate, -length)
+    const nextDate = shiftCalendarDay(weekStartDate, length)
     const [py, pm] = prevDate.split("-").map(Number) as [number, number]
     const [ny, nm] = nextDate.split("-").map(Number) as [number, number]
     let heading: string
@@ -252,7 +254,7 @@ export function resolveCalendarViewState(input: {
       rangeStart: first.dateStr,
       rangeEnd: last.dateStr,
       heading,
-      shortHeading: `${first.monthShort} ${first.day}–${last.day}`,
+      shortHeading: `${first.monthShort} ${first.day}–${first.month === last.month ? "" : last.monthShort + " "}${last.day}`,
       weekLabels: labels,
       weekDays,
       prev: { view, year: py, month: pm - 1, date: prevDate },

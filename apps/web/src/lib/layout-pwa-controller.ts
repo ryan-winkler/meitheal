@@ -2,6 +2,8 @@
 // Handles: Service Worker registration, install prompt capture,
 // app installed tracking, and SW update toast.
 
+import { assertOfflinePartition, currentOfflinePartition } from "@domains/offline/offline-store"
+import type { SyncEventDetail } from "@domains/offline/sync-engine"
 import {
   registerServiceWorker,
   activateServiceWorker,
@@ -11,8 +13,8 @@ import { dialogText } from "@lib/dialog-overlay"
 import { pageLifecycle } from "@lib/page-lifecycle"
 import {
   buildOfflineSyncSummary,
-  countOfflineMutations,
   OFFLINE_QUEUE_EVENT,
+  replay as currentReplay,
   replayOfflineMutations,
 } from "@lib/pwa-offline-sync"
 import { announceStatus, dismissToast, pushToast, showToast } from "@lib/toast"
@@ -21,6 +23,7 @@ window.__meithealPwaGlobalAc?.abort()
 const globalAc = new AbortController()
 window.__meithealPwaGlobalAc = globalAc
 const { signal: globalSignal } = globalAc
+const options = { signal: globalSignal }
 
 // Register service worker on page load (or immediately if module loaded after DOMContentLoaded)
 if (document.readyState === "loading") {
@@ -34,13 +37,13 @@ window.addEventListener("beforeinstallprompt", (e: any) => {
   e.preventDefault()
   window.__pwa_install_prompt = e
   window.dispatchEvent(new CustomEvent("meitheal-pwa-installable"))
-}, { signal: globalSignal })
+}, options)
 
 // Track installation
 window.addEventListener("appinstalled", () => {
   window.__pwa_install_prompt = null
   window.dispatchEvent(new CustomEvent("meitheal-pwa-installed"))
-}, { signal: globalSignal })
+}, options)
 
 export async function consumePwaInstallPrompt(): Promise<"accepted" | "dismissed" | "error" | "none"> {
   const prompt = window.__pwa_install_prompt
@@ -61,8 +64,7 @@ export async function consumePwaInstallPrompt(): Promise<"accepted" | "dismissed
 }
 
 function offerPostInstallNotifications(): void {
-  if (typeof window === "undefined" || !("Notification" in window)) return
-  if (Notification.permission !== "default") return
+  if (!("Notification" in window) || Notification.permission !== "default") return
   pushToast({
     id: "pwa-enable-notifications",
     type: "info",
@@ -202,25 +204,25 @@ window.addEventListener("meitheal-sw-update", ((e: CustomEvent<SwUpdateEventDeta
       shownWorker = undefined
       dismissToast("sw-update")
     }
-  }, { signal: globalSignal })
+  }, options)
   if (dismissedWorker !== offeredWorker) showUpdateToast()
-}) as EventListener, { signal: globalSignal })
+}) as EventListener, options)
 pageLifecycle.onPageLoad(() => {
   if (!globalSignal.aborted) {
     showUpdateToast()
     void flushOfflineOutbox().catch(() => {})
-    bindSessionReconnectBanner()
   }
 })
 
 // ── Offline Connectivity Indicator & Outbox Replay ──
 let pendingOfflineCount = 0
 let offlineReplayFailed = false
+let deferredPartition: ReturnType<typeof currentOfflinePartition> = null
 
 function syncOfflineBanner() {
   const banner = document.getElementById("meitheal-offline-banner")
   if (!banner) return
-  const offline = typeof navigator !== "undefined" && navigator.onLine === false
+  const offline = !navigator.onLine
   banner.hidden = !offline && pendingOfflineCount === 0
   const textEl = document.getElementById("meitheal-offline-banner-text")
   if (textEl) {
@@ -231,135 +233,75 @@ function syncOfflineBanner() {
   }
 }
 
-async function flushOfflineOutbox(notify = true) {
+function replayPaused() {
+  return document.hidden || document.body.dataset.workPaused || document.documentElement.dataset.ingressDenied
+}
+
+async function flushOfflineOutbox(partition = currentOfflinePartition()) {
+  if (!partition) return
+  assertOfflinePartition(partition)
+  // A worker or online event can arrive before the page finishes verifying.
+  // Consume the deferral before replay, which performs its own Board check.
+  if (replayPaused()) {
+    deferredPartition = partition
+    return
+  }
+  // An interrupted queue read can finish after the page is already visible.
+  // Wait for that replay to release its shared promise before resuming.
+  if (currentReplay) return currentReplay.finally(resumeOfflineOutbox)
+  deferredPartition = null
   const result = await replayOfflineMutations()
+  assertOfflinePartition(partition)
   offlineReplayFailed = result.failed > 0
   window.dispatchEvent(new CustomEvent(OFFLINE_QUEUE_EVENT, { detail: { count: result.remaining } }))
   if (result.synced > 0) {
-    if (notify) showToast(buildOfflineSyncSummary(0, result.synced), "success")
-    document.dispatchEvent(new CustomEvent("meitheal:tasks-changed"))
+    showToast(buildOfflineSyncSummary(0, result.synced), "success")
+    document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", { detail: { dataOnly: true } }))
   }
 }
 
-void countOfflineMutations().then((count) => {
-  pendingOfflineCount = count
-  syncOfflineBanner()
-  if (count > 0 && typeof navigator !== "undefined" && navigator.onLine !== false) {
-    void flushOfflineOutbox().catch(() => {})
-  }
-}).catch(() => {})
+function resumeOfflineOutbox() {
+  if (deferredPartition && navigator.onLine) void flushOfflineOutbox(deferredPartition).catch(() => {})
+}
+// Only an unsent operation can defer replay, even after earlier writes succeeded.
+window.addEventListener("meitheal-sync", (({ detail }: CustomEvent<SyncEventDetail>) => {
+  if (!detail.deferred) return
+  deferredPartition = detail.deferred
+  // Missing Board verification alone must wait for a positive check.
+  if (detail.interrupted) resumeOfflineOutbox()
+}) as EventListener, options)
+document.addEventListener("meitheal:board-verified", resumeOfflineOutbox, options)
+document.addEventListener("visibilitychange", resumeOfflineOutbox, options)
+document.addEventListener("astro:before-swap", () => { deferredPartition = null }, options)
 
 window.addEventListener(OFFLINE_QUEUE_EVENT, ((e: CustomEvent<{ count?: number }>) => {
   if (typeof e.detail?.count === "number") {
     pendingOfflineCount = e.detail.count
     syncOfflineBanner()
   }
-}) as EventListener, { signal: globalSignal })
+}) as EventListener, options)
 
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.addEventListener("message", (event: MessageEvent) => {
     if (event.data?.type === "SYNC_TRIGGERED") {
       void flushOfflineOutbox().catch(() => {})
     }
-  }, { signal: globalSignal })
+  }, options)
 }
 
 window.addEventListener("offline", () => {
   syncOfflineBanner()
   announceStatus("Offline mode active")
-}, { signal: globalSignal })
+}, options)
 
 window.addEventListener("online", () => {
   syncOfflineBanner()
   announceStatus("Back online")
-  void runIngressSessionKeepalive(true)
   void flushOfflineOutbox().catch(() => {})
-}, { signal: globalSignal })
-
-// ── HA Ingress Session Keepalive & Reconnect Recovery ──
-// Supervisor's ingress_session cookie expires after ~1 hour in standalone PWAs
-// because HA's frontend shell is not mounted. Periodically validate the same-origin
-// session while active/resuming so users do not hit "You don't have access".
-const KEEPALIVE_INTERVAL_MS = 15 * 60 * 1000
-const KEEPALIVE_MIN_GAP_MS = 60 * 1000
-let lastKeepaliveAt = 0
-
-async function runIngressSessionKeepalive(force = false): Promise<boolean> {
-  const ingressPath = window.__ingress_path
-  if (!ingressPath || typeof navigator !== "undefined" && navigator.onLine === false) return true
-  const now = Date.now()
-  if (!force && now - lastKeepaliveAt < KEEPALIVE_MIN_GAP_MS) return true
-  lastKeepaliveAt = now
-
-  // Best-effort same-origin Supervisor session refresh (sliding 1-hour window)
-  try {
-    await fetch(`${window.location.origin}/api/hassio/ingress/validate_session`, {
-      method: "POST",
-      credentials: "include",
-      cache: "no-store",
-    })
-  } catch {
-    // Ignore when running outside Supervisor or offline
-  }
-
-  // Verify Meitheal ingress reachability through the ingress proxy
-  try {
-    const res = await fetch("/api/health", {
-      method: "GET",
-      credentials: "include",
-      cache: "no-store",
-    })
-    if (res.ok) {
-      hideSessionReconnectBanner()
-      return true
-    }
-    const isAppJson = /\bjson\b/i.test(res.headers.get("content-type") || "")
-    if ((res.status === 401 || res.status === 403) && !isAppJson) {
-      showSessionReconnectBanner()
-      return false
-    }
-  } catch {
-    // Network blip; handled by offline banner
-  }
-  return true
-}
-
-function showSessionReconnectBanner() {
-  const banner = document.getElementById("meitheal-session-reconnect-banner")
-  if (banner) banner.hidden = false
-}
-
-function hideSessionReconnectBanner() {
-  const banner = document.getElementById("meitheal-session-reconnect-banner")
-  if (banner) banner.hidden = true
-}
-
-function bindSessionReconnectBanner() {
-  const retryBtn = document.getElementById("meitheal-session-retry-btn")
-  if (retryBtn && retryBtn.dataset.bound !== "1") {
-    retryBtn.dataset.bound = "1"
-    retryBtn.addEventListener("click", async () => {
-      retryBtn.setAttribute("aria-busy", "true")
-      const ok = await runIngressSessionKeepalive(true)
-      retryBtn.removeAttribute("aria-busy")
-      if (ok) {
-        hideSessionReconnectBanner()
-        showToast("Session restored", "success")
-      }
-    }, { signal: globalSignal })
-  }
-  const reconnectLink = document.getElementById("meitheal-session-reconnect-link") as HTMLAnchorElement | null
-  if (reconnectLink && window.__ingress_path) {
-    // Target same-origin Home Assistant root (not the ingress-prefixed URL) to renew ingress_session cookie
-    reconnectLink.href = `${window.location.origin}/`
-  }
-}
-
-window.addEventListener("meitheal:ingress-session-expired", () => {
-  showSessionReconnectBanner()
-}, { signal: globalSignal })
+}, options)
 
 window.addEventListener("meitheal:work-access-stale", () => {
+  if (document.body.dataset.workPaused || document.querySelector("#new-pwa-capture-form, #new-task-overlay.active, #workspace-quick-add")) return
   pushToast({
     id: "work-access-stale",
     type: "warning",
@@ -373,22 +315,6 @@ window.addEventListener("meitheal:work-access-stale", () => {
       onClick: () => window.location.reload(),
     },
   })
-}, { signal: globalSignal })
-
-if (window.__ingress_path) {
-  const keepaliveTimer = window.setInterval(() => {
-    if (!document.hidden) void runIngressSessionKeepalive(false)
-  }, KEEPALIVE_INTERVAL_MS)
-  globalSignal.addEventListener("abort", () => window.clearInterval(keepaliveTimer), { once: true })
-
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") void runIngressSessionKeepalive(false)
-  }, { signal: globalSignal })
-  window.addEventListener("focus", () => {
-    if (!document.hidden) void runIngressSessionKeepalive(false)
-  }, { signal: globalSignal })
-}
+}, options)
 
 syncOfflineBanner()
-bindSessionReconnectBanner()
-

@@ -22,9 +22,9 @@ Choose **Group by → By Area** to group the current page of cards within each l
 
 ### Move or open a card
 
-- Select the card's task key, such as **MTH-42**, to open the full task. With a task key focused, use Up and Down within a lane, Left and Right between lanes, and Enter or Space to open. Press N to open quick capture in that lane.
+- Select the card's task key, such as **MTH-42**, to open the full task. With a task key focused, use Up and Down within a lane, Left and Right between lanes, and Enter or Space to open. Press N to open quick capture in that lane. On a grouped Board, press C to collapse or expand the groups. Holding either key does not repeat the action.
 - Open **⋯** at the top of a card and pick a lane under **Move to**. This works with keyboard, mouse, or touch. Escape closes the actions and returns focus to the card. To reverse a move, choose the previous lane.
-- You can also drag the card. On touch, swipe to scroll the board, or hold the card body until it lifts, then drag it into the destination list. The card previews its destination while Meitheal saves. A rejected move returns it to its original lane and group.
+- You can also drag the card. On touch, swipe to scroll the board, or hold the card body until it lifts, then drag it into the destination list. To cancel a drag, touch the screen with a second finger. Lift both fingers before you start another drag. The card previews its destination while Meitheal saves. A rejected move returns it to its original lane and group.
 
 The task key is part of the card button’s accessible name. When one quick action replaces another, only the current dialog accepts keyboard input.
 
@@ -51,6 +51,8 @@ A card's reaction count covers the task itself. Open the task to see who reacted
 The board remains usable when reaction counts are unavailable. A denied request clears the displayed count until it can be read again.
 
 ### Manage lanes without leaving the board
+
+**Lanes** appears when you can manage the current Board. People who can add or move tasks may still need a Board owner to change the lanes.
 
 1. Open `Kanban`.
 2. Open **Lanes**. On a phone, open **Board actions** first.
@@ -103,13 +105,15 @@ On mobile, use the Task views below the toolbar actions. Open **More** if a view
 
 Older Tasks bookmarks and sidebar shortcuts that specify a hierarchy type such as `task_type=story` open directly in Table when they omit both the view query and fragment. Plain Tasks still remembers your last view.
 
-On wide screens **New Task**, **Search Meitheal**, and **Ask Home Assistant** sit at the upper right. The row below holds **Deferred**, **Inactivity**, **Fields**, and **Lanes**. On phones, open **Board actions** to reach that group. The first two links carry the current area to their respective views. If an area was deleted, returning from Deferred keeps that scope visible as **Unavailable Area**. Choose an available area or **All Areas** from the area menu before adding a task in a lane.
+On wide screens **New Task**, **Search Meitheal**, and **Ask Home Assistant** sit at the upper right. The row below holds **Deferred**, **Inactivity** and **Fields**. Board managers also see **Lanes**. On phones, open **Board actions** to reach that group. The first two links carry the current area to their respective views. If an area was deleted, returning from Deferred keeps that scope visible as **Unavailable Area**. Choose an available area or **All Areas** from the area menu before adding a task in a lane.
 
 ### Filter and group Timeline
 
 Use Tab to move between visible task views. If a view moves into **More**, open that control and use the arrow keys to choose it.
 
 Open **Timeline** to narrow the chart by text, status, priority, task type, or area. Use **Group by** to organize dated tasks. The URL keeps these choices when you reload or move between task views. On phones, open **Filters** to adjust the chart. The task pane starts closed unless you saved a preference. Select **Task pane** to open or close it. The control becomes available when tasks match the filters.
+
+The red **Today** marker sits between the two rows of dates. Follow the line down to see which tasks span today.
 
 Timeline omits empty optional values from its initial task data to reduce download and parsing work. Missing dates still place the task in the undated work list when applicable. The Area field keeps the distinction between Default and unavailable Areas.
 
@@ -167,6 +171,8 @@ The form keeps the title. Check the area selection and destination lane. If you 
 2. Confirm client fetches are using bare `/api/...` paths and not double-prefixed ingress URLs.
 
 ### Lanes does not open
+
+On a phone, open **Board actions**. If **Lanes** is missing, check that you have management access to the selected Board. If the button is present, check the panel.
 
 1. Confirm `#lane-mgmt` drops the `hidden` class after opening **Lanes**.
 2. If the button responds but the panel stays hidden, capture the browser console and the current filter state.

@@ -1,9 +1,9 @@
-import { currentTaskApiContext, taskApiHeaders } from "@lib/task-api"
+import { currentTaskApiContext, taskApiHeaders, verifyOfflineBoard } from "@lib/task-api"
 /**
  * Sync Engine — Background sync for offline operations
  *
  * Processes pending_sync queue FIFO, one-at-a-time.
- * Conflict resolution: last-write-wins based on server updatedAt.
+ * Keep unconfirmed edits in order until the original Board can accept them.
  * SyncManager registration for reliable background delivery.
  * Fallback: 30s periodic sync when SyncManager unavailable.
  *
@@ -17,6 +17,7 @@ import {
   incrementRetryCount,
   putTask,
   cleanupExpiredSyncOps,
+  type OfflinePartition,
   type PendingSyncOperation,
   type OfflineTask,
 } from "./offline-store"
@@ -38,6 +39,8 @@ export interface SyncResult {
 export interface SyncEventDetail {
   type: "sync-start" | "sync-complete" | "sync-error" | "conflict-resolved"
   result?: SyncResult | undefined
+  deferred?: OfflinePartition
+  interrupted?: boolean
   conflict?: { entityId: string; localUpdatedAt: string; serverUpdatedAt: string } | undefined
   error?: string | undefined
 }
@@ -72,6 +75,14 @@ export async function processSyncQueue(): Promise<SyncResult> {
   const result: SyncResult = { processed: 0, succeeded: 0, failed: 0, conflicts: 0 }
   const partition = currentOfflinePartition()
   if (!partition || !navigator.onLine || syncState === "syncing") return result
+  const run = new AbortController()
+  const { signal } = run
+  const stop = () => run.abort()
+  for (const event of ["meitheal:board-hidden", "meitheal:board-revoked", "astro:before-swap", "visibilitychange"]) {
+    document.addEventListener(event, stop, { signal })
+  }
+  window.addEventListener("pagehide", stop, { signal })
+  window.addEventListener("offline", stop, { signal })
   syncState = "syncing"
   emitSyncEvent({ type: "sync-start" })
   try {
@@ -83,9 +94,20 @@ export async function processSyncQueue(): Promise<SyncResult> {
         emitSyncEvent({ type: "sync-error", error: "An offline edit has no matching original account and Board. It remains saved for review." })
         break
       }
+      if (signal.aborted || document.hidden || !navigator.onLine || !await verifyOfflineBoard(partition.boardId) || signal.aborted) {
+        result.failed++
+        emitSyncEvent({ type: "sync-error", deferred: partition, interrupted: signal.aborted, error: "Verify access to the original Board before syncing. Offline changes remain saved." })
+        break
+      }
+      if (!replayable(op)) {
+        result.failed++
+        emitSyncEvent({ type: "sync-error", error: "This saved edit has an unknown action or task ID. It remains saved for review." })
+        break
+      }
       result.processed++
       try {
-        const response = await executeOperation(op)
+        const response = await executeOperation(op, signal)
+        signal.throwIfAborted()
         assertOfflinePartition(partition)
         if (!response.ok) {
           result.failed++
@@ -102,6 +124,7 @@ export async function processSyncQueue(): Promise<SyncResult> {
         }
         if (op.operation !== "delete") {
           const task = await response.json() as Record<string, unknown>
+          signal.throwIfAborted()
           assertOfflinePartition(partition)
           // A write-only acknowledgement is never a full offline task snapshot.
           if (typeof task.title === "string" && typeof task.id === "string") {
@@ -116,10 +139,13 @@ export async function processSyncQueue(): Promise<SyncResult> {
             }, partition)
           }
         }
+        signal.throwIfAborted()
+        assertOfflinePartition(partition)
         await removeSyncOp(op.id, partition)
         result.succeeded++
       } catch {
         result.failed++
+        if (signal.aborted) break
         // An uncertain write is retained with the same operation ID. Never report
         // a conflict as a successful last-write-wins merge or drop an edit.
         assertOfflinePartition(partition)
@@ -129,30 +155,45 @@ export async function processSyncQueue(): Promise<SyncResult> {
       }
     }
   } finally {
+    stop()
     syncState = result.failed ? "error" : "idle"
     emitSyncEvent({ type: "sync-complete", result })
   }
   return result
 }
 
-async function executeOperation(op: PendingSyncOperation): Promise<Response> {
+// Stored browser data can outlive the version that wrote it. Only replay a
+// supported command for one task, never an action on the entire collection.
+const collectionRoutes = new Set(["clear-completed", "create", "delete-completed", "reaction-counts", "reorder", "today-counts"])
+
+function replayable(op: PendingSyncOperation): boolean {
+  if (op.table !== "tasks" || typeof op.id !== "string" || !op.id) return false
+  if (op.operation === "create") return true
+  return (op.operation === "update" || op.operation === "delete") &&
+    typeof op.entityId === "string" && /^[a-zA-Z0-9_-]+$/.test(op.entityId) && !collectionRoutes.has(op.entityId)
+}
+
+async function executeOperation(op: PendingSyncOperation, signal: AbortSignal): Promise<Response> {
   assertOfflinePartition(op.partition)
   const context = currentTaskApiContext()
   if (!context || context.actorKey !== op.partition.actorKey || context.boardId !== op.partition.boardId) {
     throw new Error("The original offline account and Board are unavailable.")
   }
-  if (op.table !== "tasks") return new Response(null, { status: 404 })
-  const url = op.operation === "create" ? "/api/tasks" : `/api/tasks/${encodeURIComponent(op.entityId)}`
   const headers = taskApiHeaders(context, { "content-type": "application/json" })
   if (op.operation === "create") headers.set("Idempotency-Key", op.id)
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
   try {
-    return await fetch(url, {
+    const options: RequestInit = {
       method: op.operation === "create" ? "POST" : op.operation === "update" ? "PUT" : "DELETE",
       headers, ...(op.operation === "delete" ? {} : { body: op.payload }),
-      signal: controller.signal, cache: "no-store", redirect: "error", mode: "same-origin",
-    })
+      signal: AbortSignal.any([signal, controller.signal]), cache: "no-store", redirect: "error", mode: "same-origin",
+    }
+    // Pin the origin independently of any document base. The ingress wrapper
+    // prefixes same-origin Request objects before the browser sends them.
+    const endpoint = new URL("/api/tasks", window.location.origin)
+    if (op.operation !== "create") endpoint.pathname += "/" + encodeURIComponent(op.entityId)
+    return await window.fetch(new Request(endpoint), options)
   } finally { clearTimeout(timeout) }
 }
 

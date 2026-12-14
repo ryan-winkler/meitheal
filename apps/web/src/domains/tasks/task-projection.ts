@@ -100,3 +100,11 @@ export function projectPublicTaskFields(row: Record<string, unknown>): Record<st
   }
   return task
 }
+
+/** A Board member can see planned hours. An automation receives only the task deadline. */
+export function projectTaskEventFields(row: Record<string, unknown>): Record<string, unknown> {
+  const task = projectPublicTaskFields(row)
+  delete task.time_block_start
+  delete task.time_block_end
+  return task
+}

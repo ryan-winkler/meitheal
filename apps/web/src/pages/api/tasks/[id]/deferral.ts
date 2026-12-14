@@ -46,7 +46,7 @@ export const PATCH: APIRoute = withBoardScope({ resource: "task", action: "edit"
     const result = await repo.setDeferral(resolved.id, body.deferred, {
       updatedAt: body.updated_at, revision: body.deferral_revision,
     }, {
-      id: locals.agentToken?.tokenId ?? locals.hassUserId ?? "user",
+      id: scope.principal.id,
       type: locals.agentToken ? "agent" : "human",
       requestId: locals.requestId ?? crypto.randomUUID(),
     }, restrictedAssigneeId(locals.agentToken))

@@ -15,6 +15,8 @@ import {
 import { ORDINARY_BOARD_MIGRATION } from "../../apps/web/drizzle/migrations/0016_ordinary_boards.mjs"
 import { CUSTOM_BOARD_KEYS_MIGRATION } from "../../apps/web/drizzle/migrations/0017_custom_board_keys.mjs"
 import { TASK_EXPERIENCE_MIGRATION } from "../../apps/web/drizzle/migrations/0018_task_experience.mjs"
+import { BOARD_BOOKMARKS_MIGRATION } from "../../apps/web/drizzle/migrations/0019_board_bookmarks.mjs"
+import { LOCAL_ACCOUNTS_MIGRATION } from "../../apps/web/drizzle/migrations/0020_local_accounts.mjs"
 import { enrollCurrentOwnedLegacyFixture } from "../helpers/current-legacy-fixture"
 import { BOARD_LIFECYCLE_MIGRATION } from "../../apps/web/drizzle/migrations/0015_board_lifecycle.mjs"
 import { execFile, fork } from "../helpers/isolated-process"
@@ -185,6 +187,8 @@ async function admitOwnedColdFixture() {
     provenance: "created-in-this-test-and-never-restored"
   })
   custodyDirectories.push(proof.custodyDirectory)
+  // The stopped continuity helper leaves account storage to the next startup writer.
+  await expect(migrate("--check")).rejects.toThrow("Pending migrations: " + LOCAL_ACCOUNTS_MIGRATION)
 }
 
 test.beforeEach(async () => {
@@ -283,17 +287,14 @@ test("the migration command snapshots before writing the ledger and managed star
     }
     writer.close()
     await admitOwnedColdFixture()
-    await execFileAsync(process.execPath, ["scripts/migrate.mjs", "--check"], {
-      cwd: webRoot,
-      timeout: 20_000
-    })
     process.env.MEITHEAL_STARTUP_BACKUP_HANDLED = "1"
     await ensureSchema()
+    await migrate("--check")
     const ledger = await getPersistenceClient().execute("SELECT name FROM __meitheal_migrations")
     expect(ledger.rows.length).toBeGreaterThan(0)
     expect(await readdir(backupDir)).toEqual(names)
   } finally {
-    getPersistenceClient().close()
+    resetPersistenceForTests()
     writer.close()
   }
 })
@@ -376,6 +377,7 @@ test("migration check leaves missing storage and an untracked legacy database al
   await migrate()
   await expect(migrate("--check")).rejects.toThrow(/Pending migrations:.*0016/)
   await admitOwnedColdFixture()
+  await migrate()
   const migrated = await readFile(dbPath)
   await expect(migrate("--check")).resolves.toMatchObject({
     stdout: expect.stringContaining("Migration check passed")
@@ -529,7 +531,8 @@ for (const lock of ["reader", "writer"]) {
       BOARD_LIFECYCLE_MIGRATION,
       ORDINARY_BOARD_MIGRATION,
       CUSTOM_BOARD_KEYS_MIGRATION,
-      TASK_EXPERIENCE_MIGRATION
+      TASK_EXPERIENCE_MIGRATION,
+      BOARD_BOOKMARKS_MIGRATION, LOCAL_ACCOUNTS_MIGRATION
     ].sort())
     expect(ledger.rows.slice(0, predecessorMigrationNames.length).every((row) => row.applied_at === 1)).toBe(true)
     expect((await client.execute("SELECT title FROM tasks")).rows).toEqual([

@@ -25,3 +25,9 @@ Expired plain retry receipts are replaced only for the exact authorized caller, 
 In browser developer tools, check that typing a name sends a POST to the canonical `/api/comment-people` path, with the search text in the JSON body. Confirm the URL has no query and the response uses `private, no-store`. Other methods, URL filters and cross-origin requests should be denied.
 
 In a disposable Home Assistant instance, sign in as three members. Start a mention, switch the sender's account in another tab, and verify the open editor keeps the draft without adding a comment or inbox item. Switch back and save the draft. Confirm only the recipient can open the item. Take their browser offline and check that the title clears immediately and returns only after reconnection. Mark the item read, remove and restore the mention, and check that the read state survives. Revoke the recipient and check that their retained session cannot load the inbox or see the mention name in shared comment history. Delete the comment and replay the original request after restarting the app, using the original account and a freshly opened editor context.
+
+## Insert an emoji
+
+In **Comments**, select text or put the cursor where the emoji belongs. Choose **Insert emoji** beside the paperclip and select an emoji. Press Escape to dismiss the picker. Your comment stays in the editor until you choose **Send**. Use **Task reactions** or the reaction control under an existing comment to react directly.
+
+If a connection check interrupts a send, read the discussion before you send again. Use **Try again** if the discussion does not load. Meitheal checks access again before showing earlier edits. When you open a comment link, the first successful load takes you to the comment or explains that it is unavailable. Later connection checks do not return you to that comment.

@@ -1,4 +1,4 @@
-export type SearchScope = "all" | "tasks" | "views" | "settings" | "actions"
+export type SearchScope = "all" | "tasks" | "board_tasks" | "views" | "settings" | "actions"
 
 export type SearchSort = "relevance" | "updated"
 
@@ -58,6 +58,7 @@ export interface SearchResponse {
   sections: SearchResultSection[]
   meta: {
     scope: SearchScope
+    board_id?: string
     limit: number
     include_completed: boolean
     include_archived: boolean

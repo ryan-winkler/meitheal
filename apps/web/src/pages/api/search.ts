@@ -22,7 +22,7 @@ const DEFAULT_FIELDS: TaskSearchField[] = [
   "comments"
 ]
 
-const VALID_SCOPES = new Set<SearchScope>(["all", "tasks", "views", "settings", "actions"])
+const VALID_SCOPES = new Set<SearchScope>(["all", "tasks", "board_tasks", "views", "settings", "actions"])
 const VALID_SORTS = new Set<SearchSort>(["relevance", "updated"])
 const VALID_FIELDS = new Set<TaskSearchField>(DEFAULT_FIELDS)
 
@@ -96,7 +96,7 @@ export const GET: APIRoute = withBoardScope(
       if (rawTaskKind) options.taskKind = rawTaskKind
       if (parsedPriority != null) options.priority = parsedPriority
 
-      const organization = scopePermits(scope, { resource: "task", action: "read" })
+      const organization = options.scope !== "board_tasks" && scopePermits(scope, { resource: "task", action: "read" })
         ? await organizationLabelsFor(context)
         : undefined
       const result = await searchMeithealCatalog(options, scope, organization)
@@ -110,5 +110,5 @@ export const GET: APIRoute = withBoardScope(
       return apiError("Failed to search Meitheal", 500)
     }
   },
-  { write: false }
+  { write: false, bindBrowserSession: true }
 )

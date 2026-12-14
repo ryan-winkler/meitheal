@@ -24,10 +24,14 @@ import { effectiveTaskScheduledDate } from "@meitheal/domain-tasks"
 import { calendarDayFromInput } from "../../lib/date"
 import { formatTicketKey } from "../../lib/ticket-key"
 import { taskDetailPath } from "../../lib/task-page-url"
-import type { TaskViewItem } from "../../lib/task-queries"
+import { isWorkBlockEligible } from "@domains/tasks"
+import { t } from "../../i18n/translations"
+import { formatTaskWorkBlock } from "../../lib/work-block-display"
+import type { TodayTaskViewItem } from "../../lib/task-queries"
 
 interface Props {
-  task: TaskViewItem
+  task: TodayTaskViewItem
+  planning?: { canEdit: boolean, timezone: string, locale: "en" | "ga" }
   /** Show action buttons (duplicate, AI, delete). Default: true */
   showActions?: boolean
   /** Show snooze/reschedule button. Default: false (Today-only) */
@@ -44,6 +48,7 @@ interface Props {
 
 const {
   task,
+  planning,
   showActions = true,
   showSnooze = false,
   showFocusToday = false,
@@ -164,6 +169,14 @@ const customEntries = Object.entries(task.custom_fields)
       {task.calendar_sync_state === "confirmed" && (
         <span title="Synced to calendar"><Icon name="calendar-event" size={14} /></span>
       )}
+      {planning && task.workBlock && (
+        <span class="tli__planned">
+          {t("work_block.scheduled", planning.locale)} {formatTaskWorkBlock(task.workBlock, planning.timezone, planning.locale === "ga" ? "ga-IE" : "en-IE", true)}
+        </span>
+      )}
+      {planning && task.effort_minutes != null && task.effort_minutes > 0 && (
+        <span class="tli__effort">{t("work_block.estimate", planning.locale, { minutes: String(task.effort_minutes) })}</span>
+      )}
       {task.rice !== null && <span>·</span>}
       <FrameworkBadge score={task.rice} framework="RICE" />
     </div>
@@ -258,6 +271,13 @@ const customEntries = Object.entries(task.custom_fields)
   {/* Action buttons */}
   {showActions && (
     <div class="tli__actions">
+      {planning?.canEdit && isWorkBlockEligible(task) && (
+        <button type="button" class="tli__action" data-work-block-task={task.id}
+          aria-haspopup="dialog" title={t("work_block.open", planning.locale)}
+          aria-label={t("work_block.open_task", planning.locale).replace("{task}", () => task.title)}>
+          <Icon name="clock" size={14} />
+        </button>
+      )}
       <button
         type="button"
         class="tli__action tli__duplicate"

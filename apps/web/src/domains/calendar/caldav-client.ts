@@ -18,21 +18,28 @@
  *
  * MVP scope:
  *   - VEVENT only (no VTODO, VJOURNAL)
- *   - Supports VEVENT recurrence expansion (RRULE / EXDATE)
+ *   - Supports VEVENT recurrence expansion (RRULE / RDATE / EXDATE)
  *   - Read-only (no write-back to CalDAV)
  *
  * @domain calendar
  * @bounded-context integration
  */
-import { formatInTimeZone, fromZonedTime } from "date-fns-tz"
+import { formatInTimeZone } from "date-fns-tz"
 import { createLogger, defaultRedactionPatterns } from "@meitheal/domain-observability"
 import {
   classifyNetworkHost,
   fetchOutbound,
   normalizeNetworkHost
 } from "@meitheal/integration-core"
-import { shiftCalendarDay } from "../../lib/date"
-import { expandRRuleOccurrences, normalizeRRule, RecurrenceScanLimitError } from "./recurrence"
+import { parseCalendarDay } from "../../lib/calendar-day"
+import { calendarStartInstant, shiftCalendarDay } from "../../lib/date"
+import {
+  expandRRuleOccurrences,
+  normalizeRRule,
+  parseRRule,
+  RecurrenceScanLimitError,
+  type ExpandedOccurrence
+} from "./recurrence"
 
 const logger = createLogger({
   service: "meitheal-web",
@@ -46,6 +53,8 @@ const SYS_REQ = "caldav-system"
 
 // ─── Types ──────────────────────────────────────────────────────────
 
+type CalendarOccurrence = ExpandedOccurrence & { periodDuration?: string }
+
 export interface CalDAVConfig {
   url: string
   username: string
@@ -53,12 +62,14 @@ export interface CalDAVConfig {
 }
 
 export interface CalDAVOperationOptions {
+  signal?: AbortSignal | undefined
   operationAllowed?: (() => Promise<boolean>) | undefined
 }
 
 export interface CalDAVCalendar {
   href: string
   displayName: string
+  privileges?: string[]
   ctag?: string | undefined
   color?: string | undefined
 }
@@ -76,11 +87,16 @@ export interface CalDAVEvent {
   allDay: boolean
   rrule?: string | undefined
   exdates?: string[] | undefined
+  /** Explicit starts and optional period ends, independent of the RRULE count. */
+  rdates?: CalendarOccurrence[] | undefined
+  unsupportedRule?: boolean | undefined
+  recurrenceIssue?: "date" | "timezone" | "duration" | "limit" | undefined
   recurrenceId?: string | undefined
   /** RECURRENCE-ID RANGE parameter: the override also applies to every later instance */
   recurrenceRange?: "THISANDFUTURE" | undefined
   tzid?: string | undefined
   cancelled?: boolean | undefined
+  transparent?: boolean | undefined
   /** Raw href on the CalDAV server for dedup */
   href: string
 }
@@ -133,6 +149,7 @@ function isCgnatHost(hostname: string): boolean {
 export function validateCalDAVUrl(rawUrl: string): { valid: boolean; error?: string } {
   try {
     const url = new URL(rawUrl)
+    if (url.username || url.password) return { valid: false, error: "Use the separate CalDAV credential fields." }
 
     // Must be HTTP(S)
     if (!["http:", "https:"].includes(url.protocol)) {
@@ -208,7 +225,7 @@ async function caldavFetch(
   password: string,
   extraHeaders: Record<string, string> = {},
   options: CalDAVOperationOptions = {}
-): Promise<{ status: number; text: string }> {
+): Promise<{ status: number; text: string; etag: string | null }> {
   const urlCheck = validateCalDAVUrl(url)
   if (!urlCheck.valid) {
     throw new Error(`CalDAV URL validation failed: ${urlCheck.error}`)
@@ -231,22 +248,26 @@ async function caldavFetch(
         ...extraHeaders
       }
       if (currentBody !== null) {
-        requestHeaders["Content-Type"] = "application/xml; charset=utf-8"
+        requestHeaders["Content-Type"] = method === "PUT" ? "text/calendar; charset=utf-8" : "application/xml; charset=utf-8"
       }
       res = await fetchOutbound(target, {
         method: currentMethod,
         headers: requestHeaders,
         body: currentBody,
-        signal: controller.signal,
+        signal: options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal,
         redirect: "manual",
         operationAllowed: options.operationAllowed
       })
       const location = res.headers.get("location")
       if (!REDIRECT_STATUSES.has(res.status) || !location) break
       await res.body?.cancel().catch(() => undefined)
+      if (method === "PUT" || method === "GET" || method === "DELETE") throw new Error("Calendar resource moved")
       if (hop >= MAX_REDIRECTS)
         throw new Error(`CalDAV server redirected more than ${MAX_REDIRECTS} times`)
       const next = new URL(location, target)
+      if (method === "REPORT" && next.href.replace(/\/+$/, "") !== origin.href.replace(/\/+$/, "")) {
+        throw new Error("Review the redirected calendar before importing it.")
+      }
       if (next.protocol !== origin.protocol || next.origin !== origin.origin) {
         throw new Error(
           `CalDAV server redirected to another origin (${next.origin}); update the CalDAV URL instead`
@@ -283,7 +304,7 @@ async function caldavFetch(
 
     if (options.operationAllowed && !(await options.operationAllowed()))
       throw new Error("CalDAV operation is unavailable")
-    return { status: res.status, text }
+    return { status: res.status, text, etag: res.headers.get("etag") }
   } finally {
     clearTimeout(timeout)
   }
@@ -441,6 +462,13 @@ export function extractXmlResponses(
     const href = unwrapCdata(hrefRaw)
     const props: Record<string, string> = {}
 
+    for (const propstat of extractTagContents(block, "propstat")) {
+      if (!extractTagContents(propstat, "status").some(code => code.includes(" 200"))) continue
+      const privileges = extractTagContents(propstat, "current-user-privilege-set").flatMap(set =>
+        extractTagContents(set, "privilege").flatMap(privilege =>
+          ["all", "write", "write-content", "bind", "unbind"].filter(name => findNextOpenTag(asciiLower(privilege), name, 0) !== null)))
+      if (privileges.length) props.privileges = privileges.join(",")
+    }
     const dnRaw = extractTagContents(block, "displayname")[0]
     if (dnRaw !== undefined) props.displayname = unwrapCdata(dnRaw)
 
@@ -573,19 +601,87 @@ function eventEndFromDuration(
   }
 }
 
+// Match the recurrence engine's default window cap. Limit raw entries before
+// conversion as repeated dates can otherwise cause unbounded timezone work.
+const MAX_SERIES_DATES = 500
+type AdditionalDate = { value: string; params: Record<string, string> }
+
+/** Sort floating wall times independently of the server's own timezone. */
+function occurrenceTime(value: string): number {
+  return Date.parse(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(value) ? `${value}Z` : value)
+}
+
+function explicitTimestamp(raw: string, allDay: boolean, timezone?: string): string | undefined {
+  if (!(allDay ? /^\d{8}$/ : /^\d{8}T(?:[01]\d|2[0-3])[0-5]\d[0-5]\dZ?$/i).test(raw)) return
+  const day = `${raw.slice(0, 4)}-${raw.slice(4, 6)}-${raw.slice(6, 8)}`
+  if (!parseCalendarDay(day)) return
+  return formatICalDate(raw, timezone, allDay)
+}
+
+/** A PERIOD supplies its own end. Other explicit starts inherit the event span. */
+function additionalOccurrence(date: AdditionalDate, master: CalDAVEvent): CalendarOccurrence | undefined {
+  const { allDay, tzid, dtstart, dtend, duration } = master
+  const type = date.params.VALUE?.toUpperCase() ?? (date.value.includes("T") ? "DATE-TIME" : "DATE")
+  const period = type === "PERIOD"
+  if (allDay ? type !== "DATE" : !period && type !== "DATE-TIME") return
+  const parts = date.value.split("/")
+  if (parts.length !== (period ? 2 : 1)) return
+  const timezone = parts[0]!.endsWith("Z") ? undefined : date.params.TZID ?? tzid
+  const start = explicitTimestamp(parts[0]!, allDay, timezone)
+  if (!start || start.endsWith("Z") !== dtstart.endsWith("Z")) return
+  let end: string | undefined
+  let periodDuration: string | undefined
+  if (period) {
+    const rawEnd = parts[1]!
+    end = /^\+?P/i.test(rawEnd)
+      ? eventEndFromDuration(start, rawEnd, false, timezone ?? "UTC")
+      : explicitTimestamp(rawEnd, false, timezone)
+    if (!end || end.endsWith("Z") !== start.endsWith("Z") || occurrenceTime(end) <= occurrenceTime(start)) return
+    periodDuration = /^\+?P/i.test(rawEnd) ? rawEnd : `PT${(occurrenceTime(end) - occurrenceTime(start)) / 1000}S`
+  } else if (duration) {
+    end = eventEndFromDuration(start, duration, allDay, tzid ?? "UTC")
+    if (!end) return
+  } else if (dtend) {
+    const span = occurrenceTime(dtend) - occurrenceTime(dtstart)
+    if (!Number.isFinite(span) || span < 0) return
+    const iso = new Date(occurrenceTime(start) + span).toISOString()
+    end = allDay ? iso.slice(0, 10) : iso.slice(0, 19) + (start.endsWith("Z") ? "Z" : "")
+  }
+  return {
+    start, end, ...(periodDuration ? { periodDuration } : {}),
+    inclusiveEndDate: allDay ? end && end > start ? shiftCalendarDay(end, -1) : start : undefined
+  }
+}
+
+function addExplicitDates(master: CalDAVEvent, dates: AdditionalDate[]): void {
+  const occurrences = new Map<string, CalendarOccurrence>()
+  for (const date of dates) {
+    const occurrence = additionalOccurrence(date, master)
+    if (!occurrence) {
+      master.recurrenceIssue = "date"
+      return
+    }
+    // A provider can give one occurrence a different length with a PERIOD.
+    if (!occurrences.has(occurrence.start) || date.params.VALUE?.toUpperCase() === "PERIOD") {
+      occurrences.set(occurrence.start, occurrence)
+    }
+  }
+  master.rdates = [...occurrences.values()]
+}
+
 /**
  * Parse VEVENT blocks from iCalendar text.
- * Uses colon-safe property parsing (`indexOf(":")`), handles TZID, RRULE, EXDATE,
+ * Uses colon-safe property parsing (`indexOf(":")`), handles TZID, RRULE, RDATE, EXDATE,
  * RECURRENCE-ID, DURATION, nested subcomponents (VALARM), and exclusive all-day ends.
  */
-export function parseVEvents(ical: string, eventHref: string): CalDAVEvent[] {
+export function parseVEvents(ical: string, eventHref: string, busyOnly = false): CalDAVEvent[] {
   const events: CalDAVEvent[] = []
 
   // Unfold continuation lines (RFC 5545 §3.1)
   const unfolded = ical.replace(/\r?\n[ \t]/g, "")
 
   // Extract each VEVENT block
-  const veventRegex = /BEGIN:VEVENT\b([\s\S]*?)END:VEVENT/gi
+  const veventRegex = /^BEGIN:VEVENT\r?$([\s\S]*?)^END:VEVENT\r?$/gim
   let match
 
   while ((match = veventRegex.exec(unfolded)) !== null) {
@@ -602,10 +698,14 @@ export function parseVEvents(ical: string, eventHref: string): CalDAVEvent[] {
     let description: string | undefined
     let location: string | undefined
     let rrule: string | undefined
+    let unsupportedRule = false
     let recurrenceIdRaw: string | undefined
     let recurrenceIdParams: Record<string, string> = {}
     let cancelled = false
+    let transparent: boolean | undefined
     const exdates: string[] = []
+    const rdates: AdditionalDate[] = []
+    let recurrenceIssue: CalDAVEvent["recurrenceIssue"]
 
     let nestedDepth = 0
 
@@ -625,6 +725,9 @@ export function parseVEvents(ical: string, eventHref: string): CalDAVEvent[] {
 
       const prop = parseICalPropertyLine(line)
       if (!prop) continue
+
+      if (prop.params.TZID && ["DTSTART", "DTEND", "RECURRENCE-ID", "RDATE", "EXDATE"].includes(prop.name)
+          && !isValidTimeZone(prop.params.TZID)) recurrenceIssue ??= "timezone"
 
       switch (prop.name) {
         case "UID":
@@ -652,21 +755,36 @@ export function parseVEvents(ical: string, eventHref: string): CalDAVEvent[] {
           break
         case "RRULE":
           rrule = normalizeRRule(prop.value) ?? undefined
+          unsupportedRule = !rrule || Boolean(parseRRule(rrule)?.unsupportedParts?.length)
           break
         case "RECURRENCE-ID":
           recurrenceIdRaw = prop.value
           recurrenceIdParams = prop.params
           break
+        case "TRANSP":
+          transparent = prop.value.toUpperCase() === "TRANSPARENT"
+          break
         case "STATUS":
           if (prop.value.trim().toUpperCase() === "CANCELLED") cancelled = true
           break
+        case "RDATE": {
+          for (const value of prop.value.split(",", MAX_SERIES_DATES + 1)) {
+            if (rdates.length >= MAX_SERIES_DATES) {
+              recurrenceIssue = "limit"
+              break
+            }
+            rdates.push({ value: value.trim(), params: prop.params })
+          }
+          break
+        }
         case "EXDATE": {
           const exIsDate = prop.params.VALUE?.toUpperCase() === "DATE"
           for (const item of prop.value.split(",")) {
             const trimmed = item.trim()
-            if (!trimmed) continue
-            const itemAllDay = exIsDate || (/^\d{8}$/.test(trimmed) && !trimmed.includes("T"))
-            exdates.push(formatICalDate(trimmed, prop.params.TZID, itemAllDay))
+            const itemAllDay = exIsDate || /^\d{8}$/.test(trimmed)
+            const excluded = explicitTimestamp(trimmed, itemAllDay, prop.params.TZID)
+            if (excluded) exdates.push(excluded)
+            else recurrenceIssue ??= "date"
           }
           break
         }
@@ -675,24 +793,26 @@ export function parseVEvents(ical: string, eventHref: string): CalDAVEvent[] {
 
     const effectiveDtstartRaw = dtstartRaw ?? (cancelled ? recurrenceIdRaw : undefined)
     const effectiveDtstartParams = dtstartRaw ? dtstartParams : recurrenceIdParams
-    if (!uid || !effectiveDtstartRaw || (!summary && !cancelled)) continue
+    if (!uid || !effectiveDtstartRaw || (!summary && !cancelled && !busyOnly)) continue
 
     const allDay =
       effectiveDtstartParams.VALUE?.toUpperCase() === "DATE" ||
       (/^\d{8}$/.test(effectiveDtstartRaw) && !effectiveDtstartRaw.includes("T"))
     const rawTzid = effectiveDtstartParams.TZID
     const tzid = rawTzid && isValidTimeZone(rawTzid) ? rawTzid : undefined
-    const dtstart = formatICalDate(effectiveDtstartRaw, tzid, allDay)
+    const validStart = explicitTimestamp(effectiveDtstartRaw, allDay, tzid)
+    if (!validStart) recurrenceIssue ??= "date"
+    const dtstart = validStart ?? effectiveDtstartRaw
 
     let dtend: string | undefined
     if (dtendRaw) {
-      const endAllDay =
-        allDay ||
-        dtendParams.VALUE?.toUpperCase() === "DATE" ||
-        (/^\d{8}$/.test(dtendRaw) && !dtendRaw.includes("T"))
-      dtend = formatICalDate(dtendRaw, dtendParams.TZID ?? tzid, endAllDay)
-    } else if (duration) {
+      const endAllDay = dtendParams.VALUE?.toUpperCase() === "DATE" || /^\d{8}$/.test(dtendRaw)
+      dtend = explicitTimestamp(dtendRaw, endAllDay, dtendParams.TZID ?? tzid)
+      if (!dtend || duration || allDay !== endAllDay || dtstart.endsWith("Z") !== dtend.endsWith("Z") ||
+          occurrenceTime(dtend) <= occurrenceTime(dtstart)) recurrenceIssue ??= "date"
+    } else if (duration !== undefined) {
       dtend = eventEndFromDuration(dtstart, duration, allDay, safeTimeZone(tzid))
+      if (!dtend || !/^\d{4}-\d{2}-\d{2}/.test(dtend)) recurrenceIssue ??= "duration"
     }
     const inclusiveEndDate = allDay
       ? dtend && dtend > dtstart
@@ -701,11 +821,12 @@ export function parseVEvents(ical: string, eventHref: string): CalDAVEvent[] {
       : undefined
 
     let recurrenceId: string | undefined
-    if (recurrenceIdRaw) {
+    if (recurrenceIdRaw !== undefined) {
       const recAllDay =
         recurrenceIdParams.VALUE?.toUpperCase() === "DATE" ||
         (/^\d{8}$/.test(recurrenceIdRaw) && !recurrenceIdRaw.includes("T"))
-      recurrenceId = formatICalDate(recurrenceIdRaw, recurrenceIdParams.TZID ?? tzid, recAllDay)
+      recurrenceId = explicitTimestamp(recurrenceIdRaw, recAllDay, recurrenceIdParams.TZID ?? tzid)
+      if (!recurrenceId) recurrenceIssue ??= "date"
     }
 
     const parsedEvent: CalDAVEvent = {
@@ -729,6 +850,10 @@ export function parseVEvents(ical: string, eventHref: string): CalDAVEvent[] {
       href: eventHref,
       cancelled: cancelled || undefined
     }
+    if (transparent !== undefined) parsedEvent.transparent = transparent
+    if (unsupportedRule) parsedEvent.unsupportedRule = true
+    if (recurrenceIssue) parsedEvent.recurrenceIssue = recurrenceIssue
+    else if (rdates.length) addExplicitDates(parsedEvent, rdates)
     events.push(parsedEvent)
   }
 
@@ -748,7 +873,7 @@ function shiftWallClock(value: string, deltaMs: number, timezone: string, allDay
   if (allDay || /^\d{4}-\d{2}-\d{2}$/.test(value)) return shifted.toISOString().slice(0, 10)
   const wall = shifted.toISOString().slice(0, 19)
   if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(value)) {
-    return fromZonedTime(wall, timezone)
+    return new Date(calendarStartInstant(wall, timezone))
       .toISOString()
       .replace(/\.\d{3}Z$/, "Z")
   }
@@ -763,7 +888,7 @@ function shiftWallClock(value: string, deltaMs: number, timezone: string, allDay
 function applyThisAndFutureOverride(
   master: CalDAVEvent,
   override: CalDAVEvent,
-  occ: { start: string; end?: string | undefined; inclusiveEndDate?: string | undefined }
+  occ: CalendarOccurrence
 ): CalDAVEvent {
   const timezone = safeTimeZone(master.tzid)
   const allDay = master.allDay
@@ -774,6 +899,7 @@ function applyThisAndFutureOverride(
   const result: CalDAVEvent = {
     ...master,
     summary: override.summary || master.summary,
+    transparent: override.transparent ?? master.transparent,
     description: override.description ?? master.description,
     location: override.location ?? master.location,
     dtstart: start,
@@ -781,12 +907,13 @@ function applyThisAndFutureOverride(
     inclusiveEndDate: occ.inclusiveEndDate ?? master.inclusiveEndDate
   }
   // The override's own length applies to every later instance, including when it adds an end
-  // the master never had. Without an override end, the master's length is kept.
+  // the master never had. A time-only move keeps each explicit period length.
   const overrideSpan = override.dtend
     ? wallClockMs(override.dtend, timezone, override.allDay) -
       wallClockMs(override.dtstart, timezone, override.allDay)
     : null
-  const duration = override.duration ?? (override.dtend ? undefined : master.duration)
+  const duration = override.duration ?? (override.dtend ? undefined : occ.periodDuration ?? master.duration)
+  result.duration = duration
   if (duration) {
     result.dtend = eventEndFromDuration(start, duration, allDay, timezone)
     if (allDay) result.inclusiveEndDate = result.dtend ? shiftCalendarDay(result.dtend, -1) : start
@@ -822,13 +949,36 @@ function instanceOverlapsWindow(
     const endMs = Date.parse((evt.inclusiveEndDate ?? evt.dtstart).slice(0, 10)) + 86_400_000
     return endMs > windowStart.getTime() && startMs <= windowEnd.getTime()
   }
-  const startMs = Date.parse(evt.dtstart)
+  const startMs = occurrenceTime(evt.dtstart)
   if (Number.isNaN(startMs)) return true
-  const endMs = evt.dtend ? Date.parse(evt.dtend) : startMs
+  const endMs = evt.dtend ? occurrenceTime(evt.dtend) : startMs
   return (
     (Number.isNaN(endMs) ? startMs : endMs) >= windowStart.getTime() &&
     startMs <= windowEnd.getTime()
   )
+}
+
+/** Unite by original start before applying any range moves (RFC 5545 §3.8.5). */
+function includeAdditionalDates(
+  master: CalDAVEvent, generated: ExpandedOccurrence[], exclusions: string[], timezone: string
+): CalendarOccurrence[] {
+  if (!master.rdates?.length) return generated
+  const starts = new Map(generated.map(occ => [occ.start, occ]))
+  const excluded = new Set(exclusions.map(value => {
+    if (value.includes("T")) {
+      return master.tzid && !value.endsWith("Z")
+        ? calendarStartInstant(value, timezone)
+        : occurrenceTime(value)
+    }
+    return value
+  }))
+  for (const date of master.rdates) {
+    const day = master.tzid && !master.allDay
+      ? formatInTimeZone(new Date(date.start), timezone, "yyyy-MM-dd")
+      : date.start.slice(0, 10)
+    if (!excluded.has(day) && !excluded.has(occurrenceTime(date.start))) starts.set(date.start, date)
+  }
+  return [...starts.values()]
 }
 
 /** Expand RRULE recurring events and apply EXDATE / RECURRENCE-ID overrides within [start, end]. */
@@ -836,7 +986,7 @@ export function expandCalDAVEventsInWindow(
   parsedEvents: CalDAVEvent[],
   start: Date,
   end: Date,
-  onScanLimit?: () => void
+  onIncomplete?: () => void
 ): CalDAVEvent[] {
   const byUid = new Map<string, CalDAVEvent[]>()
   for (const evt of parsedEvents) {
@@ -848,9 +998,28 @@ export function expandCalDAVEventsInWindow(
   const expanded: CalDAVEvent[] = []
 
   eventSeries: for (const group of byUid.values()) {
+    // Sync must never commit a guessed partial series. For compatibility a
+    // parser-only caller can still inspect an unrecognized TZID as floating.
+    const tooMany = group.length > MAX_SERIES_DATES + 1 || group.some(event => event.recurrenceIssue === "limit")
+    const unsupported = group.some(event =>
+      event.recurrenceIssue === "date" || (event.recurrenceIssue && onIncomplete)
+    )
+    if (tooMany || unsupported) {
+      if (!onIncomplete) {
+        if (tooMany) throw new RecurrenceScanLimitError()
+        throw new Error("Unsupported CalDAV recurrence data")
+      }
+      onIncomplete()
+      continue
+    }
     const startIndex = expanded.length
     const masters = group.filter((e) => !e.recurrenceId)
     const overrides = group.filter((e) => Boolean(e.recurrenceId))
+    if (overrides.length > MAX_SERIES_DATES) {
+      if (!onIncomplete) throw new RecurrenceScanLimitError()
+      onIncomplete()
+      continue
+    }
 
     if (masters.length === 0) {
       for (const ov of overrides) {
@@ -875,12 +1044,12 @@ export function expandCalDAVEventsInWindow(
         .filter((d): d is string => Boolean(d))
       const combinedExdates = [...(master.exdates ?? []), ...overrideExdates]
 
-      if (master.rrule) {
+      if (master.rrule || master.rdates?.length) {
         // Ranges (THISANDFUTURE) can move instances across the window edge in either direction,
         // so expand a wider window and check the moved instances against the requested one.
         const rangeOverrides = overrides
           .filter((o) => o.recurrenceRange === "THISANDFUTURE" && o.recurrenceId)
-          .sort((a, b) => Date.parse(a.recurrenceId!) - Date.parse(b.recurrenceId!))
+          .sort((a, b) => occurrenceTime(b.recurrenceId!) - occurrenceTime(a.recurrenceId!))
         const timezone = safeTimeZone(master.tzid)
         const maxShiftMs = rangeOverrides.reduce((max, o) => {
           if (o.cancelled) return max
@@ -909,23 +1078,23 @@ export function expandCalDAVEventsInWindow(
               ? (start) => eventEndFromDuration(start, duration, false, timezone)
               : undefined,
             rrule: master.rrule,
+            maxOccurrences: MAX_SERIES_DATES + 1,
             exdates: combinedExdates,
             allDay: master.allDay,
             timezone,
             windowStart: new Date(start.getTime() - padMs),
             windowEnd: new Date(end.getTime() + padMs)
           })
+          if (occs.length > MAX_SERIES_DATES) throw new RecurrenceScanLimitError()
         } catch (error) {
-          if (!(error instanceof RecurrenceScanLimitError) || !onScanLimit) throw error
+          if (!(error instanceof RecurrenceScanLimitError) || !onIncomplete) throw error
           expanded.length = startIndex
-          onScanLimit()
+          onIncomplete()
           continue eventSeries
         }
-        for (const occ of occs) {
-          const occMs = Date.parse(occ.start)
-          const range = [...rangeOverrides]
-            .reverse()
-            .find((o) => Date.parse(o.recurrenceId!) <= occMs)
+        for (const occ of includeAdditionalDates(master, occs, combinedExdates, timezone)) {
+          const occMs = occurrenceTime(occ.start)
+          const range = rangeOverrides.find(o => occurrenceTime(o.recurrenceId!) <= occMs)
           // A cancelled range removes its instance and every later one.
           if (range?.cancelled) continue
           const instance: CalDAVEvent = range
@@ -936,7 +1105,9 @@ export function expandCalDAVEventsInWindow(
                 dtend: occ.end,
                 inclusiveEndDate: occ.inclusiveEndDate ?? master.inclusiveEndDate
               }
-          if (padMs === 0 || instanceOverlapsWindow(instance, start, end)) expanded.push(instance)
+          // Keep the original slot even when a range moves it onto another instance.
+          instance.recurrenceId = occ.start
+          if (instanceOverlapsWindow(instance, start, end)) expanded.push(instance)
         }
       } else {
         const occs = expandRRuleOccurrences({
@@ -952,8 +1123,21 @@ export function expandCalDAVEventsInWindow(
       }
     }
 
-    for (const ov of overrides) {
-      if (ov.cancelled) continue
+    // The range anchor was excluded from the generated set above. Apply the
+    // same duration rule to it before the overlap test, including an explicit PERIOD.
+    const parent = masters.length === 1 ? masters[0] : undefined
+    const periods = new Map(parent?.rdates?.map(date => [date.start, date.periodDuration]))
+    for (const override of overrides) {
+      if (override.cancelled) continue
+      let ov = override
+      if (parent && override.recurrenceRange === "THISANDFUTURE" && !override.dtend && !override.duration) {
+        const duration = periods.get(override.recurrenceId!) ?? parent.duration
+        if (duration) {
+          const dtend = eventEndFromDuration(override.dtstart, duration, override.allDay, safeTimeZone(override.tzid ?? parent.tzid))
+          ov = { ...override, duration, dtend }
+          if (dtend && ov.allDay) ov.inclusiveEndDate = shiftCalendarDay(dtend, -1)
+        }
+      }
       const occs = expandRRuleOccurrences({
         dtstart: ov.dtstart,
         dtend: ov.dtend,
@@ -966,15 +1150,21 @@ export function expandCalDAVEventsInWindow(
         const masterRRule = masters.find((m) => m.rrule)?.rrule
         expanded.push({
           ...ov,
+          transparent: ov.transparent ?? masters[0]?.transparent,
           rrule: ov.rrule ?? masterRRule
         })
       }
     }
+    if (expanded.length - startIndex > MAX_SERIES_DATES) {
+      if (!onIncomplete) throw new RecurrenceScanLimitError()
+      expanded.length = startIndex
+      onIncomplete()
+    }
   }
 
   expanded.sort((a, b) => {
-    const aMs = Date.parse(a.dtstart)
-    const bMs = Date.parse(b.dtstart)
+    const aMs = occurrenceTime(a.dtstart)
+    const bMs = occurrenceTime(b.dtstart)
     if (!Number.isNaN(aMs) && !Number.isNaN(bMs) && aMs !== bMs) return aMs - bMs
     return a.dtstart.localeCompare(b.dtstart)
   })
@@ -999,9 +1189,8 @@ function formatICalDate(icalDate: string, tzid?: string, allDay = false): string
     const t = base.slice(9, 11) + ":" + base.slice(11, 13) + ":" + base.slice(13, 15)
     if (base.endsWith("Z")) return `${d}T${t}Z`
     if (tzid && isValidTimeZone(tzid)) {
-      return fromZonedTime(`${d}T${t}`, tzid)
-        .toISOString()
-        .replace(/\.\d{3}Z$/, "Z")
+      const instant = calendarStartInstant(`${d}T${t}`, tzid)
+      return Number.isFinite(instant) ? new Date(instant).toISOString().replace(/\.\d{3}Z$/, "Z") : clean
     }
     return `${d}T${t}`
   }
@@ -1036,6 +1225,7 @@ export async function discoverCalendars(
   <d:prop>
     <d:resourcetype/>
     <d:displayname/>
+    <d:current-user-privilege-set/>
     <cs:getctag/>
     <ical:calendar-color/>
   </d:prop>
@@ -1069,6 +1259,7 @@ export async function discoverCalendars(
           displayName:
             resp.props.displayname || resp.href.split("/").filter(Boolean).pop() || "Calendar"
         }
+        if (resp.props.privileges) cal.privileges = resp.props.privileges.split(",")
         if (resp.props.ctag !== undefined) cal.ctag = resp.props.ctag
         if (resp.props.color !== undefined) cal.color = resp.props.color
         calendars.push(cal)
@@ -1101,8 +1292,8 @@ export async function listCalDAVEvents(
   calendarHref: string,
   start: Date,
   end: Date,
-  options: CalDAVOperationOptions = {}
-): Promise<{ events: CalDAVEvent[]; skippedSeries: number }> {
+  options: CalDAVOperationOptions & { busyOnly?: boolean } = {}
+): Promise<{ events: CalDAVEvent[]; skippedSeries: number; unsupportedRules: number }> {
   const validation = validateCalDAVUrl(config.url)
   if (!validation.valid) {
     throw new Error(`CalDAV URL validation failed: ${validation.error}`)
@@ -1154,15 +1345,50 @@ export async function listCalDAVEvents(
 
     const responses = extractXmlResponses(text)
     const parsedEvents: CalDAVEvent[] = []
-
-    for (const resp of responses) {
-      if (resp.props.calendarData) {
-        const parsed = parseVEvents(resp.props.calendarData, resp.href)
-        parsedEvents.push(...parsed)
+    let skippedSeries = 0
+    // A malformed or partial multistatus must never imply that the requested slot is free.
+    if (options.busyOnly) {
+      const root = extractTagContents(text, "multistatus")
+      const body = root[0] ?? ""
+      const lower = asciiLower(body)
+      let openings = 0
+      let cursor = 0
+      while (cursor < lower.length) {
+        const response = findNextOpenTag(lower, "response", cursor)
+        if (!response) break
+        openings++
+        cursor = response.contentStart
       }
+      if ((root.length !== 1 && !findNextOpenTag(asciiLower(text), "multistatus", 0)?.selfClosing) ||
+        openings !== responses.length ||
+        extractTagContents(body, "response").length !== responses.length ||
+        extractTagContents(text, "status").some(status => !/^HTTP\/\S+\s+2\d\d\b/i.test(status.trim()))) skippedSeries++
+    }
+    for (const resp of responses) {
+      const data = resp.props.calendarData
+      if (!data) {
+        if (options.busyOnly) skippedSeries++
+        continue
+      }
+      const parsed = parseVEvents(data, resp.href, options.busyOnly)
+      if (options.busyOnly && (!parsed.length || !/^END:VCALENDAR\s*$/im.test(data) ||
+        parsed.length !== (data.match(/^BEGIN:VEVENT\b/gim)?.length ?? 0)))
+        skippedSeries++
+      parsedEvents.push(...parsed)
     }
 
-    let skippedSeries = 0
+    const unsupportedRules = parsedEvents.filter(event => event.unsupportedRule && !event.cancelled).length
+    if (unsupportedRules) {
+      logger.log("warn", {
+        event: "caldav.recurrence.unsupported",
+        domain: "caldav",
+        component: "caldav-client",
+        request_id: SYS_REQ,
+        message: "Some calendar rules cannot generate repeat dates. Only explicit dates are available.",
+        metadata: { unsupported_rules: unsupportedRules }
+      })
+    }
+
     const events = expandCalDAVEventsInWindow(parsedEvents, start, end, () => {
       skippedSeries++
     })
@@ -1175,7 +1401,7 @@ export async function listCalDAVEvents(
       message: `Fetched ${events.length} events from CalDAV (${startStr} to ${endStr})`
     })
 
-    return { events, skippedSeries }
+    return { events, skippedSeries, unsupportedRules }
   } catch (err) {
     if (err instanceof Error && err.name === "AbortError") {
       throw new Error("CalDAV event fetch timed out (10s)")
@@ -1212,4 +1438,45 @@ function toICalUTC(date: Date): string {
     .toISOString()
     .replace(/[-:]/g, "")
     .replace(/\.\d{3}/, "")
+}
+
+export function strongCalendarTag(value: string | null): value is string {
+  return value !== null && /^"[!#-~\x80-\xff]*"$/.test(value)
+}
+
+export class CalDAVWriteRefused extends Error {}
+
+// Resource names come from a server-generated delivery reference, never from
+// browser input, a REPORT href or an invitation.
+export async function calendarResource(config: CalDAVConfig, calendar: CalDAVCalendar, reference: string,
+  operationAllowed: () => Promise<boolean>, change?: { content?: string, etag: string | null }) {
+  if (!/^[a-f0-9]{32}$/.test(reference)) throw new Error("Invalid calendar reference")
+  const target = resolveCalDAVHref(config.url, calendar.href)
+  if (target.search || target.hash || target.username || target.password) throw new Error("Invalid calendar destination")
+  target.pathname = target.pathname.replace(/\/+$/, "") + "/meitheal-" + reference + ".ics"
+  const headers: Record<string, string> = {}
+  let method = "GET"
+  if (change) {
+    const privileges = calendar.privileges ?? []
+    const permission = !change.content ? "unbind" : change.etag ? "write-content" : "bind"
+    if (!privileges.some(key => ["all", "write", permission].includes(key))) throw new Error("Read-only calendar")
+    method = change.content ? "PUT" : "DELETE"
+    if (change.etag === null && method === "PUT") headers["If-None-Match"] = "*"
+    else if (strongCalendarTag(change.etag)) headers["If-Match"] = change.etag
+    else throw new Error("A strong ETag is required")
+  }
+  // Only the callback immediately before dispatch can prove non-delivery.
+  // Losing permission during the response still leaves the outcome uncertain.
+  let checked = false
+  const allowed = async () => {
+    const ok = await operationAllowed().catch(() => false)
+    if (!ok && change && !checked) throw new CalDAVWriteRefused("Calendar permission changed")
+    checked = true
+    return ok
+  }
+  const response = await caldavFetch(target.href, method, change?.content ?? null, config.username, config.password, headers, { operationAllowed: allowed })
+  if (response.status === 404 && !change) return null
+  if (change && [401, 403, 405].includes(response.status)) throw new CalDAVWriteRefused("Calendar declined the request")
+  if (!(change ? [200, 201, 204] : [200]).includes(response.status)) throw new Error("Calendar resource changed or unavailable")
+  return response
 }

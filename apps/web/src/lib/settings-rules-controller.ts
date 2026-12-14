@@ -1,4 +1,4 @@
-import { downloadBlob, settingsAction, whenSectionVisible } from "@lib/settings-utils"
+import { byId, domEl, downloadBlob, settingsAction, whenSectionVisible } from "@lib/settings-utils"
 import { navigate } from "astro:transitions/client"
 /**
  * Settings Rules Controller
@@ -26,65 +26,77 @@ interface RuleApiResponse {
   message?: string
 }
 
-/** Preset definitions — mirrors the 5 built-in presets from domain-strategy */
-const PRESET_DEFINITIONS: Record<string, {
-  label: string
-  description: string
-  rules: Array<{
-    name: string
-    taskTypes: string[]
-    lensIds: string[]
-    aiScope: Record<string, boolean | string>
-  }>
-}> = {
+const presetRuleNames = {
+  epic: "Epic Default",
+  story: "Story Default",
+  task: "Task Default",
+  documentation: "Doc Default",
+}
+
+// The Settings editor has one rule per task type. Keep every AI permission opt-in.
+function presetRule(
+  taskType: keyof typeof presetRuleNames,
+  lensIds: string[] = [],
+  ai: "off" | "score" | "prioritize" = "off",
+  name = presetRuleNames[taskType],
+) {
+  return {
+    name,
+    taskTypes: [taskType],
+    lensIds,
+    aiScope: {
+      canAutoScore: ai !== "off",
+      canAutoClose: false,
+      canChangePriority: ai === "prioritize",
+      canSuggestLabels: ai !== "off",
+    },
+  }
+}
+
+const PRESET_DEFINITIONS: Record<string, { label: string, rules: ReturnType<typeof presetRule>[] }> = {
   strategic: {
     label: "Strategic",
-    description: "RICE + DDD for epics, RICE + KCS for stories",
     rules: [
-      { name: "Epic Default", taskTypes: ["epic"], lensIds: ["rice", "ddd"], aiScope: { canAutoScore: true, canAutoClose: false, canChangePriority: false, canSuggestLabels: true } },
-      { name: "Story Default", taskTypes: ["story"], lensIds: ["rice", "kcs"], aiScope: { canAutoScore: true, canAutoClose: false, canChangePriority: false, canSuggestLabels: true } },
-      { name: "Task Default", taskTypes: ["task"], lensIds: [], aiScope: { canAutoScore: false, canAutoClose: false, canChangePriority: false, canSuggestLabels: false } },
-      { name: "Doc Default", taskTypes: ["documentation"], lensIds: ["kcs"], aiScope: { canAutoScore: true, canAutoClose: false, canChangePriority: false, canSuggestLabels: true } },
+      presetRule("epic", ["rice", "ddd"], "score"),
+      presetRule("story", ["rice", "kcs"], "score"),
+      presetRule("task"),
+      presetRule("documentation", ["kcs"], "score"),
     ],
   },
   "ux-focused": {
     label: "UX-Focused",
-    description: "HEART + DDD for epics, HEART + KCS for stories",
     rules: [
-      { name: "Epic Default", taskTypes: ["epic"], lensIds: ["heart", "ddd"], aiScope: { canAutoScore: true, canAutoClose: false, canChangePriority: false, canSuggestLabels: true } },
-      { name: "Story Default", taskTypes: ["story"], lensIds: ["heart", "kcs"], aiScope: { canAutoScore: true, canAutoClose: false, canChangePriority: true, canSuggestLabels: true } },
-      { name: "Task Default", taskTypes: ["task"], lensIds: [], aiScope: { canAutoScore: false, canAutoClose: false, canChangePriority: false, canSuggestLabels: false } },
-      { name: "Doc Default", taskTypes: ["documentation"], lensIds: ["kcs", "heart"], aiScope: { canAutoScore: true, canAutoClose: false, canChangePriority: false, canSuggestLabels: true } },
+      presetRule("epic", ["heart", "ddd"], "score"),
+      presetRule("story", ["heart", "kcs"], "prioritize"),
+      presetRule("task"),
+      presetRule("documentation", ["kcs", "heart"], "score"),
     ],
   },
   simple: {
     label: "Simple",
-    description: "No frameworks — lightweight task management",
     rules: [
-      { name: "Epic Default", taskTypes: ["epic"], lensIds: [], aiScope: { canAutoScore: false, canAutoClose: false, canChangePriority: false, canSuggestLabels: false } },
-      { name: "Story Default", taskTypes: ["story"], lensIds: [], aiScope: { canAutoScore: false, canAutoClose: false, canChangePriority: false, canSuggestLabels: false } },
-      { name: "Task Default", taskTypes: ["task"], lensIds: [], aiScope: { canAutoScore: false, canAutoClose: false, canChangePriority: false, canSuggestLabels: false } },
-      { name: "Doc Default", taskTypes: ["documentation"], lensIds: [], aiScope: { canAutoScore: false, canAutoClose: false, canChangePriority: false, canSuggestLabels: false } },
+      presetRule("epic"),
+      presetRule("story"),
+      presetRule("task"),
+      presetRule("documentation"),
     ],
   },
   "agile-delivery": {
     label: "Agile Delivery",
-    description: "WSJF for epics, ICE for stories — SAFe-inspired",
     rules: [
-      { name: "Epic WSJF", taskTypes: ["epic"], lensIds: ["wsjf", "ddd"], aiScope: { canAutoScore: true, canAutoClose: false, canChangePriority: true, canSuggestLabels: true } },
-      { name: "Story ICE", taskTypes: ["story"], lensIds: ["ice", "kcs"], aiScope: { canAutoScore: true, canAutoClose: false, canChangePriority: false, canSuggestLabels: true } },
-      { name: "Task Default", taskTypes: ["task"], lensIds: ["kcs"], aiScope: { canAutoScore: false, canAutoClose: false, canChangePriority: false, canSuggestLabels: false } },
-      { name: "Doc Default", taskTypes: ["documentation"], lensIds: ["kcs"], aiScope: { canAutoScore: true, canAutoClose: false, canChangePriority: false, canSuggestLabels: true } },
+      presetRule("epic", ["wsjf", "ddd"], "prioritize", "Epic WSJF"),
+      presetRule("story", ["ice", "kcs"], "score", "Story ICE"),
+      presetRule("task", ["kcs"]),
+      presetRule("documentation", ["kcs"], "score"),
     ],
   },
   balanced: {
     label: "Balanced",
-    description: "MoSCoW for epics, RICE for stories — strategic + tactical",
     rules: [
-      { name: "Epic MoSCoW", taskTypes: ["epic"], lensIds: ["moscow", "ddd"], aiScope: { canAutoScore: true, canAutoClose: false, canChangePriority: false, canSuggestLabels: true } },
-      { name: "Story RICE", taskTypes: ["story"], lensIds: ["rice", "kcs"], aiScope: { canAutoScore: true, canAutoClose: false, canChangePriority: false, canSuggestLabels: true } },
-      { name: "Task Default", taskTypes: ["task"], lensIds: ["rice"], aiScope: { canAutoScore: false, canAutoClose: false, canChangePriority: false, canSuggestLabels: false } },
-      { name: "Doc Default", taskTypes: ["documentation"], lensIds: ["kcs"], aiScope: { canAutoScore: true, canAutoClose: false, canChangePriority: false, canSuggestLabels: true } },
+      presetRule("epic", ["moscow", "ddd"], "score", "Epic MoSCoW"),
+      presetRule("story", ["rice", "kcs"], "score", "Story RICE"),
+      presetRule("task", ["rice"]),
+      presetRule("documentation", ["kcs"], "score"),
     ],
   },
 }
@@ -115,7 +127,7 @@ let defaultRuleIds: string[] = []
 let ruleWriteUncertain = false
 let rulesLoaded = false
 let loadGeneration = 0
-const DEFAULT_NAMES = new Set(["Epic Default", "Story Default", "Task Default", "Doc Default", "Documentation Default", "Epic WSJF", "Story ICE", "Epic MoSCoW", "Story RICE"])
+const DEFAULT_NAMES = new Set([...Object.values(presetRuleNames), "Documentation Default", "Epic WSJF", "Story ICE", "Epic MoSCoW", "Story RICE"])
 
 async function replaceRuleSet(rules: unknown[], replaceIds?: string[]): Promise<void> {
   if (replaceIds !== undefined && ruleWriteUncertain) {
@@ -292,7 +304,7 @@ function renderFrameworkDraft(slider: HTMLInputElement): void {
   status.textContent = draft.pending ? settingsCopy("settings.framework_saving", "Saving…")
     : settingsCopy(draft.failed ? "settings.framework_save_failed" : "settings.framework_unsaved", "Framework changes are not saved.")
   if (draft.failed && !draft.pending) {
-    const retry = document.createElement("button")
+    const retry = domEl("button")
     retry.type = "button"
     retry.className = "btn btn-ghost btn-sm rules-fw-retry"
     retry.textContent = settingsCopy("settings.framework_retry", "Retry save")
@@ -413,7 +425,7 @@ export async function flushRulesSave(): Promise<void> {
 
 /** Save current UI state as rules to the API */
 async function performRulesSave(): Promise<void> {
-  if (!document.getElementById("rules-lenses-settings")) return
+  if (!byId("rules-lenses-settings")) return
   if (_isSaving) { _saveAgain = true; return }
   if (!rulesLoaded) { saveFailed = true; showToast("Rules have not loaded. Reload before saving.", "error"); return }
   _isSaving = true
@@ -523,8 +535,7 @@ async function loadFrameworkConfigs(): Promise<void> {
       if (!container) continue
 
       if (fw.fields.length === 0) {
-        const emptyP = document.createElement("p")
-        emptyP.className = "text-muted"
+        const emptyP = domEl("p", "text-muted")
         emptyP.style.fontSize = "12px"
         emptyP.style.margin = "4px 0"
         emptyP.textContent = "No configurable fields for this framework."
@@ -535,32 +546,27 @@ async function loadFrameworkConfigs(): Promise<void> {
       container.replaceChildren(
         ...fw.fields.map((field) => {
           const weight = frameworkDrafts.get(draftKey(fw.id, field.key))?.weight ?? field.weight
-          const wrapper = document.createElement("div")
-          wrapper.className = "rules-fw-field"
+          const wrapper = domEl("div", "rules-fw-field")
 
-          const header = document.createElement("div")
-          header.className = "rules-fw-field-header"
-          const label = document.createElement("label")
+          const header = domEl("div", "rules-fw-field-header")
+          const label = domEl("label")
           label.title = field.helpText
           label.textContent = field.label
           header.appendChild(label)
 
           if (isFrameworkFieldOptions(field.options)) {
-            const typeSpan = document.createElement("span")
-            typeSpan.className = "fw-field-type"
+            const typeSpan = domEl("span", "fw-field-type")
             typeSpan.title = field.helpText
             typeSpan.textContent = field.options.map((o) => String(o.label)).join(" · ")
             header.appendChild(typeSpan)
           } else if (Number.isFinite(field.min) && Number.isFinite(field.max)) {
-            const rangeSpan = document.createElement("span")
-            rangeSpan.className = "fw-field-range"
+            const rangeSpan = domEl("span", "fw-field-range")
             rangeSpan.textContent = `${field.min}–${field.max}`
             header.appendChild(rangeSpan)
           }
 
-          const controls = document.createElement("div")
-          controls.className = "rules-fw-field-controls"
-          const slider = document.createElement("input")
+          const controls = domEl("div", "rules-fw-field-controls")
+          const slider = domEl("input")
           slider.type = "range"
           slider.className = "form-input rules-fw-weight"
           slider.dataset.framework = fw.id
@@ -571,17 +577,14 @@ async function loadFrameworkConfigs(): Promise<void> {
           slider.value = String(Number.isFinite(weight) ? weight : 1)
           slider.setAttribute("aria-label", `${field.label} weight`)
 
-          const weightDisplay = document.createElement("span")
-          weightDisplay.className = "weight-display"
+          const weightDisplay = domEl("span", "weight-display")
           weightDisplay.textContent = `${field.weight.toFixed(1)}×`
           controls.append(slider, weightDisplay)
 
-          const helpP = document.createElement("p")
-          helpP.className = "fw-field-help"
+          const helpP = domEl("p", "fw-field-help")
           helpP.textContent = field.helpText
 
-          const statusDiv = document.createElement("div")
-          statusDiv.className = "rules-fw-save-status text-xs"
+          const statusDiv = domEl("div", "rules-fw-save-status text-xs")
           statusDiv.setAttribute("role", "status")
 
           wrapper.append(header, controls, helpP, statusDiv)
@@ -604,8 +607,7 @@ async function loadFrameworkConfigs(): Promise<void> {
   } catch (error) {
     if (generation !== frameworkLoadGeneration) return
     document.querySelectorAll<HTMLElement>(".rules-fw-config-fields").forEach((container) => {
-      const message = document.createElement("p")
-      message.className = "text-muted text-xs rules-fw-load-error"
+      const message = domEl("p", "text-muted text-xs rules-fw-load-error")
       message.setAttribute("role", "status")
       message.textContent = "Framework settings could not load. Reload this page to retry."
       if ([...frameworkDrafts.values()].some(draft => draft.frameworkId === container.dataset.framework)) {
@@ -667,7 +669,7 @@ export function initRulesSettings(): void {
     })()
   })
   // Load current state once Scoring & Rules becomes visible
-  whenSectionVisible(document.getElementById("rules-lenses-settings"), () => {
+  whenSectionVisible(byId("rules-lenses-settings"), () => {
     loadRulesIntoUI()
     void loadFrameworkConfigs().catch(() => {})
   })
@@ -704,7 +706,7 @@ export function initRulesSettings(): void {
   })
 
   // Restore defaults
-  const restoreBtn = document.getElementById("rules-restore-defaults")
+  const restoreBtn = byId("rules-restore-defaults")
   if (restoreBtn) {
     pageLifecycle.on(restoreBtn, "click", settingsAction(async () => {
       const confirmed = await confirmDialog({
@@ -749,7 +751,7 @@ export function initRulesSettings(): void {
   })
 
   // Export rules (v3 format — includes custom framework definitions)
-  const exportBtn = document.getElementById("rules-export-btn")
+  const exportBtn = byId("rules-export-btn")
   if (exportBtn) {
     pageLifecycle.on(exportBtn, "click", settingsAction(async () => {
       try {
@@ -779,7 +781,7 @@ export function initRulesSettings(): void {
   }
 
   // Import rules
-  const importInput = document.getElementById("rules-import-input") as HTMLInputElement | null
+  const importInput = byId<HTMLInputElement>("rules-import-input")
   if (importInput) {
     pageLifecycle.on(importInput, "change", settingsAction(async () => {
       const file = importInput.files?.[0]
@@ -849,19 +851,19 @@ export function initRulesSettings(): void {
     showToast("settings.framework_created")
   }, withConfigurationMutation)
 
-  const createBtn = document.getElementById("fw-create-btn")
+  const createBtn = byId("fw-create-btn")
   if (createBtn) {
     pageLifecycle.on(createBtn, "click", () => openWizard())
   }
 
   // ── YAML Import Dialog ──
-  const yamlImportBtn = document.getElementById("fw-import-btn")
-  const yamlImportDialog = document.getElementById("fw-import-dialog") as HTMLDialogElement | null
-  const yamlImportClose = document.getElementById("fw-import-close")
-  const yamlImportCancel = document.getElementById("fw-import-cancel")
-  const yamlImportSubmit = document.getElementById("fw-import-submit")
-  const yamlImportTextarea = document.getElementById("fw-import-yaml") as HTMLTextAreaElement | null
-  const yamlImportErrors = document.getElementById("fw-import-errors")
+  const yamlImportBtn = byId("fw-import-btn")
+  const yamlImportDialog = byId<HTMLDialogElement>("fw-import-dialog")
+  const yamlImportClose = byId("fw-import-close")
+  const yamlImportCancel = byId("fw-import-cancel")
+  const yamlImportSubmit = byId("fw-import-submit")
+  const yamlImportTextarea = byId<HTMLTextAreaElement>("fw-import-yaml")
+  const yamlImportErrors = byId("fw-import-errors")
 
   if (yamlImportBtn && yamlImportDialog) {
     pageLifecycle.on(yamlImportBtn, "click", () => {

@@ -10,6 +10,7 @@ import {
   type DatabaseStartupOptions,
 } from "../../../../scripts/database-client.mjs"
 import { boardGrantPath, finalizeStartupBoardGrant } from "../../../../scripts/board-grant-journal.mjs"
+import { checkInstallation, launchAuthority } from "../../../../scripts/installation.mjs"
 import { autoBackupDb } from "../../../../scripts/startup-backup.mjs"
 import { applyStartupBoardSchema } from "../../../../scripts/task-schema-startup.mjs"
 import { taskTemplateTableSql } from "../../../../drizzle/migrations/task-template-schema.mjs"
@@ -195,9 +196,11 @@ export function ensureSchema(options: Omit<DatabaseStartupOptions, "readOnly"> =
 }
 
 async function initializeSchema(url: string, backupState: { attempted: boolean }, options: Omit<DatabaseStartupOptions, "readOnly">): Promise<{ client: Client; integrityOk: boolean; schemaVersion: number }> {
+  const launch = await launchAuthority()
   ensureFileDbDirectory(url)
   const client = await openDatabaseForStartup(url, { ...options, markerPath: options.markerPath ?? process.env.MEITHEAL_BOARD_GRANT_PATH })
   try {
+    await checkInstallation(client, launch)
     if (!backupState.attempted && process.env.MEITHEAL_STARTUP_BACKUP_HANDLED !== "1") {
       backupState.attempted = true
       await autoBackupDb(client)
@@ -205,7 +208,9 @@ async function initializeSchema(url: string, backupState: { attempted: boolean }
 
     let initialRevision: string | null = null
     await withStartupWriteTransaction(client, async tx => {
+      await checkInstallation(tx, launch)
       const result = await applyStartupBoardSchema(client, tx, initializeRuntimeTables)
+      if (!result.pending.length) await checkInstallation(tx, launch, { enroll: true })
       initialRevision = result.revision
     })
     await finalizeStartupBoardGrant(client, initialRevision)
@@ -291,6 +296,22 @@ async function initializeRuntimeTables(client: Transaction): Promise<void> {
       UNIQUE(idempotency_key, integration)
     )
   `);
+
+  await client.execute(`
+    CREATE TABLE IF NOT EXISTS task_repeat_skips (
+      task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+      skip_day TEXT NOT NULL, consumed INTEGER NOT NULL DEFAULT 0
+    )
+  `)
+
+  await client.execute(`
+    CREATE TABLE IF NOT EXISTS calendar_review (
+      task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+      binding_id TEXT NOT NULL, destination TEXT NOT NULL,
+      generation INTEGER NOT NULL, revision TEXT NOT NULL, state TEXT NOT NULL,
+      PRIMARY KEY(task_id, binding_id, destination)
+    )
+  `)
 
   await client.execute(`
     CREATE TABLE IF NOT EXISTS calendar_reminder_deliveries (
@@ -821,7 +842,7 @@ export function findTasksByExternalSyncIds(lookup: ExternalSyncLookup, context: 
 }
 
 export function commitSyncMutationChunks(mutations: SyncTaskMutation[], context: IntegrationScope,
-  options?: { chunkSize?: number | undefined, signal?: AbortSignal | undefined },
+  options?: { chunkSize?: number | undefined, signal?: AbortSignal | undefined, review?: { path: string, revision: string } },
 ): Promise<SyncChunkCommitResult> {
   return new TaskRepository(getClient(), context.scope).commitSyncMutationChunks(mutations, context, options)
 }

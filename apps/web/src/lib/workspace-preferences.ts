@@ -35,6 +35,20 @@ export function parseWorkspacePreferences(raw: string | null): WorkspacePreferen
   }
 }
 
+/** Filter values can include private text. The server binds this scope to the
+ * person, Board and current grants. Ignore old browser-wide filters. */
+export function boardPreference(name: string, value?: string | null): string | null {
+  const { workAuthority, workPaused } = document.body.dataset
+  if (!workAuthority || workPaused) return null
+  const key = name + ":" + workAuthority
+  try {
+    if (value === undefined) return localStorage.getItem(key)
+    if (value === null) localStorage.removeItem(key)
+    else localStorage.setItem(key, value)
+  } catch { /* Filters still work in the current page when storage is disabled. */ }
+  return null
+}
+
 export function workspaceStorageKey(prefix: string): string | null {
   const { workspaceScope, workspaceFrozen } = document.documentElement.dataset
   return workspaceScope && !workspaceFrozen ? prefix + workspaceScope : null

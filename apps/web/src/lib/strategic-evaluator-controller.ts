@@ -559,12 +559,11 @@ pageLifecycle.onPageLoad(signal => {
       }], requestSignal)
       if (requestSignal.aborted) return
       const values = asFrameworkPayload(result.scores[selected.id])
-      const current = { ...asFrameworkPayload(payload[selected.id]) }
       const visible = renderedFrameworkId === selected.id
+      const current = { ...asFrameworkPayload(payload[selected.id]), ...(visible ? readFields() : {}) }
       const controls = new Map<string, HTMLInputElement | HTMLSelectElement>(visible
         ? [...content.querySelectorAll<HTMLInputElement | HTMLSelectElement>(".se-input")].map(input => [input.name, input])
         : [])
-      if (visible) Object.assign(current, readFields())
       let applied = false
       for (const field of selected.data.fields) {
         const input = controls.get(field.key)

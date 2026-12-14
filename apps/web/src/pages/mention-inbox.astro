@@ -1,14 +1,14 @@
 ---
 import { isCurrentActiveHAUser } from "@domains/ha/ha-users"
 import { mentionInboxContext } from "@lib/mention-inbox-context"
-import { verifiedIngressUser } from "@lib/verified-ingress-user"
+import { verifiedWorkspaceUser } from "@lib/verified-ingress-user"
 import Layout from "../layouts/Layout.astro"
 import { t } from "../i18n/translations"
 
-const user = verifiedIngressUser(Astro.locals)
+const user = verifiedWorkspaceUser(Astro.locals)
 const locale = Astro.cookies.get("meitheal-locale")?.value === "ga" ? "ga" : "en"
 const headers = { "Cache-Control": "private, no-store" }
-if (!user || !await isCurrentActiveHAUser(user.id, { fresh: true, signal: Astro.request.signal })) {
+if (!user || (!Astro.locals.localAccount && !await isCurrentActiveHAUser(user.id, { fresh: true, signal: Astro.request.signal }))) {
   return new Response(t("mention_inbox.denied", locale), { status: 403, headers })
 }
 Astro.response.headers.set("Cache-Control", headers["Cache-Control"])

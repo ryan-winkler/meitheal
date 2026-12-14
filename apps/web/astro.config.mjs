@@ -4,6 +4,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { minify } from "terser";
+import { compactDomCalls } from "./scripts/compact-dom-calls.mjs";
 
 // ── Single source of truth for version ──────────────────────────────
 // Read from meitheal-hub/config.yaml at build time. This value is
@@ -30,6 +31,32 @@ writeFileSync(
   resolve(process.cwd(), "public/version.json"),
   JSON.stringify({ version: MEITHEAL_VERSION, generatedAt: new Date().toISOString() })
 );
+
+// Layout loads these modules together. Use one static chunk so page scripts
+// import the shell just once. Keep offline sync and optional editors on demand.
+const shellModules = [
+  /\/src\/lib\/(?:page-lifecycle|page-shell-links|client-logger|ingress-navigation|ingress-state-persistence|workspace-preferences|safe-fetch|safe-html|dom-helpers|browser-uuid|task-api|task-api-client|task-page-url|task-detail-handoff|network-only-worker|board-workspace|online-search-client)\.ts$/,
+  /\/src\/lib\/(?:calendar-day|status-config|filter-state|filter-engine|table-registry|task-view-route|kanban-query)\.ts$/,
+  /\/src\/(?:generated\/icon-registry|lib\/(?:tabler-svg|dialog-overlay|focus-trap|layout-shortcuts-controller|single-key-shortcuts|confirm-dialog|prompt-dialog|toast|notification-preferences|swipe-dismiss))\.ts$/,
+  /\/src\/lib\/(?:work-link|custom-field-defs|boards-page|area-selector-controller|task-capture-placement|open-workspace-capture|deferral-client|workspace-entry)\.ts$/,
+  /\/src\/(?:domains\/navigation\/keyboard-shortcuts|lib\/(?:shortcut-tooltip|theme-watcher|ha-theme-bridge|mobile-sidebar-controller|webmcp-controller))\.ts$/,
+]
+const sharedBrowserGroups = [
+  { name: "shell", test: id => shellModules.some(pattern => pattern.test(id)) },
+]
+
+// A dynamic import runs after its host and all static imports have loaded.
+// Vite handles CSS separately. Keep the original order of all other preloads.
+const staticImports = new Map()
+
+function resolvePreloads(_target, dependencies, { hostId, hostType }) {
+  if (hostType !== "js" || !staticImports.has(hostId)) return dependencies
+  const loaded = new Set([hostId])
+  for (const file of loaded) {
+    for (const dependency of staticImports.get(file) ?? []) loaded.add(dependency)
+  }
+  return dependencies.filter(file => !loaded.has(file))
+}
 
 export default defineConfig({
   site: process.env.SITE_URL || "http://localhost:3000",
@@ -64,9 +91,10 @@ export default defineConfig({
         await Promise.all(jsFiles.map(async (name) => {
           const target = new URL(name, astroDir)
           const source = readFileSync(target, "utf8")
-          const result = await minify(source, {
+          const result = await minify(compactDomCalls(source), {
             module: true,
-            compress: { passes: 3 },
+            ecma: 2020,
+            compress: { passes: 3, hoist_funs: true },
             mangle: true,
             format: { comments: false },
           })
@@ -112,6 +140,31 @@ export default defineConfig({
     plugins: [
       // Tailwind CSS v4 — replaces @astrojs/tailwind integration
       tailwindcss(),
+      {
+        name: "client-static-imports",
+        apply: "build",
+        // Astro sets modulePreload when it creates the Vite environments.
+        // Merge with that policy after creation and only for the browser.
+        configEnvironment(name) {
+          if (name !== "client") return
+          return {
+            build: {
+              modulePreload: { resolveDependencies: resolvePreloads },
+              rolldownOptions: { output: { codeSplitting: { groups: sharedBrowserGroups } } },
+            },
+          }
+        },
+        generateBundle: {
+          order: "pre",
+          handler(_, bundle) {
+            if (this.environment.name !== "client") return
+            staticImports.clear()
+            for (const chunk of Object.values(bundle)) {
+              if (chunk.type === "chunk") staticImports.set(chunk.fileName, chunk.imports)
+            }
+          },
+        },
+      },
       // Fix font 404s in HA ingress: @fontsource CSS embeds absolute
       // url(/_astro/font.woff2) paths. Static CSS files bypass middleware
       // rewriting, so browsers resolve against HA root → 404.

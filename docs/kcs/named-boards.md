@@ -12,13 +12,29 @@ Open **Boards** to choose or create a workspace. All your Boards appear together
 
 An Area name opens the Area. Its adjacent **Projects** disclosure expands the Project list. On phones, selecting Rename or Delete keeps the drawer open so you can edit, confirm or cancel in place. Opening a pinned capture type also keeps the drawer open and closing the form returns focus to the same shortcut. Use **All Areas** in the Board header to filter the current view. The picker stays within the viewport when the header wraps on a narrow screen. In the **Tasks** submenu, pin a view to add it to navigation. Each pinned view has one unpin button.
 
+To rename an Area or Project, open its actions menu and choose **Rename**. The menu checks your access first. Press **Escape** while waiting to cancel. If you move to another control or the Board loses its connection, open the menu again after access returns.
+
+To create a task in a Project, use **+** beside the Project in the sidebar or top navigation. Choose a type and enter the title. Choose **Add** or press Enter to save. Tab moves between controls without saving. **Cancel** or Escape discards the entry. **Event** opens the full form with date controls in the selected Project, even when you start on another Board.
+
+If a save fails, the title stays in the field. Check the Project before retrying an unconfirmed save. Retrying the same title in the open form uses the original request. Editing the title starts a new request.
+
 In the Area picker, use the arrow keys to browse, **Home** or **End** to jump, and **Enter** or **Space** to apply the focused choice. **Escape** closes the picker and returns focus to its button. A list refresh keeps focus on the same Area when it is still available and leaves focus on any control you moved to outside the picker.
 
 When creating a Board, you can choose workflow labels. Presets change labels on its four existing task statuses; they do not change task behavior, permissions or Routine completion. The choice applies to that Board for all members. [First-time setup](first-time-setup.md) controls personal preferences.
 
 The selected Board stays with Dashboard, Today, Upcoming, Tasks, planning and progress. On Today, the page, mobile navigation and sidebar share the same authorized Board selection for the current request. Sidebar Area preferences govern whether Area links appear and what label they use. The Board and Area menus include rename, icon and color, pin, and remove actions where the current Board grants them. Sidebar task-view shortcuts always open the task workspace; Upcoming empty actions, Triage pagination and achievement links keep the same Board and selected Area or Project. Calendar day details are reads, so a Viewer can open permitted work without task creation rights. Use Kanban, Table, Calendar or Timeline for the same work. On phones, the bottom navigation highlights Calendar when you open it on a Board. Tap Tasks to return to the same Board's Kanban. Task capture, including Quick Add, keeps the selected Area or Project. With no selected Area or Project, new work stays unfiled; no Area is invented. Keyboard shortcuts and the Dashboard queue keep the same Board and placement. Check the visible Board name before saving. An unfiled Project can hold tasks without an Area.
 
+If **New task** is disabled in the sidebar, check the selected Board and your role. Viewers can open tasks and read Calendar details. Quick Add, the new task shortcut and Calendar creation are unavailable on that Board. Members who can create tasks but cannot complete them can add work in the other Kanban lanes, including grouped lanes. **Archive completed** on Today requires permission to delete tasks. To check a role change, reopen the Board and check **New task** again.
+
 Hierarchy controls use the current Board and record permissions. Before restricting a Board or disabling shared administrator management, retain an active explicit owner so it stays manageable.
+
+## Share a Board or task
+
+Open **Boards** and select the link icon on the Board card. To share one task, open it and select **Copy task link**. If the browser blocks clipboard access, copy the selected text. In a standalone installation the links look like `/boards/HOME` and `/tickets/HOME-1`. In Home Assistant, share the copied panel address. If Meitheal cannot find the panel address, reopen the App in Home Assistant and try again. The recipient signs in with their own account and needs access to the Board.
+
+Changing the Board name leaves its key alone. If you change the key from `HOME` to `HOUSE`, `/boards/HOME` still opens that Board. A bookmark for `HOME-1` opens the same task as `HOUSE-1`. Only tickets that existed under the old key get those links. Another Board cannot take the old key. Update automations to use the current key or the permanent task ID.
+
+Meitheal saves this history from schema 29 onward. If the key changed before this upgrade or the restored backup lacks the change history, ask the sender for a fresh link. A link cannot restore deleted work or grant access.
 
 ## Organize and connect work
 
@@ -42,7 +58,13 @@ Open **Board settings** to change the Board name and sharing, manage people, and
 
 Completion and deletion are separate. A child can be allowed to move and update tasks while marking done and deleting remain blocked. Agent deletion restrictions remain effective even when the credential has a deletion scope. Giving someone a task does not grant access to the Board that holds it. When delegating by name, a unique current directory identity is required. An ambiguous or unavailable name asks you to use an exact identity ID; it does not save the name as an assignee.
 
-An owner can create a send-only destination with allowed senders, a triage column and an optional recipient. The sender uses **Send a task** without receiving access to other tasks, Board counts or private planning content. Keep the original submission when retrying after a timeout. A receipt confirms that submission; it does not grant task read.
+On a standalone installation with sign-in enabled, the first administrator can adopt the original local operator’s Boards during host setup. Each invited person starts without access to existing Boards. In **Board settings → People with access**, select the account by its display name and @handle, then choose a role. Keep an active owner on every Board, including those in **Deleted Boards**. Give a second person the Owner role before disabling or removing the only owner.
+
+To connect a login to existing assignments, open **Settings → Local accounts** as an administrator. Expand the person’s @handle, select a human **Task assignee**, confirm your password and choose **Save assignee**. If the person is missing, add them as a custom user first and refresh. Each task assignee can be linked to one login. Select **No linked assignee** to disconnect one. This leaves existing assignments and Board permissions unchanged.
+
+Each person keeps their own saved drafts, pins, reactions, mentions and activity. To stop sharing, remove that account from **People with access**. If an open tab reports changed access, reopen **Boards** with the correct account. A fresh sign-in cannot restore access to a Board after the owner removes you.
+
+In Home Assistant, an owner can create a send-only destination with allowed senders, a triage column and an optional recipient. The sender uses **Send a task** without receiving access to other tasks, Board counts or private planning content. Keep the original submission when retrying after a timeout. A receipt confirms that submission; it does not grant task read.
 
 After a Goal share or intake change, the API confirms the committed change against the new access revision. The confirmation contains only the outcome, or the new intake's ID for a creation. If publication is still pending, refresh the Board before retrying.
 
@@ -53,6 +75,8 @@ After a Goal share or intake change, the API confirms the committed change again
 In **Board settings → Integrations and automation**, choose an existing source and its destination. An external source requires a Home Assistant administrator who can manage the destination Board. Local Board rules require Board management. Choose optional Area/Project placement and the task actions the source may perform. Private mobile notifications require explicit eligible recipients.
 
 Renaming a Board does not retarget a source. Missing, retired or denied destinations pause work. They never silently use a different Board. Changing a global Calendar, CalDAV, Grocy or webhook profile requires management of every affected Board and invalidates pending operations against the old approval.
+
+If a destination Board is archived or retired, the administrator must also have permission to restore it. A change to its provider profile disables the destination. After you restore the Board, review and enable that destination before you resume sync.
 
 Home Assistant integration credentials select an explicit Board. Global HA entities, shared events and logbook cannot expose private Board tasks or counts. A human action also needs that person's current Board permission; an automation's broader configured credential does not grant the person more access.
 

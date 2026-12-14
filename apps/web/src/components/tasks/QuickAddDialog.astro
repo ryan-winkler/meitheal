@@ -13,9 +13,16 @@ const { locale } = Astro.props as { locale: Locale }
     title={t("dashboard.quick_add", locale)}
     descriptionId="workspace-quick-add-subtitle"
   >
-    <p id="workspace-quick-add-subtitle" class="qa-dialog-subtitle">
-      {t("dashboard.quick_add_subtitle", locale)}
-    </p>
+    <div class="qa-destination">
+      <p id="workspace-quick-add-subtitle" data-label={t("sidebar.board", locale)} class="qa-dialog-subtitle">
+        {t("dashboard.quick_add_subtitle", locale)}
+      </p>
+      <button type="button" class="btn btn-ghost qa-full-btn" data-quick-find
+        data-failed={t("setup.quick_find_failed", locale)} aria-haspopup="dialog">
+        <Icon name="search" size={16} sprite />
+        {t("setup.quick_find", locale)}
+      </button>
+    </div>
     <form id="workspace-quick-add-form" class="qa-dialog-form">
       <div class="qa-inline-row">
         <input
@@ -24,9 +31,10 @@ const { locale } = Astro.props as { locale: Locale }
           type="text"
           class="form-input qa-inline-input"
           aria-label={t("dashboard.quick_add", locale)}
-          placeholder={t("dashboard.quick_add_placeholder", locale)}
+          placeholder={t("setup.quick_placeholder", locale)}
           autocomplete="off"
           maxlength="500"
+          pattern=".*\S.*"
           required
           data-tabler-initial-focus
         />
@@ -35,7 +43,7 @@ const { locale } = Astro.props as { locale: Locale }
           {t("setup.quick_submit", locale)}
         </button>
       </div>
-      <p class="qa-parse-preview" data-quick-add-preview role="status" aria-live="polite" hidden></p>
+      <p class="qa-parse-preview" data-quick-add-preview data-due={t("quick_help.due", locale)} data-unassigned={t("quick_help.unassigned", locale)} role="status" aria-live="polite" hidden></p>
       <p class="sr-only" role="status" data-quick-add-saving hidden>{t("setup.quick_saving", locale)}</p>
       <p
         class="qa-dialog-error"
@@ -51,7 +59,7 @@ const { locale } = Astro.props as { locale: Locale }
         <Icon name="arrows-maximize" size={14} sprite />
         <span>{t("setup.quick_full_form", locale)}</span>
       </button>
-      <button type="button" class="btn btn-ghost" data-quick-add-cancel>
+      <button type="button" class="btn btn-ghost" data-quick-add-cancel data-tabler-modal-close>
         {t("task_modal.btn_cancel", locale)}
       </button>
     </Fragment>
@@ -70,12 +78,26 @@ const { locale } = Astro.props as { locale: Locale }
     padding-top: 0;
   }
   #workspace-quick-add .modal-footer {
+    column-gap: 4px;
     justify-content: space-between;
     padding-top: 10px;
     padding-bottom: 10px;
   }
+  .qa-destination {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .qa-destination button {
+    flex-shrink: 0;
+    padding-inline: 8px;
+    min-height: 44px;
+  }
   .qa-dialog-subtitle {
-    margin: 0 0 14px;
+    margin: 0;
+    overflow-wrap: anywhere;
     font-size: 0.875rem;
     color: var(--text-muted);
   }
@@ -102,7 +124,8 @@ const { locale } = Astro.props as { locale: Locale }
   .qa-parse-preview {
     margin: 0;
     font-size: 0.8125rem;
-    color: var(--accent-text, var(--accent));
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
   }
   .qa-dialog-error {
     margin: 0;
@@ -115,10 +138,21 @@ const { locale } = Astro.props as { locale: Locale }
     gap: 6px;
   }
   @media (max-width: 480px) {
+    #workspace-quick-add .modal-footer {
+      padding-inline: 8px;
+    }
+    #workspace-quick-add .modal-footer button {
+      padding-inline: 8px;
+    }
     .qa-inline-row {
-      flex-direction: column;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+    .qa-inline-input {
+      font-size: 1rem;
     }
     .qa-inline-submit {
+      grid-column: 1 / -1;
       width: 100%;
     }
   }

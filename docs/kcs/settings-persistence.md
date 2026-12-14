@@ -13,11 +13,13 @@ A failed framework slider save keeps its latest value marked as unsaved and offe
 
 Rules export includes built-in framework configuration and custom definitions. Imports validate custom definitions and check whether each already exists before changing configuration. Rules and built-in overrides use one validated server transaction. Custom definitions then use their existing create/update endpoints. If a custom-definition write fails after the transaction, the error says which part was imported; the selected file remains available for retry. Review the resulting configuration before retrying. Invalid input and denied existence checks do not erase the prior rules.
 
-Under **Settings → Backups & Reset → Data Portability**, use **Export Config** or **Import Config**. Settings imports report transport and application failures without reloading. Settings and Rules exports finish pending edits and download only a checked response. The framework wizard retains its fields and re-enables Save after rejection. YAML import continues to use the bounded server parser described in [Import a framework from YAML](framework-yaml-import.md).
+Under **Settings → Backups & Reset → Data Portability**, use **Export Config** or **Import Config**. Settings imports report transport and application failures without reloading. Settings and Rules exports finish pending edits and download only a checked response. For YAML files, see [Import a framework from YAML](framework-yaml-import.md).
+
+In **Rules & Lenses**, the framework wizard keeps edits to other fields and badges when you add or remove a row. Check the labels and badge thresholds in the preview before you save. If the save fails, the wizard keeps the draft and enables **Save** again.
 
 In **People & Notifications**, wait for saved preferences before making changes. If they fail to load, use **Retry notification preferences**. If Home Assistant cannot list Companion devices, other preferences can still be saved and existing device selections are kept. Use **Retry device discovery** to edit those selections once Home Assistant is available.
 
-In **Tasks & Boards**, an optional feature switch returns to its previous setting if the app cannot confirm a save. Try the switch again after the error clears.
+In **Tasks & Boards**, feature switches show their saved values as soon as the page opens. If the app cannot confirm a change, the switch returns to its previous setting. Try the switch again after the error clears.
 
 The license badge in **App & Companion** shows the result of offline key verification. If a configured key cannot be verified, check it in the Home Assistant App configuration and reopen Meitheal to check the badge again.
 

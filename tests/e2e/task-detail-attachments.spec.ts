@@ -89,6 +89,7 @@ for (const { width, embedded, companion } of [
           expect(Math.abs(current[axis] - previous[axis]), `${axis} changed after the image saved`).toBeLessThanOrEqual(1)
         }
       }
+      // A touch press scales the paperclip. Compare its exact resting position after release.
       const before = await position()
       const open = async () => {
         const chooser = page.waitForEvent("filechooser", { timeout: 5000 })
@@ -101,13 +102,13 @@ for (const { width, embedded, companion } of [
       expect(await cancelled.element().evaluate(input => (input as HTMLInputElement).hidden)).toBe(true)
       await cancelled.element().dispatchEvent("cancel")
       await expect(paperclip).toBeFocused()
-      expect(await position()).toEqual(before)
+      await expect.poll(position).toEqual(before)
       await expect(composer).toHaveValue("Keep this comment draft")
 
       await (await open()).setFiles({ name: "sample.heic", mimeType: "image/heic", buffer: Buffer.from("unsupported source") })
       await expect(app.getByText("Choose a PNG, JPEG, GIF, WebP, or AVIF image.")).toBeVisible()
       await expect(app.locator("#td-attachments img")).toHaveCount(0)
-      expect(await position()).toEqual(before)
+      await expect.poll(position).toEqual(before)
 
       // On mobile, keep the selected file pending while the user scrolls the discussion.
       const pausedRead = width < 500 ? await frame.evaluateHandle(() => {
@@ -146,6 +147,34 @@ for (const { width, embedded, companion } of [
       await expect.poll(() => displayedImage.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
       await preview.getByRole("button", { name: "Close attachment preview" }).click()
       await expect(paperclip).toBeFocused()
+      const thumbnail = app.getByRole("button", { name: "Preview example.png", exact: true })
+      if (companion) await thumbnail.tap()
+      else await thumbnail.press("Enter")
+      await expect(displayedImage).toBeVisible()
+      await expect(preview.getByRole("button", { name: "Close attachment preview" })).toBeFocused()
+      await frame.evaluate(() => window.dispatchEvent(new Event("meitheal:ingress-session-expired")))
+      await expect(preview).toHaveCount(0)
+      const retry = app.getByRole("button", { name: "Retry verification" })
+      await expect(retry).toBeFocused()
+      await expect(app.getByRole("link", { name: "Open Home Assistant" })).toBeVisible()
+      if (companion) await retry.tap()
+      else await retry.press("Enter")
+      await expect(composer).toBeVisible()
+      await expect(composer).toHaveValue("Keep this comment draft")
+      await expect(preview).toHaveCount(0)
+      await expect(thumbnail).toBeFocused()
+      const remove = app.getByRole("button", { name: "Delete example.png", exact: true })
+      // The inspector can still be scaling during the opening transition.
+      await expect(thumbnail).toHaveCSS("width", "64px")
+      await expect(thumbnail).toHaveCSS("height", "64px")
+      expect(await remove.evaluate(button => button.getBoundingClientRect().left >=
+        button.previousElementSibling!.getBoundingClientRect().right)).toBe(true)
+      if (companion) await remove.tap()
+      else await remove.press("Enter")
+      const confirmationDialog = app.getByRole("alertdialog", { name: "Delete Attachment" })
+      await confirmationDialog.getByRole("button", { name: "Cancel" }).click()
+      await expect(thumbnail).toBeVisible()
+      await expect(preview).toHaveCount(0)
       await page.reload()
       await expect(app.locator('#td-attachments img[alt="example.png"]')).toHaveCount(1)
 

@@ -1,6 +1,6 @@
 import { isDueOverdue } from "./date"
 import { matchesRiceFilter, matchesStatusFilter } from "./filter-state"
-import { getStatusLabel, isActiveStatus, isDoneStatus, normalizeStatus } from "./status-config"
+import { getStatusLabel, isActiveStatus, isClosedStatus, isDoneStatus, normalizeStatus } from "./status-config"
 import type { TaskViewItem } from "./task-queries"
 import { lockTaskStatusWrite } from "./task-api-client"
 
@@ -122,6 +122,7 @@ export function syncTodayTaskStatus(container: HTMLElement, id: string, value: s
   for (const item of container.querySelectorAll<HTMLElement>(`.tli[data-id="${taskId}"], .focus-card[data-id="${taskId}"]`)) {
     item.dataset.status = status
     item.toggleAttribute("data-work-active", active)
+    item.querySelector("[data-work-block-task]")?.toggleAttribute("hidden", isClosedStatus(status))
     const badge = item.querySelector<HTMLElement>("[data-badge-status]")
     if (badge) {
       badge.dataset.badgeStatus = status

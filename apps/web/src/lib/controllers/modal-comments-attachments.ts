@@ -15,12 +15,13 @@ import { buildTaskPermalink } from "@lib/task-detail-handoff"
 import { isActiveParticipantProblem } from "@lib/task-participant-problem"
 import { commentMentionWriteHeaders, readCommentMentionProblem } from "@lib/comment-mention-client"
 import { renderCommentTaskReferences } from "@lib/task-references"
+import { createTablerSvgElement } from "@lib/tabler-svg"
 import { mountReactions } from "./modal-reactions"
 
 const log = createClientLogger("tasks", "comments-attachments")
 
 function attachCommentManagement(
-  wrapper: HTMLElement, bubble: HTMLElement, body: HTMLElement, content: string, taskLabel: string, taskId: string, url: string, signal: AbortSignal,
+  wrapper: HTMLElement, bubble: HTMLElement, body: HTMLElement, content: string, taskLabel: string, taskId: string, url: string, signal: AbortSignal, draft?: string,
 ): void {
   const template = document.querySelector<HTMLTemplateElement>("#td-comment-management")
   if (!template) return
@@ -48,12 +49,16 @@ function attachCommentManagement(
     edit.focus()
   }
 
-  edit.addEventListener("click", () => {
-    input.value = content
+  function beginEdit(text: string) {
+    input.value = text
     error.textContent = ""
     body.hidden = true
     actions.hidden = true
     form.hidden = false
+  }
+  if (draft !== undefined) beginEdit(draft)
+  edit.addEventListener("click", () => {
+    beginEdit(content)
     input.focus()
   }, { signal })
   cancel.addEventListener("click", endEdit, { signal })
@@ -146,6 +151,12 @@ export async function loadComments(
   const container = document.getElementById("td-comments")
   const status = document.getElementById("td-comment-link-status")
   if (!container) return
+  const retry = document.getElementById("td-retry-comments")
+  const full = postedCommentId === undefined
+  if (full) {
+    container.hidden = true
+    if (retry) retry.hidden = true
+  }
   const taskLabel = container.dataset.taskLabel ?? "Task"
   if (postedCommentId !== undefined && document.getElementById(`td-comment-${postedCommentId}`)) return
   const url = `/api/tasks/${encodeURIComponent(taskId)}/comments`
@@ -158,10 +169,7 @@ export async function loadComments(
 
   try {
     const res = await fetch(url, { signal, cache: "no-store" }) // nosemgrep
-    if (!res.ok) {
-      showLinkStatus(status?.dataset.loadFailed)
-      return
-    }
+    if (!res.ok) throw new Error("Comments unavailable")
     const data = (await res.json()) as {
       comments: Array<{
         id: number
@@ -172,6 +180,7 @@ export async function loadComments(
       }>
     }
     if (signal.aborted) return
+    if (full) container.hidden = false
     const comments = data.comments || []
     if (comments.length === 0 && postedCommentId === undefined) {
       const empty = document.createElement("div")
@@ -181,7 +190,14 @@ export async function loadComments(
       showLinkStatus(status?.dataset.unavailable)
       return
     }
-    container.querySelector(".td-chat-empty")?.remove()
+    const drafts = new Map<string, string>()
+    if (postedCommentId === undefined) {
+      for (const editor of container.querySelectorAll<HTMLTextAreaElement>("[data-comment-editor]:not([hidden]) textarea")) {
+        const id = editor.closest("article")?.id
+        if (id) drafts.set(id, editor.value)
+      }
+      container.replaceChildren()
+    } else container.querySelector(".td-chat-empty")?.remove()
 
     const authorInitials = (name: string): string => {
       const parts = name.trim().split(/\s+/).filter(Boolean)
@@ -239,7 +255,7 @@ export async function loadComments(
       wrapper.setAttribute("aria-label", `${c.author}, ${timestamp}`)
       wrapper.setAttribute("aria-describedby", body.id)
       bubble.append(title, body, footer)
-      if (isMine) attachCommentManagement(wrapper, bubble, body, c.content, taskLabel, taskId, `${url}/${c.id}`, signal)
+      if (isMine) attachCommentManagement(wrapper, bubble, body, c.content, taskLabel, taskId, `${url}/${c.id}`, signal, drafts.get(wrapper.id))
       mountReactions(footer, `${url}/${c.id}/reactions`, signal)
 
       if (isMine) {
@@ -254,6 +270,7 @@ export async function loadComments(
     else showLinkStatus(status?.dataset.unavailable)
   } catch {
     showLinkStatus(status?.dataset.loadFailed)
+    if (!signal.aborted && retry) retry.hidden = false
   }
 }
 
@@ -301,14 +318,15 @@ export async function loadAttachments(taskId: string, anchor?: HTMLElement): Pro
         : null
       if (!safeSrc) return
 
-      const thumb = document.createElement("div")
+      const item = document.createElement("div")
+      item.className = "flex items-center gap-1"
+      const thumb = document.createElement("button")
+      thumb.type = "button"
       thumb.className =
-        "relative group cursor-pointer border border-border rounded-md overflow-hidden hover:border-accent transition-colors focus-visible:outline-2 focus-visible:outline-accent"
+        "cursor-pointer p-0 border border-border rounded-md overflow-hidden hover:border-accent transition-colors focus-visible:outline-2 focus-visible:outline-accent"
       thumb.style.width = "64px"
       thumb.style.height = "64px"
-      thumb.tabIndex = 0
       thumb.dataset.attachmentId = att.id
-      thumb.setAttribute("role", "button")
       thumb.setAttribute("aria-label", `Preview ${att.filename || "attachment"}`)
 
       const img = document.createElement("img")
@@ -317,15 +335,11 @@ export async function loadAttachments(taskId: string, anchor?: HTMLElement): Pro
       img.className = "w-full h-full object-cover"
       img.title = att.filename
 
-      // Delete overlay
-      const delOverlay = document.createElement("div")
-      delOverlay.className =
-        "absolute inset-0 bg-black/60 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
       const delBtn = document.createElement("button")
       delBtn.type = "button"
-      delBtn.className = "text-white text-sm font-semibold hover:text-danger p-2"
+      delBtn.className = "btn-icon hover:text-danger"
       delBtn.setAttribute("aria-label", `Delete ${att.filename || "attachment"}`)
-      delBtn.textContent = "×"
+      delBtn.append(createTablerSvgElement("trash", 18))
       delBtn.onclick = async (e) => {
         e.stopPropagation()
         const ok = await confirmDialog({
@@ -334,15 +348,15 @@ export async function loadAttachments(taskId: string, anchor?: HTMLElement): Pro
           confirmText: "Delete",
           title: "Delete Attachment",
         })
-        if (ok) {
+        if (ok && isCurrent() && !document.body.dataset.workPaused) {
           await deleteAttachment(att.id)
           loadAttachments(taskId)
         }
       }
-      delOverlay.appendChild(delBtn)
 
       // Safe in-page lightbox dialog (no raw HTML blob or window.open)
       const openLightbox = () => {
+        if (!isCurrent() || document.body.dataset.workPaused) return
         const dialog = document.createElement("dialog")
         dialog.className = "m-attachment-lightbox"
         dialog.setAttribute("aria-label", "Image preview")
@@ -365,17 +379,9 @@ export async function loadAttachments(taskId: string, anchor?: HTMLElement): Pro
         dialog.showModal()
       }
       thumb.onclick = openLightbox
-      thumb.addEventListener("keydown", (ev) => {
-        if (ev.target !== thumb) return
-        if (ev.key === "Enter" || ev.key === " ") {
-          ev.preventDefault()
-          openLightbox()
-        }
-      })
-
       thumb.appendChild(img)
-      thumb.appendChild(delOverlay)
-      contents.appendChild(thumb)
+      item.append(thumb, delBtn)
+      contents.appendChild(item)
     })
     if (!contents.childElementCount) {
       const emptyLabel = document.createElement("span")

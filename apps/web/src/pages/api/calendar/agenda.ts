@@ -1,12 +1,12 @@
 import { withBoardScope } from "@lib/board-http"
 import type { APIRoute } from "astro"
-import { ensureSchema, getPersistenceClient, TaskRepository } from "@domains/tasks"
+import { ensureSchema, getPersistenceClient, isWorkBlockEligible, taskWorkBlockInRanges, TaskRepository } from "@domains/tasks"
 import { logApiError } from "../../../lib/api-logger"
 import { apiError } from "../../../lib/api-response"
 import { readWithinLimit } from "../../../lib/bounded-body"
 import { parseCalendarDay } from "../../../lib/calendar-day"
 import { createCalendarTaskFilter } from "../../../lib/calendar-task-filter"
-import { isValidTimezone } from "../../../lib/date"
+import { householdDayRanges, isValidTimezone } from "../../../lib/date"
 import { db503Response, isDbUnavailable } from "../../../lib/db-fallback"
 import { readStoredHouseholdTimezone } from "../../../lib/task-queries"
 
@@ -41,6 +41,7 @@ export const POST: APIRoute = withBoardScope({ resource: "task", action: "read" 
     const configuredTimezone = locals.timezone?.trim() ?? ""
     const timezone = isValidTimezone(configuredTimezone) ? configuredTimezone : await readStoredHouseholdTimezone()
     const filter = createCalendarTaskFilter(new URLSearchParams(filters), timezone)
+    const ranges = householdDayRanges(date, timezone)
     const repo = new TaskRepository(getPersistenceClient(), scope)
     const readLinks = filter.showConnectedEvents && offset === 0
     const [work, links] = await Promise.allSettled([
@@ -55,9 +56,11 @@ export const POST: APIRoute = withBoardScope({ resource: "task", action: "read" 
     }
     if (links.status === "rejected") logApiError("calendar-agenda", "Could not load saved calendar links", links.reason)
     return Response.json({
-      tasks: work.status === "fulfilled" ? work.value.tasks.map(({ id, title, status, priority, task_kind, start_date, due_date, deferred_at }) => ({
-        id, title, status, priority: Number(priority ?? 3), task_kind, start_date, due_date, deferred_at,
-      })) : null,
+      tasks: work.status === "fulfilled" ? work.value.tasks.map(task => {
+        const { id, title, status, priority, task_kind, start_date, due_date, deferred_at } = task
+        const workBlock = isWorkBlockEligible(task) ? taskWorkBlockInRanges(task.time_block_start, task.time_block_end, ranges) : undefined
+        return { id, title, status, priority: Number(priority ?? 3), task_kind, start_date, due_date, deferred_at, workBlock }
+      }) : null,
       total: work.status === "fulfilled" ? work.value.total : null,
       linkedEvents: links.status === "fulfilled" ? links.value : null,
     }, { headers: { "cache-control": "no-store" } })

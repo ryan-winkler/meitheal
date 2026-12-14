@@ -184,7 +184,7 @@ export async function readNamedBoardPlanning(client: Client, scope: BoardScope, 
         projectId: typeof template.project_id === "string" ? template.project_id : null,
         description: String(template.description ?? ""),
         complete: routine.todayCompleted,
-        period: routinePeriod(routine.cadence, new Date(), timezone)
+        period: routinePeriod(routine.cadence, new Date(), timezone, routine.created_at)
       }
     })
   }

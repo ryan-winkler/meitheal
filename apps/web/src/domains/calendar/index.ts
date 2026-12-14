@@ -4,13 +4,16 @@
  * @bounded-context integration
  */
 export {
+  MAX_HA_CALENDAR_BINDINGS,
   startMultiCalendarSync,
   startCalendarSync,
   stopCalendarSync,
   syncFromHA,
   pushTaskToCalendar,
   buildCalendarDescription,
-  removeTaskCalendarEvent,
+  deliverTaskToCalendar,
+  calendarPushPreview,
+  manualCalendarTargets, visibleCalendarDates,
   getCalendarSyncStatus,
   getCalendarSyncConfigs,
   getCalendarSyncConfig,
@@ -24,8 +27,11 @@ export {
   type TaskCalendarMeta
 } from "./calendar-bridge"
 export { CALENDAR_ENTITY_SETTINGS, configuredCalendarEntityIds } from "./resolve-calendar-entities"
-export { hasCalendarSyncOptOut } from "./calendar-policy"
+export { serializeCalendarDelivery } from "./calendar-delivery"
+export { calendarModeForEntity, decodeCalendarSetting, hasCalendarSyncOptOut, ticketDetailsEnabled } from "./calendar-policy"
 
+export { calendarSyncResult } from "./calendar-sync-result"
+export { testConnection, validateCalDAVUrl } from "./caldav-client"
 export type { CalDAVOperationOptions } from "./caldav-client"
 export {
   isHtmlDescription,
@@ -34,3 +40,6 @@ export {
   isMeithealOriginatedEvent,
   stripCalendarReminderWrappers,
 } from "./calendar-event-identity"
+export { refreshCalDAV, refreshHACalendars, readHACalendarPlan, isCalendarMode } from "./calendar-startup"
+export { listApprovedProfile, openCalDAVBusyReader, readCalDAVProfile } from "./caldav-collections"
+export { reviewCalendar, CalendarChanged } from "./calendar-review"

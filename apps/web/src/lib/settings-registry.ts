@@ -392,6 +392,13 @@ export const SETTINGS_FIELDS: SettingsFieldDescriptor[] = [
     keywords: ["features", "modules", "toggles", "gamification", "streaks"],
   },
   {
+    id: "field-sign-in",
+    label: "Sign-in & security",
+    anchorId: "sign-in",
+    sectionId: "people-notifications-settings",
+    keywords: ["session length", "browser", "365 days", "unlimited", "sign out", "password", "local accounts"],
+  },
+  {
     id: "field-people",
     label: "Household People",
     anchorId: "default-assignee-select",
@@ -586,6 +593,13 @@ export const SETTINGS_FIELDS: SettingsFieldDescriptor[] = [
     anchorId: "pwa-companion-open",
     sectionId: "app-pwa-settings",
     keywords: ["companion", "url handler", "x-callback", "deeplink", "mobile app"],
+  },
+  {
+    id: "field-help",
+    label: "Help & Support",
+    anchorId: "help-support-card",
+    sectionId: "app-pwa-settings",
+    keywords: ["report a problem", "feedback", "bug", "guides", "issues", "private security report", "cabhair", "tuairiscigh fadhb"],
   },
   {
     id: "field-about-sponsors",

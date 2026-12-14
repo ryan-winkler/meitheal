@@ -129,6 +129,11 @@ test("image metadata accepts only supported literal architectures and matching b
   }
 })
 
+test("local App builds use a hash-pinned Home Assistant base by default", () => {
+  const dockerfile = readFileSync(join(root, "meitheal-hub/Dockerfile"), "utf8")
+  expect(dockerfile).toMatch(/^ARG BUILD_FROM=ghcr\.io\/home-assistant\/amd64-base:\d+\.\d+@sha256:[a-f0-9]{64}$/m)
+})
+
 test("image metadata rejects a supported architecture paired with the other architecture base", () => {
   const fixture = mkdtempSync(join(tmpdir(), "meitheal-release-"))
   try {

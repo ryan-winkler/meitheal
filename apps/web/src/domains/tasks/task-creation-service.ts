@@ -242,6 +242,9 @@ export async function prepareTaskCreation(
     ? body.blocked_by.trim().slice(0, 500) : null
 
   // Recurrence rule (RFC 5545 RRULE string, e.g. "FREQ=MONTHLY;BYDAY=-1MO")
+  if (body.recurrence_anchor !== undefined && body.recurrence_anchor !== "due_date" && body.recurrence_anchor !== "completion_date") {
+    return { ok: false, error: "Choose due_date or completion_date for recurrence_anchor." }
+  }
   const rawRecurrence = typeof body.recurrence_rule === "string" ? body.recurrence_rule.trim() : ""
   const recurrence_rule = rawRecurrence && rawRecurrence.length <= 200 && parseRRule(rawRecurrence)
     ? rawRecurrence : null
@@ -257,6 +260,8 @@ export async function prepareTaskCreation(
     task_type, task_kind, assigned_to, checklists,
     urgency, importance, effort_minutes, effort_type, blocked_by,
     recurrence_rule, source, created_by,
+    // Preserve the request digest of earlier captures that used the default.
+    ...(body.recurrence_anchor === "completion_date" ? { recurrence_anchor: body.recurrence_anchor } : {}),
   } }
 }
 

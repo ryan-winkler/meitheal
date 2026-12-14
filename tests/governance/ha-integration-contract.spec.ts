@@ -224,17 +224,17 @@ test("both Core CI profiles build this checkout before required App/native proto
   const core = workflow.jobs["ha-core"] as { steps: Step[]; strategy: { matrix: { include: unknown[] } } }
   expect(core.strategy.matrix.include).toEqual([
     { core: "2026.10.4", requirements: "requirements-test-2026.10.txt" },
-    { core: "2026.11.1", requirements: "requirements-test.txt" },
+    { core: "2026.11.3", requirements: "requirements-test.txt" },
   ])
   const pnpm = core.steps.findIndex(
     step =>
       step.uses === "pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115" &&
       /^pnpm\/action-setup@[0-9a-f]{40}$/.test(step.uses ?? "") &&
-      step.with?.version === "12.22.0",
+      step.with?.version === "12.26.0",
   )
   const node = core.steps.findIndex(
     step =>
-      step.uses === "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1" &&
+      step.uses === "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce" &&
       /^actions\/setup-node@[0-9a-f]{40}$/.test(step.uses ?? "") &&
       String(step.with?.["node-version"]) === "22",
   )
@@ -242,7 +242,7 @@ test("both Core CI profiles build this checkout before required App/native proto
   const build = core.steps.findIndex(step => step.run?.trim() === "pnpm --filter @meitheal/web build")
   const uvSetup = core.steps.findIndex(
     step =>
-      step.uses === "astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d" &&
+      step.uses === "astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951" &&
       /^astral-sh\/setup-uv@[0-9a-f]{40}$/.test(step.uses ?? "") &&
       step.with?.version === "0.13.6" &&
       step.with?.["enable-cache"] === true,
@@ -261,18 +261,21 @@ test("both Core CI profiles build this checkout before required App/native proto
   expect(coreRun).toContain(
     "uv pip install --require-hashes --no-deps -r \"$TEST_REQUIREMENTS\"",
   )
-  const idx202611 = coreRun.indexOf("\"$HA_CORE_VERSION\" = \"2026.11.1\"")
-  const idxCheck11 = coreRun.indexOf("uv pip check -q", idx202611)
-  const idx202610 = coreRun.indexOf("\"$HA_CORE_VERSION\" = \"2026.10.4\"", idxCheck11)
-  const idxCheck10 = coreRun.indexOf("uv pip check -q", idx202610)
-  const idxElse = coreRun.indexOf("\nelse\n", idxCheck10)
-  const idxCheckElse = coreRun.indexOf("uv pip check -q", idxElse)
-  expect(idx202611).toBeGreaterThan(-1)
-  expect(idxCheck11).toBeGreaterThan(idx202611)
-  expect(idx202610).toBeGreaterThan(idxCheck11)
-  expect(idxCheck10).toBeGreaterThan(idx202610)
-  expect(idxElse).toBeGreaterThan(idxCheck10)
-  expect(idxCheckElse).toBeGreaterThan(idxElse)
+  const verification = coreRun.indexOf("python check_test_environment.py")
+  const report = coreRun.indexOf("uv pip check -q")
+  expect(report).toBeGreaterThan(coreRun.indexOf("uv pip install"))
+  expect(verification).toBeGreaterThan(report)
+  expect(verification).toBeLessThan(coreRun.indexOf("python -m pytest"))
+})
+
+test("both Core locks replace the vulnerable JSON distribution with the patched implementation", () => {
+  for (const name of ["requirements-test-2026.10.txt", "requirements-test.txt"]) {
+    const lock = fs.readFileSync(path.join(repoRoot, "integrations/home-assistant", name), "utf8")
+    expect(lock).toContain("--no-emit-package orjson")
+    expect(lock).not.toMatch(/^orjson\b/im)
+    expect(lock).toMatch(/^meteorjson==/m)
+    expect(lock).toMatch(/^meteorjson-orjson==/m)
+  }
 })
 
 /** Extract PEP 440 version tokens for `pillow==...` pins with major version >= 13 using linear checks. */

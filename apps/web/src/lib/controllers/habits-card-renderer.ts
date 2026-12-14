@@ -34,6 +34,7 @@ export interface HabitData {
   longestStreak: number
   totalCompletions: number
   projectActive: boolean
+  scheduleActive?: boolean
   description: string
   priority: number
   checklists: HabitChecklistItem[]
@@ -134,6 +135,7 @@ function createHabitCard(habit: HabitData): HTMLElement {
   completeButton.disabled =
     document.getElementById("habits-shell")?.dataset.canComplete === "false" ||
     habit.todayCompleted ||
+    habit.scheduleActive === false ||
     !habit.projectActive
   completeButton.dataset.action = "complete"
   completeButton.dataset.id = habit.id
@@ -187,6 +189,9 @@ function createHabitCard(habit: HabitData): HTMLElement {
     meta.prepend(streakItem)
   }
 
+  if (habit.scheduleActive === false) {
+    meta.append(createMetaItem(window.mI18n?.get("routine_preview.end") ?? "Schedule ended", "habit-card__inactive"))
+  }
   if (!habit.projectActive) {
     meta.append(createMetaItem("Paused project", "habit-card__inactive"))
   }

@@ -8,7 +8,7 @@ export function buildOfflineSyncSummary(queued: number, synced: number): string 
   return queued > 0 ? `Offline · ${queued} pending` : "Offline"
 }
 
-let replay: Promise<{ synced: number; remaining: number; failed: number }> | undefined
+export let replay: Promise<{ synced: number; remaining: number; failed: number }> | undefined
 
 export function replayOfflineMutations() {
   replay ??= runReplay().finally(() => { replay = undefined })

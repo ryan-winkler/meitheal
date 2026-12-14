@@ -89,6 +89,6 @@ export function describeManualCalendarPushState(settings?: CalendarPushPolicySet
   }
   return {
     visible: true,
-    reason: "Shown in task forms for on-demand calendar pushes.",
+    reason: "Available for dated tasks on approved calendars that accept exports.",
   }
 }

@@ -11,6 +11,7 @@ import {
 } from "../../apps/web/src/domains/tasks/recurrence"
 import {
   isRoutineActiveForPeriod,
+  nextRoutineDue,
   routinePeriod,
   routineStreakDayStep,
 } from "../../apps/web/src/domains/tasks/routine-period"
@@ -122,4 +123,48 @@ test("routine eligibility and streaks respect stored end boundaries and frequenc
   expect(routineStreakDayStep("FREQ=DAILY;INTERVAL=2")).toBe(2)
   expect(routineStreakDayStep("FREQ=MONTHLY;INTERVAL=2")).toBe(60)
   expect(routineStreakDayStep("FREQ=YEARLY;INTERVAL=2")).toBe(730)
+})
+
+test("upcoming dates use the household day, including short months, selected days and end limits", () => {
+  const friday = "2026-03-06"
+  expect(nextRoutineDue("daily", friday, friday, 0, null)).toBe(friday)
+  expect(nextRoutineDue("FREQ=DAILY;INTERVAL=2", friday, friday, 1, "complete")).toBe("2026-03-08")
+  expect(nextRoutineDue("weekly", "2026-03-02", friday, 0, null)).toBe("2026-03-09")
+  expect(nextRoutineDue("FREQ=WEEKLY;BYDAY=MO,FR;BYHOUR=8;BYMINUTE=15", friday + "T08:15",
+    "2026-03-08", 1, "open")).toBe("2026-03-09T08:15")
+  expect(nextRoutineDue("FREQ=MONTHLY;BYMONTHDAY=31", "2028-01-31", "2028-01-31", 1, "complete")).toBe("2028-02-29")
+  expect(nextRoutineDue("FREQ=MONTHLY;BYDAY=-1FR", "2026-03-27", friday, 0, null)).toBe("2026-03-27")
+  expect(nextRoutineDue("FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29", "2027-02-28", "2027-03-01", 0, null)).toBe("2028-02-29")
+  const limited = "FREQ=DAILY;COUNT=1"
+  expect(nextRoutineDue(limited, friday, friday, 1, "open")).toBe(friday)
+  expect(nextRoutineDue(limited, friday, friday, 1, "complete")).toBeNull()
+  expect(nextRoutineDue("daily", friday, friday, 1, "closed")).toBe("2026-03-07")
+  expect(nextRoutineDue(limited, friday, friday, 1, null)).toBeNull()
+  expect(nextRoutineDue("FREQ=DAILY;UNTIL=20260306", friday, friday, 0, null)).toBe(friday)
+  expect(nextRoutineDue("FREQ=DAILY;UNTIL=20260306", friday, friday, 1, "complete")).toBeNull()
+})
+
+test("a missing fifth weekday falls back inside the next Routine month before checking UNTIL", () => {
+  const january = "2028-01-31"
+  const rule = "FREQ=MONTHLY;BYDAY=5MO"
+  expect(nextRoutineDue(rule, january, january, 1, "complete")).toBe("2028-02-01")
+  expect(nextRoutineDue(rule + ";UNTIL=20280201", january, january, 1, "complete")).toBe("2028-02-01")
+  expect(nextRoutineDue(rule + ";UNTIL=20280131", january, january, 1, "complete")).toBeNull()
+})
+
+test("multi-period Routines agree on the active period and next date across skipped weeks and short months", () => {
+  const schedules = [
+    ["FREQ=DAILY;INTERVAL=2", "2026-03-06", "2026-03-07", "2026-03-08"],
+    ["FREQ=WEEKLY;INTERVAL=2", "2026-03-02", "2026-03-14", "2026-03-16"],
+    ["FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,FR", "2026-03-06", "2026-03-15", "2026-03-16"],
+    ["FREQ=MONTHLY;INTERVAL=2;BYMONTHDAY=31", "2028-01-31", "2028-02-29", "2028-03-31"],
+    ["FREQ=YEARLY;INTERVAL=2;BYMONTH=2;BYMONTHDAY=29", "2026-02-28", "2027-02-28", "2028-02-29"],
+  ] as const
+  for (const [rule, first, skipped, next] of schedules) {
+    const start = Date.parse(first)
+    const period = routinePeriod(rule, skipped, "UTC", start)
+    expect(period, rule).toBe(first)
+    expect(nextRoutineDue(rule, period, skipped, 1, "complete"), rule).toBe(next)
+    expect(routinePeriod(rule, next, "UTC", start), rule).toBe(next)
+  }
 })

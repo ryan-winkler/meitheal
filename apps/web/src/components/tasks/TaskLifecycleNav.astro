@@ -12,12 +12,10 @@ interface Props {
 }
 
 const { active, boardHref, boardId, area, locale, deferredCount } = Astro.props
-const params = new URLSearchParams()
-if (boardId && boardId !== "household") params.set("board_id", boardId)
+const params = new URLSearchParams({ board_id: boardId })
 if (area) params.set("area", area)
-const query = params.size ? `?${params}` : ""
-const deferredHref = `/deferred${query}`
-const inactivityHref = `/inactivity${query}`
+const deferredHref = `/deferred?${params}`
+const inactivityHref = `/inactivity?${params}`
 ---
 
 <nav class="work-queue-tabs" aria-label="Task lifecycle views">

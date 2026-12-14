@@ -126,6 +126,45 @@ for (const placement of ["primary", "More", "phone"] as const) {
       if (areaId) await removeFixtureEntity(request, `/api/areas/${areaId}`)
     })
 
+    test("Project task capture stays editable until confirmation and Event opens the dated form", async ({ page }, testInfo) => {
+      const trigger = page.locator(`[data-task-add-project="${projectId}"]`)
+      const row = trigger.locator("xpath=ancestor::div[contains(@class,'stree__project')][1]")
+      await row.hover()
+      await trigger.press("Enter")
+      const chooser = page.locator("body > #task-kind-dropdown")
+      await chooser.getByRole("button", { name: "Task", exact: true }).press("Enter")
+      const input = row.locator(".stree__inline-input")
+      await expect(input).toBeFocused()
+      await input.fill("Keep these measurements")
+      await input.press("Tab")
+      const cancel = row.getByRole("button", { name: "Cancel", exact: true })
+      await expect(cancel).toBeFocused()
+      await expect(input).toHaveValue("Keep these measurements")
+      await expectHierarchyOpen(page, trigger, placement)
+      const form = row.locator(".stree__task-form")
+      await expect(trigger).toBeHidden()
+      if (placement === "phone") await expect(input).toHaveCSS("min-height", "44px")
+      expect(await form.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+      await page.screenshot({ path: testInfo.outputPath("project-task.png") })
+      await cancel.click()
+      await expect(input).toHaveCount(0)
+      await expect(trigger).toBeFocused()
+      await trigger.press("Enter")
+      // Exercise the same handoff used when the Project belongs to another Board.
+      if (placement === "primary") await page.evaluate(() => Reflect.deleteProperty(window, "openNewTaskModal"))
+      await chooser.getByRole("button", { name: "Event", exact: true }).click()
+      const modal = page.locator("#new-task-overlay")
+      await expect(modal.locator("#new-task-title-input")).toBeFocused()
+      await expect(modal.locator("#nt-contextual-event")).toBeVisible()
+      await expect(modal.locator("#new-task-area")).toHaveValue(areaId)
+      await expect(modal.locator("#new-task-project")).toHaveValue(projectId)
+      if (placement === "primary") {
+        await expect(page).toHaveURL(url => url.pathname === "/boards/household" &&
+          !url.searchParams.has("kind") && !url.searchParams.has("capture"))
+      }
+      await page.keyboard.press("Escape")
+    })
+
     test("Project Rename stays visible and Escape cancels without a delayed save", async ({ page, request }, testInfo) => {
       if (placement === "primary") test.setTimeout(60_000)
       const pageErrors: string[] = []

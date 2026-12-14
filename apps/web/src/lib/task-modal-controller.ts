@@ -1,3 +1,10 @@
+import { effectiveTaskScheduledDate, validateScheduleWindow } from "@meitheal/domain-tasks"
+import { enhanceRecurrenceSelect } from "@lib/recurrence-picker"
+import { isWorkBlockEligible, parseTaskWorkBlock } from "@domains/tasks/task-work-block"
+import { calendarDayFromInput, calendarStartInstant, resolveTimezone } from "./date"
+import { formatTaskWorkBlock } from "./work-block-display"
+import { dashboardTaskFocus } from "./dashboard-task-focus"
+import { safeFetch } from "./safe-fetch"
 import { currentTaskApiContext, taskApiHeaders } from "./task-api"
 import { deleteVersionedTask, publishTaskTypeChange, saveVersionedTask, sameTaskApiContext, taskRecordVersion, type SavedTaskTypeChange } from "./task-api-client"
 import { formatTicketDisplay } from "./task-editor-fields"
@@ -5,6 +12,7 @@ import { enhanceDescriptionEditor, renderMarkdownPreviewInto } from "./task-desc
 import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
         import { askAIForTask } from "@domains/ai/ai-context-service";
         import { createClientLogger } from "@lib/client-logger";
+        import { shareWorkLink } from "@lib/work-link"
         import { copyToClipboard } from "@lib/clipboard"
         import { singleKeyShortcutsEnabled } from "@lib/single-key-shortcuts"
         import {
@@ -28,7 +36,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
         import { pendingChecklistSave, showTaskChecklist } from "@lib/controllers/modal-checklist"
         import { notifyInactivityTaskChanged } from "@lib/inactivity-client"
         import { isActiveParticipantProblem } from "@lib/task-participant-problem"
-        import { mountReactions } from "@lib/controllers/modal-reactions"
+        import { bindCommentEmoji, mountReactions } from "@lib/controllers/modal-reactions"
         import { initModalDeferral } from "@lib/controllers/modal-deferral"
         import { initModalTaskPin } from "@lib/controllers/modal-task-pin"
         import { commentMentionWriteHeaders, readCommentMentionProblem } from "@lib/comment-mention-client"
@@ -78,6 +86,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
           tdOverlay.inert = true
           _modalAbortController?.abort()
           closeTaskReferences()
+          if (searchSession?.handoff.signal && !taskLoaded) closeTD("unavailable")
         }, { signal: __signal })
         document.addEventListener("meitheal:board-revoked", event => {
           const boardId = (event as CustomEvent<{ boardId?: string }>).detail?.boardId
@@ -104,6 +113,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
           queuedDescriptionTransition = undefined
           hasChecklistTextDraft = undefined
           taskSaveQueues.clear()
+          failedTaskFields.clear()
           pendingAreaWrites.clear()
           commentAttempt = undefined
           _descOriginalValue = ""
@@ -132,6 +142,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
           // the cancelled confirmation and its original request remain aborted.
           if (currentTaskId && taskLoaded && _modalAbortController?.signal.aborted) {
             _modalAbortController = new AbortController()
+            watchTaskTitle(_modalAbortController.signal)
             resumeLoadedTask?.()
           }
           tdOverlay.hidden = false
@@ -147,28 +158,60 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
           checklist: "Checklist",
           quick_capture: "Quick Capture",
         }
+        const dueInput = byId<HTMLInputElement>("td-due-date")!
+        const repeat = byId<HTMLSelectElement>("td-recurrence")!
+        const repeatAnchor = byId<HTMLSelectElement>("td-recurrence-anchor")!
+        const repeatFrom = byId("td-repeat-from")!
+        const skipPanel = byId<HTMLDetailsElement>("td-repeat-dates")!
+        const skipDate = byId<HTMLSelectElement>("td-skip-date")!
+        const skipButton = byId<HTMLButtonElement>("td-skip-button")!
+        const skipHint = byId("td-skip-hint")!
+        let fixedSchedule = false
+        let localRepeat = false
+        let savingRepeat = -1
+        let savedRule = ""
+        let savedAnchor = "due_date"
+        let routineDue = false
+        let floatingDue = false
+        const startInput = byId<HTMLInputElement>("td-start-date")!
+        const endInput = byId<HTMLInputElement>("td-end-date")!
+        const allDayEl = byId<HTMLInputElement>("td-event-all-day")!
+        let floatingEvent = false
+        const eventDates = new Map<string, { raw: string, display: string }>()
+        const hasOffset = (raw: string) => /(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw)
         function formatEventInputValue(raw: string, allDay: boolean): string {
           if (!raw) return ""
           if (allDay) return raw.slice(0, 10)
           if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return `${raw}T09:00`
+          if (!hasOffset(raw)) return raw.replace(" ", "T")
           const d = new Date(raw)
-          if (Number.isNaN(d.getTime())) return raw.slice(0, 16)
-          return new Date(d.valueOf() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+          if (Number.isNaN(d.getTime())) return ""
+          return new Date(d.valueOf() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, -1)
         }
-        function parseEventInputForSave(val: string, allDay: boolean): string | null {
-          if (!val) return null
-          if (allDay) return val.slice(0, 10)
-          const d = new Date(val)
-          return Number.isNaN(d.getTime()) ? val : d.toISOString()
+        function restoreEventInput(input: HTMLInputElement, raw: string, allDay: boolean): void {
+          input.value = formatEventInputValue(raw, allDay)
+          eventDates.set(input.id, { raw, display: input.value })
+        }
+        function parseEventInputForSave(input: HTMLInputElement, allDay: boolean, floating = floatingEvent): string | null {
+          if (!input.value) return null
+          const saved = eventDates.get(input.id)
+          if (saved?.display === input.value) return saved.raw
+          if (allDay || floating || input.type === "date") return input.value
+          return new Date(input.value).toISOString()
+        }
+        function syncDueNote(): void {
+          const note = byId("td-due-note")
+          if (!note) return
+          note.hidden = !dueInput.value || dueInput.type === "date"
+          note.textContent = byId("td-event-date-note")?.dataset[floatingDue ? "floating" : "time"] ?? ""
         }
         function syncEventInputsType(allDay: boolean): void {
-          const startInput = byId("td-start-date") as HTMLInputElement | null
-          const endInput = byId("td-end-date") as HTMLInputElement | null
-          const prevStart = startInput?.value ?? ""
-          const prevEnd = endInput?.value ?? ""
+          const note = byId("td-event-date-note")
+          if (note) note.textContent = note.dataset[allDay ? "day" : floatingEvent ? "floating" : "time"] ?? ""
+          const prevStart = startInput.value
+          const prevEnd = endInput.value
           const sameAllDay = !allDay && /^\d{4}-\d{2}-\d{2}$/.test(prevStart) && prevEnd === prevStart
           for (const inputEl of [startInput, endInput]) {
-            if (!inputEl) continue
             const prev = inputEl.value
             inputEl.type = allDay ? "date" : "datetime-local"
             if (!allDay) inputEl.step = "any"
@@ -254,6 +297,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
           }, { signal: __signal })
         }
         const tdHeading = document.getElementById("td-task-heading")
+        const toolbarTitle = byId("td-toolbar-title")
         const tdActions = document.getElementById("td-task-actions")
         const tdTitleInput = tdPanel?.querySelector<HTMLTextAreaElement>("#td-title")
         const statusSelect = document.querySelector<HTMLSelectElement>("#td-status")
@@ -272,6 +316,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
         const currentTaskActions = new Set<string>()
         let taskSaveConflict = false
         let pendingPromotionGeneration: number | undefined
+        const failedTaskFields = new Set<string>()
         const taskSaveQueues = new Map<string, Promise<void>>()
         let sessionTicketId: string | null = null
         let currentTicketKey: string | null = null
@@ -281,7 +326,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
         let checklistAbortController: AbortController | null = null
         let queuedDescriptionTransition: (() => void) | undefined
         let currentCommentTarget: string | null = null
-        let commentsReady: Promise<void> = Promise.resolve()
+        let postingComment: AbortSignal | undefined
         let _modalAbortController: AbortController | null = null;
         __signal.addEventListener("abort", () => {
           _modalAbortController?.abort()
@@ -347,6 +392,21 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
           if (label && focusToggle) {
             label.textContent = (focusMode ? focusToggle.dataset.exitLabel : focusToggle.dataset.enterLabel) ?? ""
           }
+        }
+
+        function watchTaskTitle(signal: AbortSignal) {
+          if (!tdTitleInput || !scroller || !toolbarTitle || !("IntersectionObserver" in window)) return
+          const observer = new IntersectionObserver(entries => {
+            const entry = entries.at(-1)
+            if (signal.aborted || !entry) return
+            const above = !entry.isIntersecting && entry.rootBounds && entry.boundingClientRect.bottom < entry.rootBounds.top
+            toolbarTitle.textContent = above ? tdTitleInput.dataset.savedTitle ?? "" : ""
+          }, { root: scroller })
+          observer.observe(tdTitleInput)
+          signal.addEventListener("abort", () => {
+            observer.disconnect()
+            toolbarTitle.textContent = ""
+          }, { once: true })
         }
 
         function resizeTitle(): void {
@@ -575,7 +635,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
 
         function closeTD(reason: SearchDetailDismissal = "dismiss", updateLocation = true) {
           const search = searchSession
-          const immediate = reason === "history" && Boolean(search)
+          const immediate = (reason === "history" || reason === "unavailable") && Boolean(search)
           if (!tdOverlay?.classList.contains("active") || (!immediate && tdOverlay.classList.contains("closing"))) return
           if (!immediate && waitForDetailWrites(() => closeTD(reason, updateLocation))) return
           if (waitForDescriptionWrite(() => closeTD(reason, updateLocation))) return
@@ -617,7 +677,8 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
             syncInspectorDockMode();
             // P3-4: Restore focus to the element that triggered the panel
             const cardScope = byId("kanban-board") ?? byId("task-list")
-            const origin = _previouslyFocused?.isConnected ? _previouslyFocused
+            const origin = _previouslyFocused?.hasAttribute("data-dashboard-task") ? dashboardTaskFocus(_previouslyFocused)
+              : _previouslyFocused?.isConnected ? _previouslyFocused
               : _previouslyFocused?.id ? byId(_previouslyFocused.id)
               : previousCard && cardScope && _previouslyFocused ? findKanbanDetailFocus(cardScope, _previouslyFocused)
               : previousDay ? document.querySelector<HTMLElement>(`.cal-cell[data-date="${CSS.escape(previousDay)}"]`) ??
@@ -638,9 +699,10 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
             const deferralChanged = deferral.closed(Boolean(closed), Boolean(search))
             if (closed && (closed.dirty || deferralChanged)) closed.reconcile()
             if (search?.dirty && !search.pending && !deferralChanged) deferral.reconcileSearch()
-            search?.handoff.onDismiss(reason)
+            search?.handoff.onDismiss(reason, search.dirty || deferralChanged)
             reconcileAreaGrouping()
             reconcileEpicGrouping()
+            document.dispatchEvent(new Event("meitheal:task-detail-closed"))
             reopenAfterTicketClose()
           };
 
@@ -672,6 +734,13 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
         function syncTaskActionControls() {
           const editable = taskLoaded && !_isPopulating && currentTaskActions.has("edit")
           if (tdTitleInput) tdTitleInput.readOnly = !editable
+          dueInput.disabled = !editable || routineDue
+          repeat.disabled = !editable || !localRepeat || savingRepeat === detailGeneration
+          repeatFrom.hidden = !localRepeat || !savedRule
+          skipPanel.hidden = !editable || repeatFrom.hidden || !fixedSchedule || savedAnchor !== "due_date"
+          if (skipPanel.hidden) skipPanel.open = false
+          repeatAnchor.disabled = !editable || repeatFrom.hidden || savingRepeat === detailGeneration
+          for (const input of [startInput, endInput, allDayEl]) input.disabled = !editable
           if (typeSelect) typeSelect.disabled = !editable
           if (promoteButton) promoteButton.disabled = !editable || pendingPromotionGeneration === detailGeneration
           if (statusSelect) {
@@ -721,6 +790,50 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
           }
         }
 
+        function displayPlan(task: Record<string, unknown> | null) {
+          const button = byId<HTMLButtonElement>("td-work-block")
+          const link = byId<HTMLAnchorElement>("td-work-block-status")
+          if (!button || !link) return
+          button.hidden = link.hidden = true
+          delete button.dataset.workBlockTask
+          link.removeAttribute("href")
+          link.textContent = ""
+          const label = button.querySelector("span")
+          const i18n = window.mI18n
+          if (!label || !i18n || !task || !isWorkBlockEligible({
+            status: String(task.status), task_kind: String(task.task_kind), deferred_at: task.deferred_at == null ? null : 1,
+          })) return
+          const block = parseTaskWorkBlock(task.time_block_start, task.time_block_end)
+          const context = currentTaskApiContext()
+          if (!context || task.board_id !== context.boardId || task.id !== currentTaskId) return
+          if (currentTaskActions.has("edit")) {
+            button.dataset.workBlockTask = String(task.id)
+            button.hidden = false
+            label.textContent = i18n.get(block ? "work_block.move" : "work_block.open")
+          }
+          if (!block) return
+          const zone = resolveTimezone(window.mSettings?.timezone)
+          const day = calendarDayFromInput(block.start, zone)
+          const key = document.querySelector<HTMLMetaElement>('meta[name="meitheal-board-key"]')?.content ?? context.boardId
+          link.href = buildIngressPagePath(`/boards/${encodeURIComponent(key)}?view=calendar&calView=day&date=${day}`, "calendar")
+          link.textContent = i18n.get("work_block.saved").replace("{time}",
+            formatTaskWorkBlock(block, zone, i18n.locale === "ga" ? "ga-IE" : "en-IE", true))
+          link.hidden = false
+        }
+
+        document.addEventListener("meitheal:work-block-current", event => {
+          const { task, previousVersion } = (event as CustomEvent).detail ?? {}
+          if (!taskLoaded || boardWithheld || !task || currentTaskId !== task.id) return
+          const version = taskRecordVersion(task)
+          if (version === null || version < (currentTaskVersion ?? 0)) return
+          if (currentTaskVersion === previousVersion) currentTaskVersion = version
+          else if (currentTaskVersion !== version) {
+            taskSaveConflict = true
+            showTaskWriteConflict()
+          }
+          displayPlan(task)
+        }, { signal: __signal })
+
         document.addEventListener("meitheal:task-type-changed", event => {
           const { taskId, taskType, version, previousVersion, status } = (event as CustomEvent<SavedTaskTypeChange>).detail ?? {}
           if (!taskLoaded || boardWithheld || currentTaskId !== taskId ||
@@ -732,12 +845,11 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
           if (typeof status === "string") renderSavedStatus(status)
         }, { signal: __signal })
 
-        async function openTaskDetail(taskId: string, commentTarget: string | null = null, search?: SearchDetailHandoff, updateLocation: boolean | "resolve" = true) {
-          if (boardWithheld) return
-          if (!tdOverlay?.isConnected || __signal.aborted) return
+        async function openTaskDetail(taskId: string, commentTarget: string | null = null, search?: SearchDetailHandoff, updateLocation: boolean | "resolve" = true, opener?: HTMLAnchorElement) {
+          if (boardWithheld || !tdOverlay?.isConnected || __signal.aborted || search?.signal?.aborted) return search?.onDismiss("history")
           // A close's Back traversal can arrive after this open was requested.
           if (ticketClose) {
-            queueTicketReopen(ticketClose, () => { void openTaskDetail(taskId, commentTarget, search, updateLocation) },
+            queueTicketReopen(ticketClose, () => { void openTaskDetail(taskId, commentTarget, search, updateLocation, opener) },
               search ? () => search.onDismiss("history") : undefined)
             return
           }
@@ -749,33 +861,36 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
           const requestedTicket = parseTicketKey(taskId)
           const sameTicket = !newSession && sameTaskLocator(taskId, sessionTicketId ?? currentTaskId, currentTicketKey)
           if (!sameTicket && waitForDescriptionWrite(() => {
-            void openTaskDetail(taskId, commentTarget, search, updateLocation)
+            void openTaskDetail(taskId, commentTarget, search, updateLocation, opener)
           })) return
           if (sameTicket && pendingDescriptionSave) {
             const generation = detailGeneration
             await pendingDescriptionSave
             if (__signal.aborted || generation !== detailGeneration) return
-            return openTaskDetail(taskId, commentTarget, search, updateLocation)
+            return openTaskDetail(taskId, commentTarget, search, updateLocation, opener)
           }
-          if (waitForDetailWrites(() => { void openTaskDetail(taskId, commentTarget, search, updateLocation) })) return
-          if (waitForChecklistTextWrite(() => { void openTaskDetail(taskId, commentTarget, search, updateLocation) })) return
+          if (waitForDetailWrites(() => { void openTaskDetail(taskId, commentTarget, search, updateLocation, opener) })) return
+          if (waitForChecklistTextWrite(() => { void openTaskDetail(taskId, commentTarget, search, updateLocation, opener) })) return
           void flushPendingCustomFieldsSave?.()
           if (search) searchSession = { handoff: search, lifetime: new AbortController(), dirty: false, pending: 0 }
           detailGeneration++
+          failedTaskFields.clear()
           const loadedGeneration = detailGeneration
           resumeLoadedTask = undefined
           closeTaskReferences()
           deferral.opening(newSession)
           pins.opening()
           // P3-4: Store focus origin for restore on close
-          if (newSession) _previouslyFocused = search ? null : document.activeElement
+          if (newSession) _previouslyFocused = search ? null : opener?.dataset.dashboardTask ? opener : document.activeElement
           delete tdOverlay.dataset.openTaskId
           document.dispatchEvent(new CustomEvent("meitheal:ha-location-task"))
           currentTaskId = taskId
           hasChecklistTextDraft = undefined
           currentTaskVersion = null
           currentTaskActions.clear()
+          displayPlan(null)
           if (!sameTicket) {
+            labelsApi.resetChild()
             sessionTicketId = null
             currentTicketKey = null
             pendingDescriptionSave = undefined
@@ -838,6 +953,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
            copyFallback?.setAttribute("hidden", "")
 
           function showTaskError(unavailable: boolean) {
+            if (searchSession?.handoff.signal) return closeTD("unavailable")
             currentTaskId = null
             _isPopulating = false
             if (tdSkeleton) tdSkeleton.style.display = "none"
@@ -868,6 +984,12 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
             })
             if (modalSignal.aborted) return
             if (!res.ok) {
+              if (searchSession?.handoff.signal && [401, 403, 404, 409].includes(res.status)) {
+                // A missing ticket and a Board that is no longer visible can
+                // both return 404. Recheck before exposing the draft again.
+                window.dispatchEvent(new Event("meitheal:verify-capture"))
+                if (modalSignal.aborted) return
+              }
               showTaskError([401, 403, 404].includes(res.status))
               return
             }
@@ -886,6 +1008,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
             currentTaskId = taskId
             tdOverlay.dataset.openTaskId = taskId
             currentTaskVersion = taskRecordVersion(t)
+            displayPlan(t)
             taskSaveConflict = false
             byId("td-write-conflict")?.remove()
             document.dispatchEvent(new CustomEvent("meitheal:ha-location-task", { detail: taskId }))
@@ -1364,23 +1487,24 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
             })()
             ;(byId("td-color") as HTMLInputElement).value =
               String(t.color ?? fallbackAccentHex);
-            const dueInput = byId("td-due-date") as HTMLInputElement
-            dueInput.value = String(t.due_date ?? "")
-            dueInput.disabled = Number(t.routine_occurrence) === 1
-            byId("td-routine-date-hint")?.toggleAttribute("hidden", !dueInput.disabled)
+            const dueRaw = String(t.due_date ?? "")
+            const timedDue = /[ T]\d{2}:\d{2}/.test(dueRaw)
+            floatingDue = timedDue && !hasOffset(dueRaw)
+            dueInput.type = timedDue ? "datetime-local" : "date"
+            restoreEventInput(dueInput, dueRaw, !timedDue)
+            syncDueNote()
+            routineDue = Number(t.routine_occurrence) === 1
+            byId("td-routine-date-hint")?.toggleAttribute("hidden", !routineDue)
             const startRaw = String(t.start_date ?? "");
             const endRaw = String(t.end_date ?? "");
-            const isEventSchedule = taskKind === "calendar_event" || Boolean(startRaw) || Boolean(endRaw);
-            const eventScheduleEl = byId("td-event-schedule");
-            eventScheduleEl?.classList.toggle("hidden", !isEventSchedule);
-            const allDayEl = byId("td-event-all-day") as HTMLInputElement | null;
-            const isAllDay = Boolean((startRaw && !startRaw.includes("T")) || (endRaw && !endRaw.includes("T")));
-            if (allDayEl) allDayEl.checked = isAllDay;
-            syncEventInputsType(isAllDay);
-            const startInput = byId("td-start-date") as HTMLInputElement;
-            startInput.value = formatEventInputValue(startRaw, isAllDay);
-            const endInput = byId("td-end-date") as HTMLInputElement;
-            endInput.value = formatEventInputValue(endRaw, isAllDay);
+            const first = startRaw || endRaw
+            const isAllDay = /^\d{4}-\d{2}-\d{2}$/.test(first)
+            floatingEvent = !!first && !isAllDay && !hasOffset(first)
+            allDayEl.checked = isAllDay
+            syncEventInputsType(isAllDay)
+            restoreEventInput(startInput, startRaw, isAllDay)
+            if (endRaw.length === 10) endInput.type = "date"
+            restoreEventInput(endInput, endRaw, endInput.type === "date")
             byId("td-event-date-error")?.setAttribute("hidden", "");
             const trackedInput = byId("td-time-tracked") as HTMLInputElement
             trackedInput.value = String(t.time_tracked ?? 0)
@@ -1470,25 +1594,18 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
               signal: modalSignal,
               selectedId: String(t.principle_id ?? ""),
             })
-            // Set recurrence select to current value with Google Calendar presets & custom RRULE support
-            const recurrenceSelect = byId("td-recurrence") as HTMLSelectElement | null;
-            if (recurrenceSelect) {
-              const { syncRecurrenceSelectValue } = await import("@lib/recurrence-picker");
-              const { describeRule } = await import("@domains/tasks/recurrence");
-              const syncedRule = syncRecurrenceSelectValue(
-                recurrenceSelect,
-                t.recurrence_rule ? String(t.recurrence_rule) : "",
-                {
-                  allowNone: true,
-                  noneLabel: "Does not repeat",
-                  anchorDate: String(t.due_date ?? t.start_date ?? ""),
-                },
-              );
-              const descEl = byId("td-recurrence-desc");
-              if (descEl) {
-                descEl.textContent = syncedRule ? describeRule(syncedRule) : "";
-              }
-            }
+            localRepeat = !routineDue && !t.source_template_id && !t.recurrence_owner
+            const ownerHint = byId("td-recurrence-desc")!
+            ownerHint.hidden = localRepeat
+            ownerHint.textContent = localRepeat ? "" : ownerHint.dataset[t.recurrence_owner === "calendar" ? "calendar" : "routine"] ?? ""
+            savedAnchor = t.recurrence_anchor === "completion_date" ? "completion_date" : "due_date"
+            repeatAnchor.value = savedAnchor
+            savedRule = repeatPicker.syncValue(String(t.recurrence_rule ?? ""))
+            fixedSchedule = t.calendar_sync_state !== "synced" && !!effectiveTaskScheduledDate(t)
+            skipPanel.open = false
+            skipDate.replaceChildren()
+            skipDate.hidden = skipButton.hidden = true
+            skipHint.textContent = ""
 
             const isPromoted = Boolean(t.is_promoted);
             if (promoteButton) {
@@ -1581,6 +1698,8 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
               eventLocationEl.value = typeof savedLoc === "string" ? savedLoc : "";
             }
 
+            syncEventDisclosure(taskKind)
+
             // Pre-populate settings-defined fields that aren't already on this task
             for (const sf of _settingsFields) {
               if (!renderedKeys.has(sf.name) && !RICE_KEYS.includes(sf.name)) {
@@ -1611,22 +1730,37 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
             if (tdUpdated)
               tdUpdated.textContent = updated ? `Last updated ${updated}` : "";
             mountTaskChecklist(taskId, t.checklists, modalSignal, typeof t.ticket_key === "string" ? t.ticket_key : undefined)
+            labelsApi.loadCalendar(t)
             const taskReactions = document.getElementById("td-task-reactions")
-            if (taskReactions) {
-              taskReactions.replaceChildren()
-              mountReactions(taskReactions, `/api/tasks/${encodeURIComponent(taskId)}/reactions`, modalSignal, taskId)
+            let pendingComment = commentTarget
+            const refreshDiscussion = (signal: AbortSignal) => {
+              if (taskReactions) {
+                taskReactions.replaceChildren()
+                mountReactions(taskReactions, `/api/tasks/${encodeURIComponent(taskId)}/reactions`, signal, taskId)
+              }
+              const read = async () => {
+                byId("td-comment-link-status")?.replaceChildren()
+                if (commentButton) commentButton.disabled = true
+                await loadComments({ id: taskId, ticket_key: currentTicketKey }, signal, pendingComment)
+                if (signal.aborted || !byId("td-retry-comments")?.hidden) return
+                pendingComment = null
+                if (commentButton && canEditCurrentTask(taskId, signal)) commentButton.disabled = false
+              }
+              byId("td-retry-comments")?.addEventListener("click", read, { signal })
+              void read()
             }
 
             // Load comments for the current task.
             byId("td-comments")?.replaceChildren()
             byId("td-comment-link-status")?.replaceChildren()
             commentError?.setAttribute("hidden", "")
-            if (commentButton) commentButton.disabled = false
+            if (commentInput) commentInput.readOnly = !currentTaskActions.has("edit")
             if (commentInput && commentInput.dataset.taskId !== taskId) {
               commentInput.value = ""
               commentInput.dataset.taskId = taskId
             }
-            commentsReady = loadComments({ id: taskId, ticket_key: currentTicketKey }, modalSignal, commentTarget)
+            postingComment = undefined
+            refreshDiscussion(modalSignal)
 
             // Load attachments (Phase 23)
             loadAttachments(taskId);
@@ -1639,6 +1773,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
             tdHeading?.classList.remove("invisible")
             tdActions?.removeAttribute("hidden")
             taskLoaded = true
+            watchTaskTitle(modalSignal)
             syncInspectorDockMode()
             tdLoaded?.classList.remove("hidden")
             if (!keepDescriptionDraft) {
@@ -1646,10 +1781,23 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
               if (!description) enterDescEdit(false)
             }
             resizeTitle()
+            let composerSignal: AbortSignal | undefined
             const finishLoadedTask = () => {
               const liveSignal = _modalAbortController?.signal
               if (!liveSignal || liveSignal.aborted || currentTaskId !== taskId || detailGeneration !== loadedGeneration) return
               _isPopulating = false
+              if (commentInput && composerSignal !== liveSignal) {
+                composerSignal = liveSignal
+                if (liveSignal !== modalSignal) {
+                  refreshDiscussion(liveSignal)
+                  if (postingComment && commentError && canEditCurrentTask(taskId, liveSignal)) {
+                    commentError.textContent = commentError.dataset.interrupted ?? ""
+                    commentError.hidden = false
+                  }
+                  postingComment = undefined
+                }
+                bindCommentEmoji(commentInput, liveSignal, () => canEditCurrentTask(taskId, liveSignal))
+              }
               if (descSaveBtn && !pendingDescriptionSave) descSaveBtn.disabled = false
               syncTaskActionControls()
               if (areaField) areaField.disabled = !areaFieldReady
@@ -1724,6 +1872,9 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
           checklistAbortController = controller
           parentSignal.addEventListener("abort", () => controller.abort(), { once: true })
           const storedShopping = cfApi.getStructuredField("items")
+          const canCreate = !document.querySelector('meta[name="meitheal-task-create"][content="false"]')
+          const childForm = byId("td-add-subtask")
+          if (childForm) childForm.hidden = !canCreate
           hasChecklistTextDraft = showTaskChecklist(
             taskId,
             rawChecklist,
@@ -1731,6 +1882,9 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
             send => saveTaskChecklist(taskId, send),
             ticketKey,
             {
+              canCreate,
+              canEdit: currentTaskActions.has("edit"),
+              canComplete: currentTaskActions.has("complete"),
               taskKind: currentTaskKind,
               shoppingItems: Array.isArray(storedShopping) ? storedShopping : undefined,
               onShoppingItemsChange: items => {
@@ -1751,7 +1905,17 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
         function saveTaskFields(patch: Record<string, unknown>, updatedAt?: number): Promise<boolean> {
           if (!currentTaskId || _isPopulating || boardWithheld || !currentTaskActions.has("edit")) return Promise.resolve(false)
           const generation = detailGeneration
-          return queueTaskWrite(currentTaskId, () => generation === detailGeneration ? saveTaskPatchNow(patch, updatedAt) : false)
+          return queueTaskWrite(currentTaskId, async () => {
+            if (generation !== detailGeneration) return false
+            const saved = await saveTaskPatchNow(patch, updatedAt)
+            if (generation === detailGeneration) {
+              for (const field of Object.keys(patch)) {
+                if (saved) failedTaskFields.delete(field)
+                else failedTaskFields.add(field)
+              }
+            }
+            return saved
+          })
         }
 
         let _tdSaveFeedbackTimer: number | null = null
@@ -1832,6 +1996,11 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
             if (result.ok) {
               if (generation === detailGeneration) {
                 currentTaskVersion = result.version
+                fixedSchedule = result.task.calendar_sync_state !== "synced" && !!effectiveTaskScheduledDate(result.task)
+                skipPanel.open = false
+                syncTaskActionControls()
+                displayPlan(result.task)
+                if ("due_date" in patch) void labelsApi.refreshReminder(taskId, _modalAbortController?.signal)
                 setTicketSaveFeedback("saved", primaryField)
               }
               if (Object.hasOwn(patch, "area_id")) {
@@ -1924,7 +2093,17 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
           }
         }
 
+        function syncEventDisclosure(kind: string) {
+          const schedule = document.querySelector<HTMLDetailsElement>("#td-event-schedule")
+          if (!schedule) return
+          schedule.open = kind === "calendar_event" || [...schedule.querySelectorAll("input")].some(
+            input => input.type !== "checkbox" && (input.value || input.validity.badInput),
+          )
+        }
+
+        descEditContainer?.addEventListener("focusin", () => descEditContainer.removeAttribute("data-compact"), { signal: __signal })
         function enterDescEdit(focus = true) {
+          descEditContainer?.toggleAttribute("data-compact", !focus && !tdDescription.value)
           _descOriginalValue = tdDescription?.value ?? "";
           descEditContainer?.classList.remove("hidden");
           descView?.classList.add("hidden");
@@ -2005,8 +2184,10 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
               return
             }
             if (next === savedTitle) return
-            if (await saveTaskField("title", next)) {
+            const generation = detailGeneration
+            if (await saveTaskField("title", next) && generation === detailGeneration) {
               inputEl.dataset.savedTitle = next
+              if (toolbarTitle?.textContent) toolbarTitle.textContent = next
             }
           }, { signal: __signal });
           tdTitleInput.addEventListener("input", resizeTitle, { signal: __signal })
@@ -2143,12 +2324,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
             const tt = (byId("td-task-type") as HTMLSelectElement | null)?.value || "task"
             const typeIconEl = byId("td-type-icon")
             if (typeIconEl) typeIconEl.replaceChildren(createTypeIconElement(tt, 16, nextKind))
-            const startVal = (byId("td-start-date") as HTMLInputElement | null)?.value ?? ""
-            const endVal = (byId("td-end-date") as HTMLInputElement | null)?.value ?? ""
-            byId("td-event-schedule")?.classList.toggle(
-              "hidden",
-              nextKind !== "calendar_event" && !startVal && !endVal,
-            )
+            syncEventDisclosure(nextKind)
             sections.dataset.taskKind = nextKind
             updateSectionOrder()
             void saveTaskField("task_kind", nextKind)
@@ -2274,38 +2450,30 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
           ?.addEventListener("change", (e) =>
             saveTaskField("color", (e.target as HTMLInputElement).value),
           { signal: __signal });
-        document
-          .getElementById("td-due-date")
-          ?.addEventListener("change", (e) =>
-            saveTaskField("due_date", (e.target as HTMLInputElement).value || null),
-          { signal: __signal });
+        dueInput.addEventListener("change", () => {
+          syncDueNote()
+          void saveTaskField("due_date", parseEventInputForSave(dueInput, dueInput.type === "date", floatingDue))
+        }, { signal: __signal })
         function saveEventWindow(): void {
-          const allDay = Boolean((byId("td-event-all-day") as HTMLInputElement | null)?.checked)
-          const startInput = byId("td-start-date") as HTMLInputElement | null
-          const endInput = byId("td-end-date") as HTMLInputElement | null
+          const allDay = allDayEl.checked
           const errEl = byId("td-event-date-error")
-          const startIso = parseEventInputForSave(startInput?.value ?? "", allDay)
-          const endIso = parseEventInputForSave(endInput?.value ?? "", allDay)
+          const startIso = parseEventInputForSave(startInput, allDay)
+          const endIso = parseEventInputForSave(endInput, allDay)
+          const zone = resolveTimezone(window.mSettings?.timezone)
           const invalid = Boolean(
-            startIso && endIso && (allDay ? endIso < startIso : new Date(endIso) <= new Date(startIso)),
+            startIso && endIso && (startIso.length === 10 || endIso.length === 10
+              ? validateScheduleWindow(startIso, endIso)
+              : calendarStartInstant(endIso, zone) <= calendarStartInstant(startIso, zone)),
           )
           errEl?.toggleAttribute("hidden", !invalid)
           if (invalid) return
           void saveTaskFields({ start_date: startIso, end_date: endIso })
         }
-        document
-          .getElementById("td-event-all-day")
-          ?.addEventListener("change", (e) => {
-            const allDay = (e.target as HTMLInputElement).checked
-            syncEventInputsType(allDay)
-            saveEventWindow()
-          }, { signal: __signal });
-        document
-          .getElementById("td-start-date")
-          ?.addEventListener("change", saveEventWindow, { signal: __signal });
-        document
-          .getElementById("td-end-date")
-          ?.addEventListener("change", saveEventWindow, { signal: __signal });
+        allDayEl.addEventListener("change", () => {
+          syncEventInputsType(allDayEl.checked)
+          saveEventWindow()
+        }, { signal: __signal })
+        for (const input of [startInput, endInput]) input.addEventListener("change", saveEventWindow, { signal: __signal })
         document
           .getElementById("td-event-location")
           ?.addEventListener("change", (e) => {
@@ -2322,14 +2490,132 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
           { signal: __signal });
 
         // ───── Labels + Subtasks (extracted) ─────
+        async function calendarTaskVersion(taskId: string): Promise<number | null> {
+          const signal = _modalAbortController?.signal
+          if (!signal || !canEditCurrentTask(taskId, signal)) return null
+          await flushPendingCustomFieldsSave?.()
+          const checklist = pendingChecklistSave(taskId)
+          if (checklist && !await checklist) return null
+          // A second field can queue a write while the first one is in flight.
+          while (!signal.aborted && taskSaveQueues.has(taskId)) await taskSaveQueues.get(taskId)
+          const location = cfApi.getStructuredField("location")
+          if (!canEditCurrentTask(taskId, signal) || taskSaveConflict || failedTaskFields.size ||
+              !byId("td-event-date-error")?.hidden || hasChecklistTextDraft?.() ||
+              byId("td-checklist-recover")?.hidden === false ||
+              byId<HTMLInputElement>("td-event-location")?.value.trim() !== (typeof location === "string" ? location.trim() : "")) return null
+          for (const input of [dueInput, startInput, endInput]) {
+            if (!input.validity.valid || input.nextElementSibling?.querySelector(".idp-text-input:invalid")) return null
+          }
+          if (!descEditContainer?.classList.contains("hidden")) {
+            descEditor?.flushToTextarea()
+            if (tdDescription.value !== _descOriginalValue) return null
+          }
+          return currentTaskVersion
+        }
+
         const labelsApi = initLabelsAndSubtasks({
+          calendarTaskVersion,
           saveTD: saveTaskField,
           getCurrentTaskId: () => currentTaskId,
           openTaskDetail,
           signal: __signal,
         })
         const addLabelChip = labelsApi.addLabelChip
-
+        const repeatPicker = enhanceRecurrenceSelect(repeat, {
+          getDialogSignal: () => _modalAbortController?.signal,
+          getAnchorDate: () => effectiveTaskScheduledDate({
+            task_kind: currentTaskKind,
+            due_date: parseEventInputForSave(dueInput, dueInput.type === "date", floatingDue),
+            start_date: parseEventInputForSave(startInput, allDayEl.checked),
+            end_date: parseEventInputForSave(endInput, allDayEl.checked),
+          }),
+          signal: __signal,
+        })
+        for (const field of [dueInput, startInput, endInput, allDayEl, byId("td-task-kind")]) {
+          field?.addEventListener("change", repeatPicker.refreshPresets, { signal: __signal })
+        }
+        // A preview reads the saved schedule only when it is opened. Use the
+        // ticket's write queue so changing dates cannot race a skip or Undo.
+        let skipVersion: number | null = null
+        let skipConsumed = false
+        async function previewRepeat(write: boolean) {
+          const id = currentTaskId
+          const context = currentTaskApiContext()
+          const signal = _modalAbortController?.signal
+          if (!id || !context || !signal || signal.aborted || skipPanel.hidden || boardWithheld) return
+          const live = () => !signal.aborted && currentTaskId === id && !boardWithheld &&
+            currentTaskActions.has("edit") && sameTaskApiContext(context, currentTaskApiContext())
+          const day = skipDate.value
+          const version = skipVersion
+          const action = skipDate.disabled ? "undo" : "skip"
+          const labels = skipPanel.dataset
+          skipButton.disabled = true
+          skipHint.textContent = labels.busy!
+          await queueTaskWrite(id, async () => {
+            if (!live()) return
+            try {
+              if (write && (version === null || version !== currentTaskVersion || taskSaveConflict)) throw new Error()
+              const response = await safeFetch("/api/tasks/" + encodeURIComponent(currentTicketKey || id) + "/repeat", {
+                signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]), redirect: "error",
+                headers: taskApiHeaders(context, { "Content-Type": "application/json" }),
+                ...(write ? { method: "POST", body: JSON.stringify({ action, day, version }) } : {}),
+              })
+              const state = await response.json()
+              if (!live()) return
+              if (!response.ok || !Number.isSafeInteger(state.version) ||
+                currentTaskVersion !== (write ? version : state.version)) throw new Error()
+              if (write) {
+                currentTaskVersion = state.version
+                if (action === "undo" && skipConsumed) document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", { detail: { id, action } }))
+                showToast((action === "undo" ? labels.restored : labels.skipped)!, "success")
+              }
+              skipConsumed = state.consumed === true
+              skipVersion = state.version
+              const choices: string[] = state.skipped ? [state.skipped] : state.dates
+              const format = new Intl.DateTimeFormat(document.documentElement.lang || "en-IE", {
+                timeZone: "UTC", weekday: "short", day: "numeric", month: "short", year: "numeric",
+              })
+              skipDate.replaceChildren(...choices.map(value => new Option(format.format(new Date(value)), value)))
+              skipDate.disabled = !!state.skipped
+              skipDate.hidden = !choices.length
+              skipButton.textContent = (state.skipped ? labels.undo : labels.skip)!
+              skipButton.hidden = !choices.length || (!!state.skipped && !state.canUndo)
+              skipButton.disabled = false
+              skipHint.textContent = (!choices.length ? labels.empty : state.skipped
+                ? (state.consumed && state.canUndo ? labels.consumed : labels.skipped)
+                : state.finite ? labels.finite : labels.hint)!
+            } catch {
+              if (!live()) return
+              skipButton.hidden = skipDate.hidden = true
+              skipHint.textContent = labels.error!
+            }
+          })
+        }
+        skipPanel.addEventListener("toggle", () => {
+          if (skipPanel.open) void previewRepeat(false)
+        }, { signal: __signal })
+        skipButton.addEventListener("click", () => void previewRepeat(true), { signal: __signal })
+        async function saveRepeat(event: Event) {
+          const field = event.target === repeat ? "recurrence_rule" : "recurrence_anchor"
+          const input = field === "recurrence_rule" ? repeat : repeatAnchor
+          if (input.disabled) return
+          const generation = detailGeneration
+          const next = input.value
+          savingRepeat = generation
+          syncTaskActionControls()
+          const saved = await saveTaskField(field, next || null)
+          if (generation !== detailGeneration) return
+          if (field === "recurrence_rule") {
+            if (saved) savedRule = next
+            else repeatPicker.syncValue(savedRule)
+          } else if (saved) savedAnchor = next
+          else repeatAnchor.value = savedAnchor
+          if (!saved && !taskSaveConflict) failedTaskFields.delete(field)
+          savingRepeat = -1
+          syncTaskActionControls()
+        }
+        repeat.addEventListener("change", saveRepeat, { signal: __signal })
+        repeatAnchor.addEventListener("change", saveRepeat, { signal: __signal })
 
         // ───── Custom Fields (extracted) ─────
         const cfApi = initCustomFields({
@@ -2620,16 +2906,20 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
             }
           }, { signal: __signal });
 
+        function canEditCurrentTask(taskId: string, signal: AbortSignal) {
+          return !signal.aborted && taskLoaded && !boardWithheld && currentTaskId === taskId && currentTaskActions.has("edit")
+        }
+
         let commentAttempt: { taskId: string, draft: string, key: string } | undefined
         commentButton?.addEventListener("click", async () => {
           const taskId = currentTaskId
           const ticketKey = currentTicketKey
           const signal = _modalAbortController?.signal
-          const initialComments = commentsReady
           const draft = commentInput?.value
-          if (!taskId || !signal || !commentInput || !draft?.trim()) return
+          if (!taskId || !signal || !canEditCurrentTask(taskId, signal) || !commentInput || !draft?.trim()) return
 
           closeTaskReferences()
+          postingComment = signal
           commentButton.disabled = true
           commentError?.setAttribute("hidden", "")
           let participantDenied = false
@@ -2662,7 +2952,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
             if (commentInput.value === draft) commentInput.value = ""
             commentAttempt = undefined
             const { id } = receipt
-            await initialComments
+            postingComment = undefined
             if (!signal.aborted) await loadComments({ id: taskId, ticket_key: ticketKey }, signal, null, id)
           } catch {
             if (!signal.aborted && commentError) {
@@ -2673,14 +2963,22 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
               if ((participantDenied || mentionFailure) && [document.body, commentButton].includes(document.activeElement as HTMLElement)) commentInput.focus()
             }
           } finally {
-            if (!signal.aborted) commentButton.disabled = false
+            if (!signal.aborted) {
+              postingComment = undefined
+              commentButton.disabled = !byId("td-retry-comments")?.hidden
+            }
           }
         }, { signal: __signal })
 
         byId("td-copy-link")?.addEventListener("click", async () => {
           if (!currentTaskId) return
           const taskId = currentTaskId
-          const link = buildTaskPermalink(currentTicketKey ?? taskId)
+          const link = await shareWorkLink(taskDetailPath(currentTicketKey ?? taskId), __signal)
+          if (__signal.aborted || currentTaskId !== taskId) return
+          if (!link) {
+            showToast("Open Meitheal in Home Assistant and try copying the link again.", "error")
+            return
+          }
           const copied = await copyToClipboard(link)
           if (__signal.aborted || currentTaskId !== taskId) return
           if (copied) {
@@ -2736,7 +3034,22 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
         window.addEventListener("popstate", discardSearchDetail, { capture: true, signal: __signal })
         window.addEventListener("hashchange", discardSearchDetail, { capture: true, signal: __signal })
         window.addEventListener("pagehide", discardSearchDetail, { signal: __signal })
-        window.addEventListener("popstate", () => checkTaskLocation(true), { signal: __signal })
+        window.addEventListener("popstate", () => {
+          const returning = ticketClose || tdOverlay.classList.contains("active")
+          checkTaskLocation(true)
+          const origin = document.activeElement
+          if (!returning || !location.hash || !(origin instanceof HTMLElement) || !origin.closest("#dashboard-shell")) return
+
+          // The browser can clear the restored row focus when it scrolls to the fragment.
+          const generation = detailGeneration
+          const href = location.href
+          requestAnimationFrame(() => {
+            if (__signal.aborted || boardRevoked || boardWithheld || generation !== detailGeneration ||
+                location.href !== href || document.activeElement !== document.body || tdOverlay.classList.contains("active")) return
+            const target = origin.hasAttribute("data-dashboard-task") ? dashboardTaskFocus(origin) : origin
+            target?.focus({ preventScroll: true })
+          })
+        }, { signal: __signal })
         window.addEventListener("meitheal:ticket-history", () => checkTaskLocation(true), { signal: __signal })
         window.addEventListener("hashchange", () => checkTaskLocation(true), { signal: __signal })
         checkTaskLocation()
@@ -2772,7 +3085,7 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
             const id = link.dataset.taskDetailLink
             if (!id) return
             event.preventDefault()
-            void openTaskDetail(id, new URL(link.href).searchParams.get("comment"))
+            void openTaskDetail(id, new URL(link.href).searchParams.get("comment"), undefined, true, link)
             return
           }
           if (event instanceof KeyboardEvent && event.key !== "Enter" && event.key !== " ") return
