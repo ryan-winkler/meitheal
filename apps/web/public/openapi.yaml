@@ -2613,8 +2613,8 @@ paths:
       description: Same-origin browser requests only. The session accepts browser, 1, 7, 30, 90, 365 or unlimited. Use the
         active browser proof for signed-in requests. A configured provider verifies enrolment, session changes and
         account administration by default. Local passwords are available without a provider or by explicit host choice.
-        Linking an existing password requires proof of both identities. Board membership is separate. Never use
-        automation credentials.
+        Linking or removing a sign-in method requires proof of both identities. A paired Home Assistant installation can
+        verify the person for a linked profile. Board membership is separate. Never use automation credentials.
       responses:
         "200":
           description: Action accepted

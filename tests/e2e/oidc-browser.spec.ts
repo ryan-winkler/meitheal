@@ -7,6 +7,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, test } from "@playwright/test"
 import { execFileSync, spawn, type ChildProcess } from "../helpers/isolated-process"
+import { pairedHome } from "../helpers/paired-home"
 import { standaloneHousehold, web } from "../helpers/standalone-household"
 
 async function listen(server: Server, host: string) {
@@ -102,12 +103,13 @@ test(external ? "provider-only setup, session changes and administration require
   })
   // Separate cookie hosts even though both listeners are loopback-only.
   const issuer = await listen(provider, "127.0.0.1")
+  const home = await pairedHome(tls, origin)
   const context = await browser.newContext({ ignoreHTTPSErrors: true })
   let app: ChildProcess | undefined
   let directory: string | undefined
   try {
     const local = await standaloneHousehold({
-      MEITHEAL_ORIGIN: origin, MEITHEAL_OIDC_ISSUER: issuer, MEITHEAL_OIDC_CLIENT_ID: client,
+      ...home.env, MEITHEAL_ORIGIN: origin, MEITHEAL_OIDC_ISSUER: issuer, MEITHEAL_OIDC_CLIENT_ID: client,
       MEITHEAL_OIDC_CLIENT_SECRET: secret, NODE_EXTRA_CA_CERTS: cert, ...(external ? {} : { MEITHEAL_OIDC_ONLY: "false" }),
     })
     directory = local.folder
@@ -151,9 +153,39 @@ test(external ? "provider-only setup, session changes and administration require
       await invite.locator("[name=handle]").fill("sam")
       await invite.locator("button").click()
       await expect(page.getByRole("heading", { name: "Invite @sam?" })).toBeVisible()
+      await page.getByText("Provider account identifier").click()
+      await expect(page.getByText("local-subject", { exact: true })).toBeVisible()
       await page.getByRole("button", { name: "Confirm change" }).click()
       await expect(page.getByRole("status")).toContainText("Share this code")
       expect(prompts).toEqual(["login", "login", "login", "login"])
+      await page.goto(origin + "/settings#sign-in")
+      await page.locator("[data-session-form=link-ha] button").click()
+      await expect(page).toHaveURL(origin + "/auth/oidc/confirm")
+      await expect(page.getByText("@alex-home", { exact: true })).toBeVisible()
+      await page.getByRole("button", { name: "Confirm link" }).click()
+      await expect(page).toHaveURL(origin + "/sign-in")
+      await page.locator("[name=handle]").fill("@sam")
+      await page.locator("button[value=ha]").click()
+      await expect(page).toHaveURL(origin + "/sign-in?provider=failed")
+      expect((await page.request.get(origin + "/api/boards")).status()).toBe(401)
+      for (const failure of ["disconnect", "old", "signature", "cleanup", ""]) {
+        await page.locator("[name=handle]").fill("@Alex")
+        home.state.failure = failure
+        const returned = page.waitForResponse(res => res.url().startsWith(origin + "/auth/ha/callback?"))
+        await page.locator("button[value=ha]").click()
+        await returned
+        await expect(page).toHaveURL(origin + (failure ? "/sign-in?provider=failed" : "/boards"))
+        expect((await page.request.get(origin + "/api/boards")).status()).toBe(failure ? 401 : 200)
+      }
+      expect(home.pending.size).toBe(0)
+      expect(home.state.revoked).toBe(7)
+      await page.goto(origin + "/settings#sign-in")
+      await page.locator("[data-session-form=unlink-ha] button").click()
+      await expect(page).toHaveURL(origin + "/auth/oidc/confirm")
+      await page.getByRole("button", { name: "Confirm unlink" }).click()
+      await expect(page).toHaveURL(origin + "/sign-in")
+      await page.locator("button[value=ha]").click()
+      await expect(page).toHaveURL(origin + "/sign-in?provider=failed")
       return
     }
     await setup.locator("[name=password]").fill(local.password)
@@ -194,8 +226,18 @@ test(external ? "provider-only setup, session changes and administration require
       wrongClaim = claim
       await login(claim ? undefined : "sam")
       await expect(page).toHaveURL(origin + "/sign-in?provider=failed")
+      if (!claim) {
+        await page.goBack()
+        await expect(page.locator("input[name=automatic]")).toBeVisible()
+        await expect(page.locator("input[name=automatic]")).not.toBeChecked()
+      }
       expect((await page.request.get(origin + "/api/boards")).status()).toBe(401)
     }
+    await page.goto(origin + "/sign-in")
+    await page.locator("[name=handle]").fill("sam")
+    await page.getByRole("button", { name: "Continue with OpenID Connect" }).click()
+    await expect(page).toHaveURL(origin + "/sign-in?provider=failed")
+    expect((await page.request.get(origin + "/api/boards")).status()).toBe(401)
     await login("alex")
     await expect(page).toHaveURL(origin + "/boards")
     const session = (await context.cookies()).find(c => c.name === "__Host-meitheal")
@@ -214,10 +256,11 @@ test(external ? "provider-only setup, session changes and administration require
     await login()
     expect((await page.request.get(origin + "/api/boards")).status()).toBe(401)
     await expect(page).toHaveURL(origin + "/sign-in?provider=failed")
-    expect(exchanges).toBe(10)
-    expect(prompts).toEqual(["login", "login", "", "", "", "", "none", "none", "login", ""])
+    expect(exchanges).toBe(11)
+    expect(prompts).toEqual(["login", "login", "login", "login", "login", "login", "none", "login", "none", "login", "login"])
   } finally {
     await context.close()
+    home.close()
     proxy.close()
     provider.close()
     proxy.closeAllConnections()

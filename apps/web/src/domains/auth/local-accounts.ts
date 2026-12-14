@@ -7,7 +7,7 @@ import {
 import { adoptOperatorReactions, canDisableBoardOwner, enrollOperatorBoards } from "../../../scripts/local-board-enrollment.mjs"
 import { commentOwnerKey } from "../../lib/comment-owner"
 import { attachIdentity, type LocalIdentity } from "./local-identities"
-import { isLocalSessionActive } from "./browser-sessions"
+import { isLocalSessionActive, providerOnly } from "./browser-sessions"
 
 export { LocalAccountError }
 export type LocalAccount = { id: string, handle: string, displayName: string, isAdmin: boolean }
@@ -74,13 +74,33 @@ async function checkAdmin(tx: Transaction, id: string, sessionId: string) {
   if (!admin.rows.length || !await isLocalSessionActive(tx, { id, sessionId })) throw new LocalAccountError("forbidden")
 }
 
+// Only the host can add a first password or override a host recovery. A reset
+// can replace a pending admin code if the independent method remains clear.
+const adminResetAllowed = `CASE
+  WHEN ? = 1 THEN EXISTS (
+    SELECT 1 FROM local_identities i JOIN local_identity_provider p ON i.issuer = p.issuer
+    WHERE i.account_id = a.id
+  ) AND (a.password_hash IS NOT NULL OR EXISTS (
+    SELECT 1 FROM local_codes c WHERE c.handle = a.handle AND c.purpose = 'reset'
+  ))
+  WHEN a.password_hash IS NOT NULL THEN a.password_hash != 'oidc-only'
+  ELSE EXISTS (SELECT 1 FROM local_codes c WHERE c.handle = a.handle AND c.purpose = 'reset' AND
+    NOT EXISTS (SELECT 1 FROM local_identities i WHERE i.account_id = a.id AND i.issuer LIKE 'https://%'))
+  END`
+
 export async function listLocalAccounts(db: Client, adminId: string, sessionId: string) {
   const tx = await db.transaction("read")
   try {
     await checkAdmin(tx, adminId, sessionId)
-    const { rows } = await tx.execute(`SELECT id, handle, display_name, is_admin, disabled_at, assignee_id
-      FROM local_accounts LEFT JOIN local_assignees ON account_id = id ORDER BY handle`)
+    const external = Number(providerOnly())
+    const { rows } = await tx.execute({
+      sql: `SELECT a.id, handle, display_name, is_admin, disabled_at, assignee_id,
+        a.password_hash LIKE 'scrypt-v1:%' AS has_password, ${adminResetAllowed} AS can_reset
+        FROM local_accounts a LEFT JOIN local_assignees ON account_id = a.id ORDER BY handle`,
+      args: [external],
+    })
     return rows.map(row => ({ ...account(row), disabled: row.disabled_at !== null,
+      hasPassword: row.has_password === 1, canReset: row.can_reset === 1,
       assigneeId: typeof row.assignee_id === "string" ? row.assignee_id : "" }))
   } finally { tx.close() }
 }
@@ -98,12 +118,15 @@ export async function issueLocalInvite(db: Client, adminId: string, handle: stri
 export async function issueLocalReset(db: Client, adminId: string, targetId: string, sessionId: string) {
   return accountWrite(db, async tx => {
     await checkAdmin(tx, adminId, sessionId)
+    const external = Number(providerOnly())
     const { rows: [target] } = await tx.execute({
-      sql: "SELECT handle, is_admin FROM local_accounts WHERE id = ? AND disabled_at IS NULL",
-      args: [targetId],
+      sql: `SELECT a.handle, a.is_admin, ${adminResetAllowed} AS can_reset FROM local_accounts a
+        WHERE a.id = ? AND a.disabled_at IS NULL`,
+      args: [external, targetId],
     })
     if (!target) throw new LocalAccountError("unavailable")
     if (target.is_admin) throw new LocalAccountError("last_admin")
+    if (!target.can_reset) throw new LocalAccountError("host_recovery")
     return startRecovery(tx, targetId, String(target.handle), adminId)
   })
 }
@@ -113,14 +136,18 @@ export async function checkEnrollmentCode(db: Client, code: string, handle: stri
   if (typeof code !== "string" || !/^[\w-]{32}$/.test(code)) throw new LocalAccountError("invalid_code")
   const args = [codeDigest(code), name]
   const found = await db.execute({
-    sql: "SELECT 1 FROM local_codes WHERE code_hash = ? AND handle = ? AND expires_at > ?",
+    sql: `SELECT c.purpose, a.display_name FROM local_codes c
+      LEFT JOIN local_accounts a ON c.handle = a.handle
+      WHERE c.code_hash = ? AND c.handle = ? AND c.expires_at > ?`,
     args: [...args, Date.now()],
   })
   if (!found.rows.length) throw new LocalAccountError("invalid_code")
-  return { digest: args[0]!, handle: name }
+  const row = found.rows[0]!
+  const recovery = row.purpose === "reset" || row.purpose === "recover"
+  return { digest: args[0]!, handle: name, recovery, originalName: recovery ? String(row.display_name) : "" }
 }
 
-export type Enrollment = { digest: string, handle: string, displayName: string }
+export type Enrollment = { digest: string, handle: string, displayName: string, recovery?: boolean }
 
 export async function redeemLocalCode(db: Client, code: string, handle: string, displayName: string, password: string) {
   const grant = await checkEnrollmentCode(db, code, handle)
@@ -140,6 +167,10 @@ async function redeem(db: Client, { digest, handle: name, displayName }: Enrollm
       args: [digest, name, Date.now()],
     })
     if (!grant) throw new LocalAccountError("invalid_code")
+    if (!identity) {
+      const current = await tx.execute("SELECT 1 FROM local_identity_provider WHERE client_id GLOB 'oidc-only:*'")
+      if (current.rows.length || providerOnly()) throw new LocalAccountError("invalid_code")
+    }
     if (grant.purpose === "setup" || grant.purpose === "invite") {
       const label = typeof displayName === "string" ? displayName.trim() : ""
       if (!label || label.length > 64 || /[\p{Cc}\p{Bidi_Control}]/u.test(label)) throw new LocalAccountError("invalid_display_name")
