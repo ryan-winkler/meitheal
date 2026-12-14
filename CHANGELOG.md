@@ -50,6 +50,7 @@ Plan a week by person, reserve time for a task and review calendar changes befor
 
 ### Security
 
+- Home Assistant integration tests now use the patched meteorjson library and reject environments with the vulnerable orjson package installed. Local App builds pin the default Home Assistant base image by digest. Update Home Assistant Core separately to receive its security fixes.
 - Search, calendar access and Board management respect the current person’s permissions. Sign-in changes invalidate stale sessions and setup codes. Standalone recovery snapshots lock account credentials. Verified Home Assistant App access remains automatic.
 - Offline changes stay with the original account, Board and task. Unrecognized commands and unexpected destinations stay in the outbox for review. The Home Assistant launcher stays locked when it cannot verify its installation.
 

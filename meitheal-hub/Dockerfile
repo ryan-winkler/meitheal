@@ -1,7 +1,7 @@
 # ── Global build args ──
 # BUILD_FROM is passed by HA Supervisor/build.json. Keep a valid local default so
 # Docker tooling and GitHub annotations do not treat the runtime FROM as empty.
-ARG BUILD_FROM=ghcr.io/home-assistant/amd64-base:3.23
+ARG BUILD_FROM=ghcr.io/home-assistant/amd64-base:3.23@sha256:ae611a165ab25de2a12a35434349c08f2e8c2337277f6c3ced21e60410309fc1
 
 # ── Stage 1: Build ──
 # Pinned to $BUILDPLATFORM (host arch) to avoid QEMU crashes on aarch64 cross-builds.

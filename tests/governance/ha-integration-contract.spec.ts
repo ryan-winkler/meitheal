@@ -261,18 +261,19 @@ test("both Core CI profiles build this checkout before required App/native proto
   expect(coreRun).toContain(
     "uv pip install --require-hashes --no-deps -r \"$TEST_REQUIREMENTS\"",
   )
-  const idx202611 = coreRun.indexOf("\"$HA_CORE_VERSION\" = \"2026.11.3\"")
-  const idxCheck11 = coreRun.indexOf("uv pip check -q", idx202611)
-  const idx202610 = coreRun.indexOf("\"$HA_CORE_VERSION\" = \"2026.10.4\"", idxCheck11)
-  const idxCheck10 = coreRun.indexOf("uv pip check -q", idx202610)
-  const idxElse = coreRun.indexOf("\nelse\n", idxCheck10)
-  const idxCheckElse = coreRun.indexOf("uv pip check -q", idxElse)
-  expect(idx202611).toBeGreaterThan(-1)
-  expect(idxCheck11).toBeGreaterThan(idx202611)
-  expect(idx202610).toBeGreaterThan(idxCheck11)
-  expect(idxCheck10).toBeGreaterThan(idx202610)
-  expect(idxElse).toBeGreaterThan(idxCheck10)
-  expect(idxCheckElse).toBeGreaterThan(idxElse)
+  const verification = coreRun.indexOf("python check_test_environment.py")
+  expect(verification).toBeGreaterThan(coreRun.indexOf("uv pip install"))
+  expect(verification).toBeLessThan(coreRun.indexOf("python -m pytest"))
+})
+
+test("both Core locks replace the vulnerable JSON distribution with the patched implementation", () => {
+  for (const name of ["requirements-test-2026.10.txt", "requirements-test.txt"]) {
+    const lock = fs.readFileSync(path.join(repoRoot, "integrations/home-assistant", name), "utf8")
+    expect(lock).toContain("--no-emit-package orjson")
+    expect(lock).not.toMatch(/^orjson\b/im)
+    expect(lock).toMatch(/^meteorjson==/m)
+    expect(lock).toMatch(/^meteorjson-orjson==/m)
+  }
 })
 
 /** Extract PEP 440 version tokens for `pillow==...` pins with major version >= 13 using linear checks. */
