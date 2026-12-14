@@ -8,7 +8,7 @@ Meitheal keeps its data in `/data/meitheal.db` on your own hardware. Home Assist
 
 ## Updating to 0.0.6
 
-Let pending offline edits sync. In Home Assistant, open **Settings → Apps → Meitheal → Update**. Keep the existing App installed. Open it again after the update and check **Settings → App & Companion → Changelog**.
+Let pending offline edits sync. If upgrading from 0.0.2, [stop Meitheal and verify a manual backup and recovery material](https://github.com/ryan-winkler/meitheal/blob/v0.0.6/docs/kcs/home-assistant-backup-and-restore.md#checkpoint-a-legacy-installation-before-upgrading) before updating. In Home Assistant, open **Settings → Apps → Meitheal → Update**. Keep the existing App installed. Open it again after the update and check **Settings → App & Companion → Changelog**.
 
 **Already using CalDAV?** Open **Settings → Connected Services → Calendar Sync** on each Board. Choose collections and an import frequency, then select **Import selected calendars**. Older profiles pause imports until you save this choice. For **Manual only**, use **Sync now** beside the saved source.
 

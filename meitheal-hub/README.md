@@ -8,7 +8,7 @@ Plan a shared week, keep track of household tasks and check off routines in your
 
 Open **Tasks → Calendar → Household** to see the week by person. Add a second person to a school run, check for clashes and print the week. **Today → Right now** shows what comes next. A separate discreet display hides personal details on shared screens.
 
-**Existing CalDAV users** should choose collections for each Board in **Settings → Connected Services → Calendar Sync**. Pick a frequency and select **Import selected calendars** to resume imports. Open the App through Home Assistant as usual.
+**Existing CalDAV users** should choose collections for each Board in **Settings → Connected Services → Calendar Sync**. Pick a frequency and select **Import selected calendars**. For **Manual only**, use **Sync now** beside the saved source. Open the App through Home Assistant as usual.
 
 [What changed](https://github.com/ryan-winkler/meitheal-ha-addon/blob/main/meitheal-hub/CHANGELOG.md) · [Setup and upgrade guide](https://github.com/ryan-winkler/meitheal-ha-addon/blob/main/meitheal-hub/DOCS.md)
 

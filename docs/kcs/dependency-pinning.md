@@ -35,11 +35,15 @@ The Dockerfile pins the local amd64 fallback by digest. Refresh that digest with
   Create an isolated virtual environment and install either lockfile (`requirements-test.txt` or `requirements-test-2026.10.txt`) with Rust-based `uv` (installed in CI via SHA-pinned `astral-sh/setup-uv` `0.13.6`):
 
   ```sh
-  uv venv --python 3.14 .venv
-  VIRTUAL_ENV="$PWD/.venv" uv pip install --require-hashes --no-deps -r <file>
+  # Use 2026.10 and requirements-test-2026.10.txt for the older profile.
+  profile=2026.11
+  lock=requirements-test.txt
+  export VIRTUAL_ENV="$PWD/.venv-$profile"
+  uv venv --python 3.14 "$VIRTUAL_ENV"
+  uv pip install --require-hashes --no-deps -r "$lock"
   status=0
-  report=$(VIRTUAL_ENV="$PWD/.venv" uv pip check -q 2>&1) || status=$?
-  .venv/bin/python check_test_environment.py "$status" "$report"
+  report=$(uv pip check -q 2>&1) || status=$?
+  "$VIRTUAL_ENV/bin/python" check_test_environment.py "$status" "$report"
   ```
 
   Use a fresh environment and keep `--no-deps`. Both older Core versions declare vulnerable `orjson`. The test locks omit that distribution and use the [patched implementation adopted by Home Assistant](https://github.com/home-assistant/core/pull/197772). The compatibility package makes `import orjson` resolve to `meteorjson`. This substitution applies only to the test environments. Installed integrations use the libraries supplied by their Home Assistant host.
