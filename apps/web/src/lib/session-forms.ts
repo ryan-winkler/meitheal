@@ -1,6 +1,8 @@
 import { signInPath } from "./sign-in-path"
 
 export function bindSessionForms(signal: AbortSignal) {
+  const automatic = document.querySelector<HTMLInputElement>("input[name=automatic]")
+  if (automatic) window.addEventListener("pageshow", () => { automatic.checked = false }, { signal })
   const hint = document.getElementById("duration-hint")
   const select = document.querySelector<HTMLSelectElement>("select[name=duration]")
   if (hint && select) {
@@ -22,7 +24,8 @@ export function bindSessionForms(signal: AbortSignal) {
       if (form.getAttribute("aria-busy") === "true") return
       form.setAttribute("aria-busy", "true")
       const fields = Object.fromEntries(new FormData(form))
-      if (action === "oidc" || action === "provider-duration") delete fields.password
+      if (automatic) automatic.checked = false
+      if (action === "ha" || action === "oidc" || action === "provider-duration") delete fields.password
       if (button) button.disabled = true
       message.textContent = "Please wait…"
       try {

@@ -10,6 +10,7 @@ import {
 } from "../board-scope"
 import type { Client, Transaction } from "@libsql/client"
 import { acquireWriteTransaction } from "../../../../scripts/database-client.mjs"
+import { eligibleLocalBoardAccounts } from "../../../../scripts/local-board-enrollment.mjs"
 import { getBoardGrantPath } from "../../../../scripts/board-grant-journal.mjs"
 import {
   boardGrantStillCurrent,
@@ -444,11 +445,7 @@ export class NamedBoardRepository {
         if (!owner) return { unchanged: "unavailable" as const }
         const local = ownerId.kind === "local_operator" && principalProof(ownerId)?.checkSession
         const kind = local ? "local_operator" : "ha_user"
-        // Re-read local membership inside this writer. A concurrent disable
-        // must never leave a Board with only inactive owners.
-        const eligible = local
-          ? (await tx.execute("SELECT id FROM local_accounts WHERE disabled_at IS NULL")).rows.map(row => String(row.id))
-          : activeUsers
+        const eligible = local ? await eligibleLocalBoardAccounts(tx) : activeUsers
         if (next && !eligible.includes(memberId)) return { unchanged: "unavailable" as const }
         const {
           rows: [previous]

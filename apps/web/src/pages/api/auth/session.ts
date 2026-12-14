@@ -1,7 +1,7 @@
 import type { APIRoute } from "astro"
 import {
-  type AdminCommand, type BrowserAccount, providerOnly, listLocalAccounts,
-  checkEnrollmentCode, confirmEnrollment, takeAdminCommand, takeDestination, beginOpenId, clearPendingIdentity, confirmOpenId, browserCookie, changeLocalPassword, endBrowserSessions, isLocalSessionActive, issueBrowserSession,
+  type AdminCommand, type BrowserAccount, pairedHomeAssistant, providerOnly, listLocalAccounts,
+  checkEnrollmentCode, confirmEnrollment, takeAdminCommand, takeDestination, beginHomeAssistant, beginOpenId, clearPendingIdentity, confirmOpenId, browserCookie, changeLocalPassword, endBrowserSessions, isLocalSessionActive, issueBrowserSession,
   issueLocalInvite, issueLocalReset, LocalAccountError, redeemLocalCode,
   setLocalAccountDisabled, setLocalAssignee, validDuration, verifyLocalPassword,
 } from "@domains/auth"
@@ -17,6 +17,7 @@ const messages = new Map(Object.entries({
   invalid_password: "Use a password of 15 to 256 characters.",
   invalid_code: "Check your handle and code, or request a new code.",
   invalid_credentials: invalidCredentials,
+  host_recovery: "Ask the host to recover this account.",
   handle_taken: "That handle is already in use.",
   last_admin: "Keep one administrator available.",
   assignee_changed: "Refresh the page and select an available person.",
@@ -100,22 +101,33 @@ export const POST: APIRoute = async ({ request, locals }) => {
   if (external && ["login", "duration", "password", "link", "unlink", "confirm-link", "confirm-unlink"].includes(action)) {
     return browserProblem(403, "Use your sign-in provider.")
   }
-  if (account && (action === "confirm-link" || action === "confirm-unlink" || action === "cancel-link")) {
+  const expected = handle.trim().toLowerCase().replace(/^@/, "")
+  if (!account && (action === "ha" || action === "oidc") && handle.trim() && !expected) {
+    return browserProblem(400, messages.get("invalid_handle")!)
+  }
+  if (!account && action === "ha" && validDuration(duration)) {
+    return await beginHomeAssistant({ action, duration, expected }) ?? unavailable()
+  }
+  if (account && (action === "confirm-link-ha" || action === "confirm-unlink-ha" || action === "confirm-link" || action === "confirm-unlink" || action === "cancel-link")) {
     if (!await confirmOpenId(db, request, account, action, input.confirmation).catch(() => false)) return browserProblem(409, "This confirmation expired or is unavailable. Restart from Settings.")
     return action === "cancel-link" ? clearPendingIdentity(request, Response.json({ cancelled: true })) : end()
   }
   if (!account && action === "oidc" && validDuration(duration)) {
-    const expected = input.automatic === "on" ? handle.trim().toLowerCase().replace(/^@/, "") : ""
     if (input.automatic === "on" && !expected) return browserProblem(400, "Enter your handle for automatic sign-in.")
-    return await beginOpenId(db, { action, duration, ...(expected ? { expected } : {}) }).catch(() => null) ??
-      (external ? unavailable() : browserProblem(503, "Provider unavailable. Use your Meitheal password."))
+    return await beginOpenId(db, { action, duration, automatic: input.automatic === "on", expected }).catch(() => null) ??
+      browserProblem(503, [
+        "Provider unavailable.",
+        !external && "Use your existing Meitheal password.",
+        pairedHomeAssistant() && "You can use a linked Home Assistant login.",
+        "If you cannot sign in, ask your host for recovery.",
+      ].filter(Boolean).join(" "))
   }
   if (!account && action !== "login" && action !== "redeem") return browserProblem(401, "Sign in again.")
   if (account && (action === "login" || action === "redeem")) return browserProblem(409, "Sign out before switching accounts.")
   if ((!account || action === "duration") && !validDuration(duration)) return browserProblem(400, "Choose a session length.")
   const now = Date.now()
   for (const [key, bucket] of failures) if (bucket.until <= now) failures.delete(key)
-  const key = account?.id ?? handle.trim().toLowerCase().replace(/^@/, "").slice(0, 32)
+  const key = account?.id ?? expected.slice(0, 32)
   const bucket = failures.get(key) ?? { count: 0, until: now + 60_000 }
   if (bucket.count >= 6 || failures.size >= 1000) return browserProblem(429, "Wait a minute before trying again.")
   bucket.count++
@@ -123,11 +135,17 @@ export const POST: APIRoute = async ({ request, locals }) => {
   try {
     if (external && !account && action === "redeem" && validDuration(duration)) {
       const grant = await checkEnrollmentCode(db, input.code ?? "", handle)
-      return await beginOpenId(db, { action: "enroll", duration, grant: { ...grant, displayName: input.displayName ?? "" } })
+      const displayName = grant.recovery ? grant.originalName : input.displayName?.trim()
+      if (!displayName) return browserProblem(400, "Enter a display name for your new account.")
+      return await beginOpenId(db, { action: "enroll", duration, grant: { ...grant, displayName } })
         .catch(() => null) ?? unavailable()
     }
     const admin = account?.isAdmin && (action === "invite" || action === "reset" || action === "enable" ||
       action === "disable" || action === "assignee")
+    if (external && account && (action === "link-ha" || action === "unlink-ha")) {
+      return await beginOpenId(db, { action: "verify-ha", operation: action, sessionId: account.sessionId })
+        .catch(() => null) ?? unavailable()
+    }
     if (external && account) {
       if (!account.isAdmin) return browserProblem(403, "Administrator access required.")
       if (action === "confirm-manage") {
@@ -158,6 +176,9 @@ export const POST: APIRoute = async ({ request, locals }) => {
       const secret = await issueBrowserSession(db, person, duration, account?.sessionId)
       if (!secret) return browserProblem(401, "Sign in again.")
       return clearPendingIdentity(request, Response.json({ ok: true, destination: takeDestination(request) }, { headers: { "set-cookie": browserCookie(secure, secret, duration) } }))
+    }
+    if (account && (action === "link-ha" || action === "unlink-ha")) {
+      return await beginHomeAssistant({ action, person, sessionId: account.sessionId }) ?? unavailable()
     }
     if (account && (action === "link" || action === "unlink")) {
       return await beginOpenId(db, { action, person, sessionId: account.sessionId }).catch(() => null) ??

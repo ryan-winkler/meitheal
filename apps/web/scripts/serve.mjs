@@ -5,6 +5,7 @@ import { mkdir } from "node:fs/promises"
 import http from "node:http"
 import path from "node:path"
 import { finalizeStartupBoardGrant } from "./board-grant-journal.mjs"
+import { reconcileHostSignIn } from "./sign-in-policy.mjs"
 import { boardRouteSelection } from "./board-route-selection.mjs"
 import { isMemoryDatabase, openDatabaseForStartup, withStartupWriteTransaction } from "./database-client.mjs"
 import { checkInstallation, launchAuthority, protectsIdentityHeaders, SUPERVISOR_ADDRESS } from "./installation.mjs"
@@ -104,6 +105,7 @@ async function prepareDatabase() {
         await checkInstallation(tx, launch)
         const result = await applyStartupBoardSchema(client, tx)
         if (!result.pending.length) await checkInstallation(tx, launch, { enroll: true })
+        if (!result.pending.length && launch?.mode === "standalone") await reconcileHostSignIn(tx)
         initialRevision = result.revision
       })
       await finalizeStartupBoardGrant(client, initialRevision)

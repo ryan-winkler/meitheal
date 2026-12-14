@@ -14,6 +14,7 @@ import {
 import {
   findLocalIdentity, linkLocalIdentity, listLocalIdentities, pinLocalProvider, unlinkLocalIdentity,
 } from "../../apps/web/src/domains/auth/local-identities"
+import { pairedHomeAssistant } from "../../apps/web/src/domains/auth/home-assistant-proof"
 import { issueBrowserSession, readBrowserSession } from "../../apps/web/src/domains/auth/browser-sessions"
 import { execFile } from "../helpers/isolated-process"
 
@@ -268,6 +269,9 @@ test("host retirement reserves the lost login and requires fresh proofs for a re
   const invitation = await issueLocalInvite(db, owner.id, "sam", sid)
   const sam = await redeemLocalCode(db, invitation.code, "sam", "Sam", freshPassword())
   const epoch = (await pinLocalProvider(db, provider))!
+  const before = await host("check-retirements")
+  await autoBackupDb(db)
+  const [backup] = await readdir(join(directory, "backups"))
   const original = { issuer: provider.issuer, subject: "lost", epoch }
   const replacement = { ...original, subject: "replacement" }
   const retire = (issuer = provider.issuer) => host("retire-link", "sam", "--issuer=" + issuer)
@@ -291,6 +295,14 @@ test("host retirement reserves the lost login and requires fresh proofs for a re
   await linkLocalIdentity(db, fresh!, current, replacement)
   expect(await findLocalIdentity(db, original)).toBeNull()
   expect(await findLocalIdentity(db, replacement)).toMatchObject({ id: sam.id })
+  const digest = await host("check-retirements")
+  expect(digest).toMatch(/^[a-f0-9]{64}$/)
+  expect(digest).not.toBe(before)
+  expect(await host("check-retirements", digest)).toBe(digest)
+  env.MEITHEAL_DB_URL = "file:" + join(directory, "backups", backup!)
+  expect(await host("check-retirements")).toBe(before)
+  await expect(host("check-retirements", digest)).rejects.toThrow("Retired logins differ")
+  await expect(host("check-retirements", "")).rejects.toThrow("Use check-retirements")
 })
 
 test("only the first administrator adopts existing operator reactions", async () => {
@@ -307,6 +319,13 @@ test("only the first administrator adopts existing operator reactions", async ()
 
 test("switching provider policy preserves proven links but retires sessions and pending proofs permanently", async () => {
   const { owner, sid } = await setup()
+  const otherInvite = await issueLocalInvite(db, owner.id, "other", sid)
+  const otherPassword = freshPassword()
+  const other = await redeemLocalCode(db, otherInvite.code, "other", "Other", otherPassword)
+  expect(JSON.parse(await host("review"))).toEqual([
+    { handle: "alex", disabled: 0, password_retained: 1 },
+    { handle: "other", disabled: 0, password_retained: 1 },
+  ])
   const epoch = (await pinLocalProvider(db, provider, false))!
   const identity = { issuer: provider.issuer, subject: "Alex", epoch }
   await linkLocalIdentity(db, owner, sid, identity)
@@ -329,6 +348,15 @@ test("switching provider policy preserves proven links but retires sessions and 
   expect(await readBrowserSession(db, first!)).toBeNull()
   expect(await readBrowserSession(db, second!)).toBeNull()
   expect(await findLocalIdentity(db, { ...identity, epoch: both })).toMatchObject({ id: owner.id })
+  const retained = (await verifyLocalPassword(db, "other", otherPassword))!
+  expect(retained.id).toBe(other.id)
+  await pinLocalProvider(db, provider, true)
+  const lost = { ...env, MEITHEAL_OIDC_ONLY: "false" }
+  await run(process.execPath, ["scripts/migrate.mjs"], { cwd, env: lost })
+  env = lost
+  await host("recover", "other")
+  expect(await verifyLocalPassword(db, "other", otherPassword)).toBeNull()
+  expect(JSON.parse(await host("review"))[1].password_retained).toBe(0)
 })
 
 test("only the host can replace a lost provider login during recovery and the old subject stays reserved", async () => {
@@ -341,9 +369,10 @@ test("only the host can replace a lost provider login during recovery and the ol
   db.close()
   await run(process.execPath, ["scripts/migrate.mjs"], { cwd, env })
   db = await openDatabaseForStartup(env.MEITHEAL_DB_URL, { markerPath: env.MEITHEAL_BOARD_GRANT_PATH })
-  const { owner, sid } = await setup()
-  const identity = { issuer: provider.issuer, subject: "Old", epoch: (await pinLocalProvider(db, provider))! }
-  await linkLocalIdentity(db, owner, sid, identity)
+  const setupCode = await host("setup", "alex", "--adopt-operator-boards")
+  const setupGrant = await checkEnrollmentCode(db, setupCode, "alex")
+  const identity = { issuer: provider.issuer, subject: "Old", epoch: (await pinLocalProvider(db, provider, true))! }
+  const owner = await redeemProviderCode(db, { ...setupGrant, displayName: "Alex" }, identity)
   const replace = () => host("replace-link", "alex", "--issuer=" + provider.issuer)
   await expect(replace()).rejects.toThrow("Run recover first")
   const redeem = async (code: string, subject: string) => {
@@ -359,4 +388,142 @@ test("only the host can replace a lost provider login during recovery and the ol
   expect(await findLocalIdentity(db, identity)).toBeNull()
   expect(await findLocalIdentity(db, { ...identity, subject: "New" })).toMatchObject({ id: owner.id })
   await expect(redeem(replacement, "New")).rejects.toThrow("invalid_code")
+  const original = process.env
+  try {
+    process.env = { ...env, MEITHEAL_HA_AUTH_ORIGIN: "https://home.example.org", MEITHEAL_HA_PAIRING_KEY: randomBytes(32).toString("hex") }
+    const pair = pairedHomeAssistant()!
+    const ha = { issuer: pair.issuer, subject: randomBytes(16).toString("hex"), epoch: pair.epoch }
+    const current = (await findLocalIdentity(db, { ...identity, subject: "New" }))!
+    await linkLocalIdentity(db, current, await browser(current), ha)
+    await host("recover", "alex")
+    const code = await host("replace-link", "alex", "--issuer=" + pair.issuer)
+    const recovered = await redeem(code, "New")
+    const currentId = await browser(recovered)
+    await expect(linkLocalIdentity(db, recovered, currentId, ha)).rejects.toThrow("identity_conflict")
+    await linkLocalIdentity(db, recovered, currentId, { ...ha, subject: randomBytes(16).toString("hex") })
+    const pending = await host("recover", "alex")
+    await pinLocalProvider(db, { ...provider, clientId: "replacement" }, true)
+    await expect(checkEnrollmentCode(db, pending, "alex")).rejects.toThrow("invalid_code")
+  } finally { process.env = original }
+})
+
+test("an HA identity survives a restart but never a pairing key change or rollback", async () => {
+  const { owner, secret, sid, password } = await setup()
+  const key = randomBytes(32).toString("hex")
+  const original = process.env
+  try {
+    process.env = { ...original, MEITHEAL_ORIGIN: "https://tasks.example.org", MEITHEAL_HA_PAIRING_KEY: key }
+    for (const address of ["http://ha.example.org", "https://tasks.example.org:8123", "https://ha.example.org/path"]) {
+      process.env.MEITHEAL_HA_AUTH_ORIGIN = address
+      expect(pairedHomeAssistant()).toBeNull()
+    }
+    process.env.MEITHEAL_HA_AUTH_ORIGIN = "https://ha.example.org"
+    const pair = pairedHomeAssistant()!
+    const identity = { issuer: pair.issuer, epoch: pair.epoch, subject: randomBytes(16).toString("hex") }
+    await pinLocalProvider(db, null)
+    await linkLocalIdentity(db, owner, sid, identity)
+    expect(await readBrowserSession(db, secret!)).toBeNull()
+    await pinLocalProvider(db, null)
+    const account = (await findLocalIdentity(db, identity))!
+    expect(account.id).toBe(owner.id)
+    const cookie = (await issueBrowserSession(db, account, "unlimited"))!
+    const current = (await readBrowserSession(db, cookie))!.account
+    await expect(unlinkLocalIdentity(db, account, current.sessionId, {
+      ...identity, subject: randomBytes(16).toString("hex"),
+    })).rejects.toThrow("identity_conflict")
+    process.env.MEITHEAL_HA_PAIRING_KEY = randomBytes(32).toString("hex")
+    await pinLocalProvider(db, null)
+    expect(await readBrowserSession(db, cookie)).toBeNull()
+    process.env.MEITHEAL_HA_PAIRING_KEY = key
+    await pinLocalProvider(db, null)
+    expect(await findLocalIdentity(db, identity)).toBeNull()
+    await host("retire-link", "alex", "--issuer=" + pair.issuer)
+    const recovered = (await verifyLocalPassword(db, "alex", password))!
+    const currentId = await browser(recovered)
+    await expect(linkLocalIdentity(db, recovered, currentId, identity)).rejects.toThrow("identity_conflict")
+    const renewed = { ...identity, subject: randomBytes(16).toString("hex") }
+    await linkLocalIdentity(db, recovered, currentId, renewed)
+    expect(await findLocalIdentity(db, renewed)).toBeTruthy()
+    await pinLocalProvider(db, provider)
+    expect(await findLocalIdentity(db, renewed)).toBeNull()
+    const active = (await verifyLocalPassword(db, "alex", password))!
+    await linkLocalIdentity(db, active, await browser(active), renewed)
+    expect(await findLocalIdentity(db, renewed)).toBeTruthy()
+    await pinLocalProvider(db, provider, true)
+    await pinLocalProvider(db, provider, false)
+    expect(await findLocalIdentity(db, renewed)).toBeNull()
+  } finally { process.env = original }
+})
+
+test("an administrator cannot introduce a first password after a provider policy change", async () => {
+  const { owner, sid } = await setup()
+  const invitation = await issueLocalInvite(db, owner.id, "sam", sid)
+  const epoch = (await pinLocalProvider(db, provider))!
+  const grant = await checkEnrollmentCode(db, invitation.code, "sam")
+  const sam = await redeemProviderCode(db, { ...grant, displayName: "Sam" }, { issuer: provider.issuer, subject: "sam", epoch })
+  await expect(issueLocalReset(db, owner.id, sam.id, sid)).rejects.toThrow("host_recovery")
+  const code = await host("recover", "sam")
+  await expect(issueLocalReset(db, owner.id, sam.id, sid)).rejects.toThrow("host_recovery")
+  const initialPolicy = process.env.MEITHEAL_OIDC_ONLY
+  try {
+    process.env.MEITHEAL_OIDC_ONLY = "true"
+    // A provider-only administrator cannot supersede a host replacement in progress.
+    await db.execute({ sql: "UPDATE local_identities SET account_id = NULL WHERE account_id = ? AND suspended = 1", args: [sam.id] })
+    await expect(issueLocalReset(db, owner.id, sam.id, sid)).rejects.toThrow("host_recovery")
+  } finally {
+    if (initialPolicy === undefined) delete process.env.MEITHEAL_OIDC_ONLY
+    else process.env.MEITHEAL_OIDC_ONLY = initialPolicy
+  }
+  expect(await checkEnrollmentCode(db, code, "sam")).toMatchObject({ recovery: true, originalName: "Sam" })
+  expect((await redeemLocalCode(db, code, "sam", "", freshPassword())).id).toBe(sam.id)
+})
+
+test("both kinds of restore keep the explicit provider-only policy without reviving a link", async () => {
+  await setup()
+  await pinLocalProvider(db, provider, true)
+  await autoBackupDb(db)
+  const [backup] = await readdir(join(directory, "backups"))
+  await host("lock-restored", "--invalidate-logins")
+  await expect(pinLocalProvider(db, null, false)).rejects.toThrow("provider_missing")
+  db.close()
+  db = await openDatabaseForStartup("file:" + join(directory, "backups", backup!), { markerPath: env.MEITHEAL_BOARD_GRANT_PATH })
+  await expect(pinLocalProvider(db, null, false)).rejects.toThrow("provider_missing")
+})
+
+test("an unvisited household cannot turn a provider setup code into a password", async () => {
+  Object.assign(env, {
+    MEITHEAL_OIDC_ISSUER: provider.issuer, MEITHEAL_OIDC_CLIENT_ID: provider.clientId,
+    MEITHEAL_OIDC_CLIENT_SECRET: provider.clientSecret, MEITHEAL_ORIGIN: "https://tasks.example.org",
+    MEITHEAL_DB_URL: "file:" + join(directory, "unvisited.db"), MEITHEAL_BOARD_GRANT_PATH: join(directory, "guard"),
+  })
+  db.close()
+  await run(process.execPath, ["scripts/migrate.mjs"], { cwd, env })
+  const code = await host("setup", "alex", "--adopt-operator-boards")
+  db = await openDatabaseForStartup(env.MEITHEAL_DB_URL!, { markerPath: env.MEITHEAL_BOARD_GRANT_PATH })
+  await expect(pinLocalProvider(db, null, false)).rejects.toThrow("provider_missing")
+  await expect(redeemLocalCode(db, code, "alex", "Alex", freshPassword())).rejects.toThrow("invalid_code")
+  const rotated = { ...provider, clientSecret: freshPassword() }
+  await pinLocalProvider(db, rotated, true)
+  await expect(checkEnrollmentCode(db, code, "alex")).rejects.toThrow("invalid_code")
+  env.MEITHEAL_OIDC_CLIENT_SECRET = rotated.clientSecret
+  const next = await host("setup", "alex", "--adopt-operator-boards")
+  await pinLocalProvider(db, rotated, false)
+  await expect(checkEnrollmentCode(db, next, "alex")).rejects.toThrow("invalid_code")
+  await expect(host("setup", "alex", "--adopt-operator-boards")).rejects.toThrow("Restart with the intended sign-in policy")
+})
+
+test("clearing a disabled password prevents access after switching back to mixed mode and enabling", async () => {
+  const { owner, sid, password } = await setup()
+  const invitation = await issueLocalInvite(db, owner.id, "sam", sid)
+  const prior = freshPassword()
+  const sam = await redeemLocalCode(db, invitation.code, "sam", "Sam", prior)
+  await expect(host("clear-disabled-password", "sam")).rejects.toThrow("Check that the account is disabled")
+  await setLocalAccountDisabled(db, owner.id, sam.id, true, sid)
+  await pinLocalProvider(db, provider, true)
+  await host("clear-disabled-password", "sam")
+  expect(JSON.parse(await host("review"))[1]).toEqual({ handle: "sam", disabled: 1, password_retained: 0 })
+  await pinLocalProvider(db, provider, false)
+  const administrator = (await verifyLocalPassword(db, "alex", password))!
+  await setLocalAccountDisabled(db, owner.id, sam.id, false, await browser(administrator))
+  expect(await verifyLocalPassword(db, "sam", prior)).toBeNull()
 })

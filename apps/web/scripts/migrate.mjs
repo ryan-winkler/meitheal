@@ -1,6 +1,7 @@
 import { mkdir } from "node:fs/promises"
 import path from "node:path"
 import { openDatabaseForStartup, withStartupWriteTransaction } from "./database-client.mjs"
+import { reconcileHostSignIn } from "./sign-in-policy.mjs"
 import { checkInstallation, launchAuthority } from "./installation.mjs"
 import { autoBackupDb } from "./startup-backup.mjs"
 import { applyStartupBoardSchema, validateStartupTaskSchema } from "./task-schema-startup.mjs"
@@ -34,6 +35,7 @@ async function main() {
       await checkInstallation(tx, launch)
       const result = await applyStartupBoardSchema(client, tx)
       if (!result.pending.length) await checkInstallation(tx, launch, { enroll: true })
+      if (!result.pending.length && launch?.mode === "standalone") await reconcileHostSignIn(tx)
       initialRevision = result.revision
       return result
     })

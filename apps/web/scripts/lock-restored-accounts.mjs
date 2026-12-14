@@ -3,7 +3,7 @@
 export const lockRestoredAccounts = [
   "DELETE FROM local_sessions",
   "DELETE FROM local_codes",
-  "DELETE FROM local_identity_provider",
+  // Retain the registration fingerprint so recovery cannot silently drop provider-only mode.
   "UPDATE local_identities SET suspended = 1",
   "UPDATE local_accounts SET password_hash = NULL, auth_version = auth_version + 1",
   `INSERT INTO local_account_events(action, actor_id, handle, created_at)

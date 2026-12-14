@@ -44,7 +44,7 @@ Compare the test task deadline with `due_date` in the delivered event. The overd
 
 Working-tree image builds exclude local `.keys` signing material, `.data` directories, `.db` databases and sidecars, and Python caches through `.dockerignore`. Keep these files outside the build inputs even when preparing a build from a working checkout. These exclusions do not replace backups or remove files from the checkout.
 
-Passkey sign-in is unavailable. The checked-in auth configuration leaves it disabled; there is no registration or authentication verifier to enable. Use the existing Home Assistant ingress or scoped API credential paths. The offline license signature verifier remains separate from sign-in.
+For passkeys, use a qualified [OpenID Connect provider](browser-sessions.md) on the standalone HTTPS service. The provider handles registration and authentication. The App uses Home Assistant ingress. Scoped API credentials cannot sign a person in. The offline license signature verifier remains separate from sign-in.
 
 ### Check recovery during Home Assistant sign-in
 
@@ -77,13 +77,17 @@ Check that `/api/health` reports both `status=ok` and `db_integrity=ok`. If the 
 
 ### Verify browser sign-in
 
+Before reopening a standalone restore, compare the [retired login checksum](local-accounts.md) with the latest owner-approved value. On a disposable installation, take a snapshot, retire a lost sign-in and check that the earlier snapshot fails the new checksum. Keep that copy offline.
+
 Check [local setup and recovery](local-accounts.md) and [browser sessions](browser-sessions.md) on a disposable volume. Use an owner and an invited person in separate browsers. Verify that only an explicit grant reveals a private Board. Select 365 days, then change to unlimited and sign out everywhere. Verify stale writes fail, including in another tab. Restart with the same volume and origin. Renew a revoked session only through a new sign-in. If the origin or installation does not match, correct the service configuration before retrying.
 
 On an HTTPS test installation, configure the issuer before setup. Verify that enrolment, invitation and session changes use the provider and show no local password fields. Check the same issuer and subject after callback. Test a different account and a cancelled attempt. Confirm neither can change duration. Remove the provider configuration and check that access stays closed. Restore it. Use explicit mixed mode to stage an upgrade from passwords. Switch back and verify the previous cookies and invitation codes stay invalid.
 
+For [paired Home Assistant sign-in](browser-sessions.md#link-home-assistant-to-a-standalone-profile), test two different people on a disposable household. Link one. Confirm the second cannot use the link. Verify the first sees the same Boards as with independent sign-in. Check the HA security page for leftover client sessions. Cancel a link, unlink, restart and verify the link stays unavailable. Repeat after rotating the pairing key. During a failure, keep independent access available. Check both HTTPS hostnames, clocks, Core support, file permissions and proxy WebSocket upgrades before retrying. Remove outstanding temporary sessions in Home Assistant if cleanup failed. Never log codes, query strings, cookies, keys or tokens.
+
 In local operator mode and HA ingress, change **Pause Meitheal after**. Check Cancel, confirmation, reload and Continue with an unsaved draft. Verify that the warning explains who controls access.
 
-In the HA App, verify the existing ingress URL, Board membership and Companion entry. Direct sign-in routes must stay unavailable there. Check the no-credential startup separately from the isolated operator smoke test.
+In the HA App, verify the existing ingress URL, Board membership and Companion entry. Share a calendar date from a day view opened with `calView=DAY`. Confirm that the panel link preserves the day view and excludes the ingress path, credentials and private filters. Direct sign-in routes must stay unavailable there. Check the no-credential startup separately from the isolated operator smoke test.
 
 Use the direct scoped agent connection for MCP tool calls. The HA ingress session includes a human principal that the internal tool transport cannot carry. Meitheal refuses execution there. Keep browser cookies off direct agent requests.
 
@@ -622,10 +626,7 @@ The client-side `offline-store.ts` uses an `onupgradeneeded` handler to manage I
 - **V1**: `tasks` store + `pending_sync` store
 - **V2**: Adds `task_attachments` store (Phase 23) with `taskId` and `createdAt` indexes
 
-The upgrade runs automatically when the browser opens the database with a higher version number. To force a schema reset:
-
-1. Clear site data in browser DevTools → Application → Storage
-2. Or delete the `meitheal-offline` database from IndexedDB directly
+The current store separates work by installation, account and Board. Reopen the original Board and verify access. A missing task ID, a collection action or an unknown command must leave the saved edit in place and send no write. Check the Board for the last confirmed change before any manual recovery. Do not clear site data while work is pending.
 
 ## Task Activation Conflicts
 

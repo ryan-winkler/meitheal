@@ -60,7 +60,9 @@ export function browserCookie(secure: boolean, value = "", duration?: SessionDur
 export function browserCredential(request: Request, secure: boolean): string | undefined {
   const prefix = browserCookieName(secure) + "="
   const entries = request.headers.get("cookie")?.split(";").map(item => item.trim()).filter(item => item.startsWith(prefix))
-  return entries?.length === 1 ? entries[0]?.slice(prefix.length) : undefined
+  // Ambiguous cookies are present, but can never authenticate a browser.
+  if (!entries?.length) return undefined
+  return entries.length === 1 ? entries[0]?.slice(prefix.length) : ""
 }
 
 const liveSession = `FROM local_sessions s JOIN local_accounts a ON s.account_id = a.id
