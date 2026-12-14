@@ -17,7 +17,7 @@ test.describe("Calendar Shell", () => {
       Object.defineProperty(navigator, "share", { configurable: true, value: async (data: ShareData) => {
         document.documentElement.dataset.sharedDate = data.url
       } })
-      history.replaceState(null, "", "/tasks?view=calendar&date=2031-06-08&calView=day&search=private#calendar")
+      history.replaceState(null, "", "/tasks?view=calendar&date=2031-06-08&calView=%20DAY%20&search=private#calendar")
     })
     const share = page.locator("[data-calendar-share-day]")
     await share.click()

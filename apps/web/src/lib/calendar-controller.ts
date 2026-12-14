@@ -14,6 +14,7 @@ import { createTablerSvgElement, mapEntityEmojiToTabler, type TablerIconName } f
 import { openTaskDetailHandoff } from "@lib/task-detail-handoff"
 import { replaceTaskBackgroundUrl, taskBackgroundUrl } from "@lib/task-page-url"
 import { getStatusDef } from "@lib/status-config"
+import { parseCalendarViewMode } from "./calendar-view-range"
 import { activePanelLink } from "./work-link"
 import { showToast } from "@lib/toast"
 
@@ -645,9 +646,10 @@ export function initCalendarPage(signal: AbortSignal): void {
       const heading = month.querySelector<HTMLElement>("#calendar-month-heading")?.textContent?.trim() || "Meitheal Calendar"
       const view = new URL("/calendar", location.origin)
       const current = new URLSearchParams(location.search)
-      for (const key of ["calView", "year", "month", "date"]) {
-        const value = current.get(key)
-        if (value && /^(?:day|week|month|year|agenda|\d{1,4}|\d{4}-\d{2}-\d{2})$/.test(value)) view.searchParams.set(key, value)
+      if (current.has("calView")) view.searchParams.set("calView", parseCalendarViewMode(current.get("calView")))
+      for (const key of ["year", "month", "date"]) {
+        const value = current.get(key)?.trim()
+        if (value && (key === "date" ? /^\d{4}-\d{2}-\d{2}$/ : /^\d{1,4}$/).test(value)) view.searchParams.set(key, value)
       }
       const shareUrl = window.__ingress_path ? activePanelLink(view.pathname + view.search) : view.href
       if (!shareUrl) return showToast("Open the calendar in the Home Assistant panel to share it.", "error")

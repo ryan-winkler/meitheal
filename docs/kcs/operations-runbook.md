@@ -87,7 +87,7 @@ For [paired Home Assistant sign-in](browser-sessions.md#link-home-assistant-to-a
 
 In local operator mode and HA ingress, change **Pause Meitheal after**. Check Cancel, confirmation, reload and Continue with an unsaved draft. Verify that the warning explains who controls access.
 
-In the HA App, verify the existing ingress URL, Board membership and Companion entry. Share a calendar date and confirm the panel link excludes the ingress path, credentials and private filters. Direct sign-in routes must stay unavailable there. Check the no-credential startup separately from the isolated operator smoke test.
+In the HA App, verify the existing ingress URL, Board membership and Companion entry. Share a calendar date from a day view opened with `calView=DAY`. Confirm that the panel link preserves the day view and excludes the ingress path, credentials and private filters. Direct sign-in routes must stay unavailable there. Check the no-credential startup separately from the isolated operator smoke test.
 
 Use the direct scoped agent connection for MCP tool calls. The HA ingress session includes a human principal that the internal tool transport cannot carry. Meitheal refuses execution there. Keep browser cookies off direct agent requests.
 
