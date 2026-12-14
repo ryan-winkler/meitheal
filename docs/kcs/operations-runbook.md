@@ -77,6 +77,8 @@ Check that `/api/health` reports both `status=ok` and `db_integrity=ok`. If the 
 
 ### Verify browser sign-in
 
+Before reopening a standalone restore, compare the [retired login checksum](local-accounts.md) with the latest owner-approved value. On a disposable installation, take a snapshot, retire a lost sign-in and check that the earlier snapshot fails the new checksum. Keep that copy offline.
+
 Check [local setup and recovery](local-accounts.md) and [browser sessions](browser-sessions.md) on a disposable volume. Use an owner and an invited person in separate browsers. Verify that only an explicit grant reveals a private Board. Select 365 days, then change to unlimited and sign out everywhere. Verify stale writes fail, including in another tab. Restart with the same volume and origin. Renew a revoked session only through a new sign-in. If the origin or installation does not match, correct the service configuration before retrying.
 
 On an HTTPS test installation, configure the issuer before setup. Verify that enrolment, invitation and session changes use the provider and show no local password fields. Check the same issuer and subject after callback. Test a different account and a cancelled attempt. Confirm neither can change duration. Remove the provider configuration and check that access stays closed. Restore it. Use explicit mixed mode to stage an upgrade from passwords. Switch back and verify the previous cookies and invitation codes stay invalid.

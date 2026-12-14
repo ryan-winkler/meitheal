@@ -269,6 +269,9 @@ test("host retirement reserves the lost login and requires fresh proofs for a re
   const invitation = await issueLocalInvite(db, owner.id, "sam", sid)
   const sam = await redeemLocalCode(db, invitation.code, "sam", "Sam", freshPassword())
   const epoch = (await pinLocalProvider(db, provider))!
+  const before = await host("check-retirements")
+  await autoBackupDb(db)
+  const [backup] = await readdir(join(directory, "backups"))
   const original = { issuer: provider.issuer, subject: "lost", epoch }
   const replacement = { ...original, subject: "replacement" }
   const retire = (issuer = provider.issuer) => host("retire-link", "sam", "--issuer=" + issuer)
@@ -292,6 +295,14 @@ test("host retirement reserves the lost login and requires fresh proofs for a re
   await linkLocalIdentity(db, fresh!, current, replacement)
   expect(await findLocalIdentity(db, original)).toBeNull()
   expect(await findLocalIdentity(db, replacement)).toMatchObject({ id: sam.id })
+  const digest = await host("check-retirements")
+  expect(digest).toMatch(/^[a-f0-9]{64}$/)
+  expect(digest).not.toBe(before)
+  expect(await host("check-retirements", digest)).toBe(digest)
+  env.MEITHEAL_DB_URL = "file:" + join(directory, "backups", backup!)
+  expect(await host("check-retirements")).toBe(before)
+  await expect(host("check-retirements", digest)).rejects.toThrow("Retired logins differ")
+  await expect(host("check-retirements", "")).rejects.toThrow("Use check-retirements")
 })
 
 test("only the first administrator adopts existing operator reactions", async () => {

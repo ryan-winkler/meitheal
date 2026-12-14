@@ -34,7 +34,7 @@ const action = enrollment ? "confirm-enroll" : manage ? "confirm-manage" : "conf
       </details>}
       {enrollment?.recovery ? <p>Restore access with this provider. Other sign-in links stay suspended.</p> :
         enrollment ? <p>Use this provider to sign in to Meitheal. Check both names before continuing.</p> :
-        !manage && <p>{link ? "Both sign-in methods will open the same profile." : home ? "Use your independent sign-in method next time." : "Use your Meitheal password next time."} This signs you out on all devices.</p>}
+        !manage && <p>{link ? "Both sign-in methods will open the same profile." : home ? "Use your independent sign-in method next time." : "You can still use your Meitheal password. If you linked Home Assistant, that login also stays available."} This signs you out on all devices.</p>}
       {home && <p>Home Assistant permissions stay in Home Assistant. This profile keeps its existing Board access.</p>}
       {home && link && <p>To stop new Home Assistant sign-ins, unlink here or disable the Meitheal profile. If you also use OpenID Connect, disabling that account alone leaves this link active. To close existing sessions, sign out everywhere in Meitheal. If you lose a sign-in method, ask your host to recover the profile.</p>}
       <form method="post" data-session-form={action}>

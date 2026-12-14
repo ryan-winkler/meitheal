@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { boardGrantStillCurrent, databaseRevision, getBoardGrantPath } from "./board-grant-journal.mjs"
 import { openDatabaseForStartup } from "./database-client.mjs"
 import { providerOnly } from "./installation-mode.mjs"
@@ -9,6 +10,8 @@ import { validateStartupTaskSchema } from "./task-schema-startup.mjs"
 
 async function run() {
   const [action, input, confirmation, ...extra] = process.argv.slice(2)
+  const checkRetirements = action === "check-retirements" && confirmation === undefined &&
+    (input === undefined || /^[a-f0-9]{64}$/.test(input))
   const review = action === "review" && input === undefined && confirmation === undefined
   const setup = action === "setup" && input && confirmation === "--adopt-operator-boards"
   const clearDisabled = action === "clear-disabled-password" && input && !confirmation
@@ -20,8 +23,8 @@ async function run() {
   const retire = action === "retire-link" && input && validIssuer
   const replace = action === "replace-link" && input && validIssuer && providerOnly()
   const lock = action === "lock-restored" && input === "--invalidate-logins" && !confirmation
-  if (extra.length || !(review || clearDisabled || setup || recover || retire || replace || lock)) {
-    throw new Error("Use review, clear-disabled-password HANDLE, setup HANDLE --adopt-operator-boards, recover HANDLE, retire-link HANDLE --issuer=ISSUER, replace-link HANDLE --issuer=ISSUER or lock-restored --invalidate-logins.")
+  if (extra.length || !(checkRetirements || review || clearDisabled || setup || recover || retire || replace || lock)) {
+    throw new Error("Use check-retirements [SHA256], review, clear-disabled-password HANDLE, setup HANDLE --adopt-operator-boards, recover HANDLE, retire-link HANDLE --issuer=ISSUER, replace-link HANDLE --issuer=ISSUER or lock-restored --invalidate-logins.")
   }
   const dbUrl = process.env.MEITHEAL_DB_URL
   if (!dbUrl?.startsWith("file:")) throw new Error("Set MEITHEAL_DB_URL to the installed database.")
@@ -35,6 +38,15 @@ async function run() {
       const revision = await databaseRevision(tx)
       if (!revision || !await boardGrantStillCurrent(tx, revision, getBoardGrantPath(db))) {
         throw new Error("Verify the current Board grant marker before account setup or recovery.")
+      }
+      if (checkRetirements) {
+        const { rows } = await tx.execute(`SELECT issuer, subject FROM local_identities
+          WHERE account_id IS NULL ORDER BY issuer, subject`)
+        const retired = rows.map(row => [row.issuer, row.subject])
+        const digest = createHash("sha256").update(JSON.stringify(retired)).digest("hex")
+        if (input && input !== digest) throw new Error("Retired logins differ. Keep access closed and select a current copy.")
+        console.log(digest)
+        return null
       }
       if (review) {
         const { rows } = await tx.execute(`SELECT handle, disabled_at IS NOT NULL AS disabled,
