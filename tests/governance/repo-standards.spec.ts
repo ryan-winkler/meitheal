@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { createRequire } from "node:module"
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { test, expect } from "@playwright/test";
@@ -39,6 +40,27 @@ test("required governance files exist", () => {
     expect(existsSync(join(repoRoot, file)), `Missing ${file}`).toBeTruthy();
   }
 });
+
+test("CI runs each shard and merges successful reports before the advisory upload", () => {
+  const { parse } = createRequire(new URL("../../apps/web/package.json", import.meta.url))("yaml")
+  const { jobs } = parse(readFileSync(join(repoRoot, ".github/workflows/ci.yml"), "utf8"))
+  const { strategy, steps } = jobs["typecheck-and-tests"]
+  const indexes = strategy.matrix.shard as number[]
+  expect(indexes.length).toBeGreaterThan(1)
+  expect(indexes).toEqual(indexes.map((_, i) => i + 1))
+  expect(strategy["fail-fast"]).toBe(false)
+  const run = steps.find((step: { run?: string }) => step.run?.includes(" test:ci"))
+  expect(run.env.MEITHEAL_TEST_SHARD).toBe("${{ matrix.shard }}/${{ strategy.job-total }}")
+  expect(jobs["merge-coverage"].needs).toBe("typecheck-and-tests")
+  expect(jobs["coverage-reporting"].needs).toContain("merge-coverage")
+})
+
+test("automated release notes stay in the review so CI keeps running on the same commit", () => {
+  const { parse } = createRequire(join(repoRoot, "apps/web/package.json"))("yaml")
+  const { reviews } = parse(readFileSync(join(repoRoot, ".coderabbit.yaml"), "utf8"))
+  expect(reviews.high_level_summary).toBe(true)
+  expect(reviews.high_level_summary_in_walkthrough).toBe(true)
+})
 
 test("repository guidance covers Astro, Home Assistant, and domain boundaries", () => {
   const guidance = readFileSync(join(repoRoot, "AGENTS.md"), "utf8");

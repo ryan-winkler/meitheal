@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { basename, dirname, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
@@ -10,6 +10,23 @@ import v8ToIstanbul from "v8-to-istanbul"
 const SOURCE_PREFIXES = ["packages/", "apps/web/src/"]
 const SOURCE_EXTENSIONS = [".ts", ".mts", ".js", ".mjs"]
 const EXCLUDED_SEGMENTS = ["/node_modules/", "/dist/", "/.astro/", "/public/"]
+
+function parseShard(value) {
+  if (typeof value !== "string" || !/^[1-9]\d*\/[1-9]\d*$/.test(value)) {
+    throw new Error("Expected shard INDEX/TOTAL")
+  }
+  const [index, count] = value.split("/").map(Number)
+  if (!Number.isSafeInteger(count) || index > count) throw new Error("Invalid shard range")
+  return { index, count }
+}
+
+/** Local runs retain discovery order. Hosted workers partition the same sorted inventory. */
+export function selectSpecFiles(files, shard) {
+  if (shard === undefined) return files
+  const { index, count } = parseShard(shard)
+  if (count > files.length) throw new Error("Too many shards for the test inventory")
+  return [...files].sort().filter((_, i) => i % count === index - 1)
+}
 
 /**
  * Convert an absolute file path into a normalized repo-relative POSIX path when it is in scope.
@@ -50,9 +67,9 @@ function toRepoRelativeCoverageMap(rawMap, repoRoot) {
 }
 
 /**
- * Merge all V8 JSON coverage dumps inside `v8Dir` into a repo-relative LCOV file at `outputFile`.
+ * Convert V8 dumps to repo-relative coverage. Keep the Istanbul map until all shards can be merged.
  */
-export async function generateLcovCoverage(v8Dir, outputFile, repoRoot) {
+export async function generateLcovCoverage(v8Dir, outputFile, repoRoot, shard) {
   const jsonFiles = readdirSync(v8Dir).filter(name => name.endsWith(".json")).sort()
   if (!jsonFiles.length) {
     throw new Error(`No V8 coverage files found in ${v8Dir}`)
@@ -86,13 +103,39 @@ export async function generateLcovCoverage(v8Dir, outputFile, repoRoot) {
     throw new Error(`No repository source files were captured in ${v8Dir}`)
   }
 
+  return writeCoverage(relativeMap, outputFile, shard)
+}
+
+export function mergeShardCoverage(paths, outputFile, allowPartial = false) {
+  const merged = istanbulCoverage.createCoverageMap({})
+  const seen = new Set()
+  let total
+  for (const path of paths) {
+    const { shard, coverage } = JSON.parse(readFileSync(path, "utf8"))
+    const { index, count } = parseShard(shard)
+    total ??= count
+    if (total !== count) throw new Error("Inconsistent coverage shard")
+    if (seen.has(index)) throw new Error("Found duplicate coverage shard")
+    if (!coverage || !Object.keys(coverage).length) throw new Error("Empty coverage shard")
+    seen.add(index)
+    merged.merge(coverage)
+  }
+  if (!seen.size || (!allowPartial && seen.size !== total)) throw new Error("Found missing coverage shard")
+  return writeCoverage(merged, outputFile)
+}
+
+function writeCoverage(relativeMap, outputFile, shard) {
   const resolvedOutput = resolve(outputFile)
   mkdirSync(dirname(resolvedOutput), { recursive: true })
-  const context = istanbulReport.createContext({
-    dir: dirname(resolvedOutput),
-    coverageMap: relativeMap,
-  })
-  istanbulReports.create("lcovonly", { file: basename(resolvedOutput) }).execute(context)
+  if (shard) {
+    writeFileSync(resolvedOutput, JSON.stringify({ shard, coverage: relativeMap.toJSON() }))
+  } else {
+    const context = istanbulReport.createContext({
+      dir: dirname(resolvedOutput),
+      coverageMap: relativeMap,
+    })
+    istanbulReports.create("lcovonly", { file: basename(resolvedOutput) }).execute(context)
+  }
 
   const summary = relativeMap.getCoverageSummary().toJSON()
   return {

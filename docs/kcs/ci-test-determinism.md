@@ -6,7 +6,7 @@ description: "Run CI checks with isolated browser, database, and service fixture
 
 # CI test determinism
 
-The required test job builds Meitheal, installs the Chromium version pinned by Playwright, and runs each spec against a fresh loopback-only production server. Two lanes run independently, with one Playwright worker per server. Each server has its own temporary SQLite database and rate-limit counters. The server environment contains no Home Assistant or cloud credentials. Model-backed evaluations are outside the required suite.
+The required test job builds Meitheal, installs the Chromium version pinned by Playwright, and runs each spec against a fresh loopback-only production server. GitHub Actions splits the sorted spec list across four runners. Each runner takes every fourth file starting at its own position. Two lanes run independently on each runner, with one Playwright worker per server. Each server has its own temporary SQLite database and rate-limit counters. The server environment contains no Home Assistant or cloud credentials. Model-backed evaluations are outside the required suite.
 
 The task runtime opens the shared libSQL client without loading the Drizzle adapter. Persistence specs that use `getDb()` load Drizzle on the first typed query. If a typed-query spec fails while HTTP routes stay healthy, verify the test installation includes `drizzle-orm` before investigating the database.
 
@@ -25,7 +25,11 @@ pnpm --filter @meitheal/tests exec playwright install chromium
 )
 ```
 
-The GitHub-hosted Linux image supplies browser system libraries. The job installs the locked Playwright Chromium and headless shell without updating host packages. Full Chromium runs the browser history restoration case. The test job has a 45-minute deadline for setup, type checks, the build and the full suite. The build-entrypoint spec resolves the runner's npm before isolating its command path so a tool-cache installation works with the same guarded entrypoint. The full suite uses ports 4611 and 4612 by default. Use `MEITHEAL_TEST_PORT` to choose the start of a different unused pair. Playwright refuses to reuse an existing server. A healthy fixture serves `/api/health` and reports standalone mode. [GitHub runner images](https://github.com/actions/runner-images) · [Playwright CI](https://playwright.dev/docs/ci)
+The GitHub-hosted Linux image supplies browser system libraries. The job installs the locked Playwright Chromium and headless shell without updating host packages. Full Chromium runs the browser history restoration case. Each shard has 45 minutes for setup, the build and its tests. The first shard also runs the type checks. The build-entrypoint spec resolves the runner's npm before isolating its command path so a tool-cache installation works with the same guarded entrypoint. The full suite uses ports 4611 and 4612 by default. Use `MEITHEAL_TEST_PORT` to choose the start of a different unused pair. Playwright refuses to reuse an existing server. A healthy fixture serves `/api/health` and reports standalone mode. [GitHub runner images](https://github.com/actions/runner-images) · [Playwright CI](https://playwright.dev/docs/ci)
+
+The local command runs all specs by default. To reproduce a single hosted shard, prefix the test command with `MEITHEAL_TEST_SHARD=2/4` for the second runner. Use separate port pairs if running multiple shards on the same host.
+
+With `MEITHEAL_COVERAGE_FILE` set, unsharded runs write LCOV. Hosted shards write individual Istanbul JSON maps. The merge job combines the maps before writing a single LCOV report for Codecov and Codacy. A successful suite requires every shard exactly once. If a shard fails, the other shards still finish and the advisory report can include their partial coverage. Use the failed shard’s log to reproduce its failures.
 
 To reproduce one browser spec, set `MEITHEAL_TEST_BROWSER=1` and pass its path to `pnpm --filter @meitheal/tests test`. For focused tests that need no server, omit that variable. Tests requiring a server skip in that local mode unless an external base URL is provided. Use external URLs only for a disposable instance because some specs create or delete data. The full CI runner always sets fixture mode.
 

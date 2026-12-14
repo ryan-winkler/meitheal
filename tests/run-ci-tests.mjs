@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { generateLcovCoverage } from "./coverage-report.mjs"
+import { generateLcovCoverage, selectSpecFiles } from "./coverage-report.mjs"
 
 const cwd = fileURLToPath(new URL(".", import.meta.url))
 const repoRoot = resolve(cwd, "..")
@@ -21,10 +21,14 @@ if (!Number.isInteger(port) || port < 1024 || port > 65534) {
 const listing = execFileSync(process.execPath, [cli, "test", "--list", "--reporter=json"], {
   cwd, env, encoding: "utf8", maxBuffer: 16 * 1024 * 1024,
 })
-const files = [...new Set(JSON.parse(listing).suites.map(suite => suite.file))]
-if (!files.length || files.some(file => typeof file !== "string" || !file.length)) {
+const inventory = [...new Set(JSON.parse(listing).suites.map(suite => suite.file))]
+if (!inventory.length || inventory.some(file => typeof file !== "string" || !file.length)) {
   throw new Error("Playwright did not list any valid test files")
 }
+
+const shard = env.MEITHEAL_TEST_SHARD
+const files = selectSpecFiles(inventory, shard)
+if (shard) console.log(`This runner will execute ${files.length} of ${inventory.length} specs`)
 
 const output = await mkdtemp(join(tmpdir(), "meitheal-ci-"))
 const v8CoverageDir = coverageOutput ? join(output, "v8-coverage") : null
@@ -82,12 +86,12 @@ try {
   await Promise.all([runLane(port), runLane(port + 1)])
   console.log(`CI specs: ${passed} passed, ${failures.length} failed, ${files.length - next} not run`)
   if (v8CoverageDir && coverageOutput && !process.exitCode && !failures.length) {
-    const summary = await generateLcovCoverage(v8CoverageDir, coverageOutput, repoRoot)
+    const summary = await generateLcovCoverage(v8CoverageDir, coverageOutput, repoRoot, shard)
     // Name the variable rather than echoing its value: nothing read from the
     // environment reaches the CI log.
     const { coveredFiles, linesPct, branchesPct } = summary
     console.log(
-      `Coverage LCOV written to $MEITHEAL_COVERAGE_FILE (${coveredFiles} files, ${linesPct}% lines, ${branchesPct}% branches)`,
+      `Coverage written to $MEITHEAL_COVERAGE_FILE (${coveredFiles} files, ${linesPct}% lines, ${branchesPct}% branches)`,
     )
   }
   if (failures.length) console.error(failures.join("\n"))

@@ -5,9 +5,21 @@ import { pathToFileURL } from "node:url"
 
 import { expect, test } from "@playwright/test"
 
-import { generateLcovCoverage, normalizeCoveredSourcePath } from "../coverage-report.mjs"
+import { generateLcovCoverage, mergeShardCoverage, normalizeCoveredSourcePath, selectSpecFiles } from "../coverage-report.mjs"
 
 const repoRoot = resolve(process.cwd(), "..")
+
+test("CI shards split the same inventory exactly once regardless of discovery order", () => {
+  const files = Array.from({ length: 474 }, (_, index) => `e2e/example-${index}.spec.ts`)
+  expect(selectSpecFiles(files)).toEqual(files)
+  const shards = ["1/4", "2/4", "3/4", "4/4"].map((id, i) =>
+    selectSpecFiles(i % 2 ? files.slice().reverse() : files, id))
+  expect(shards.map(files => files.length)).toEqual([119, 119, 118, 118])
+  expect(shards.flat().sort()).toEqual(files.slice().sort())
+  for (const id of ["", "0/4", "5/4", "2/0", "1/475", "1/2junk"]) {
+    expect(() => selectSpecFiles(files, id)).toThrow(/shard/)
+  }
+})
 
 test("normalizeCoveredSourcePath accepts repo source files and rejects tests or artifacts", () => {
   expect(normalizeCoveredSourcePath(join(repoRoot, "packages/domain-tasks/src/index.ts"), repoRoot)).toBe(
@@ -66,6 +78,23 @@ test("generateLcovCoverage merges V8 JSON dumps into repo-relative LCOV records"
     expect(lcov).toContain("SF:packages/domain-tasks/src/task-status-values.mjs")
     expect(lcov).not.toContain("tests/unit/coverage-report.spec.ts")
     expect(lcov).toContain("end_of_record")
+
+    rmSync(join(work, "coverage-2.json"))
+    const maps = join(work, "reports")
+    const first = join(maps, "first.json")
+    const second = join(maps, "second.json")
+    await generateLcovCoverage(work, first, repoRoot, "1/2")
+    expect(() => mergeShardCoverage([first], lcovOut)).toThrow(/missing/)
+    expect(() => mergeShardCoverage([first, first], lcovOut)).toThrow(/duplicate/)
+    expect(mergeShardCoverage([first], lcovOut, true).coveredFiles).toBe(1)
+    for (const shard of ["1/2/3", "1/0", "1/1.5", "1/9007199254740992", "2/1", "2/2"]) {
+      writeFileSync(second, JSON.stringify({ shard, coverage: {} }))
+      expect(() => mergeShardCoverage([second], lcovOut, true)).toThrow(shard === "2/2" ? /Empty/ : /range|INDEX/)
+    }
+    writeFileSync(join(work, "coverage-1.json"), JSON.stringify(makeDump(2)))
+    await generateLcovCoverage(work, second, repoRoot, "2/2")
+    mergeShardCoverage([first, second], lcovOut)
+    expect(readFileSync(lcovOut, "utf8")).toEqual(lcov)
   } finally {
     rmSync(work, { recursive: true, force: true })
   }

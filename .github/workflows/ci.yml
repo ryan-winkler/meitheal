@@ -93,9 +93,11 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    # The isolated spec loop reached spec 295 of 388 at the 45-minute limit.
-    # Leave time for the remaining specs and coverage generation.
-    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -109,6 +111,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Typecheck domain packages
+        if: matrix.shard == 1
         run: |
           pnpm --filter @meitheal/domain-auth check
           pnpm --filter @meitheal/domain-observability check
@@ -117,10 +120,12 @@ jobs:
           pnpm --filter @meitheal/integration-core check
           pnpm --filter @meitheal/tests check
       - name: Typecheck Astro pages and client code
+        if: matrix.shard == 1
         run: pnpm --filter @meitheal/web exec astro check
       - name: Build web app
         run: pnpm --filter @meitheal/web build
       - name: Keep internal context out of the web build
+        if: matrix.shard == 1
         run: |
           test ! -e apps/web/dist/client/llms.txt
           test ! -e apps/web/dist/client/llms-full.txt
@@ -128,11 +133,54 @@ jobs:
         run: pnpm --filter @meitheal/tests exec playwright install chromium
       - name: Test each spec with a fresh local server
         env:
-          MEITHEAL_COVERAGE_FILE: coverage/lcov.info
+          MEITHEAL_TEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+          MEITHEAL_COVERAGE_FILE: coverage/shard-${{ matrix.shard }}.json
         run: |
           test_tmp=$(mktemp -d)
           trap 'rm -rf -- "$test_tmp"' EXIT
           TMPDIR="$test_tmp" pnpm --filter @meitheal/tests test:ci
+      - name: Archive TypeScript coverage shard
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-ts-shard-${{ matrix.shard }}
+          path: coverage/shard-${{ matrix.shard }}.json
+          if-no-files-found: error
+          retention-days: 1
+
+  # Keep code from the tested checkout and its maps out of the token-bearing upload job.
+  merge-coverage:
+    runs-on: ubuntu-latest
+    needs: typecheck-and-tests
+    if: "!cancelled()"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.26.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm --filter @meitheal/tests install --frozen-lockfile --ignore-scripts
+      - name: Collect coverage from completed shards
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-ts-shard-*
+          merge-multiple: true
+          path: coverage
+      - name: Merge coverage before generating LCOV
+        env:
+          TEST_RESULT: ${{ needs.typecheck-and-tests.result }}
+        run: |
+          node --input-type=module <<'JS'
+          import { globSync } from "node:fs"
+          import { mergeShardCoverage } from "./tests/coverage-report.mjs"
+          const shards = globSync("coverage/shard-*.json").sort()
+          const partial = process.env.TEST_RESULT !== "success"
+          if (shards.length || !partial) mergeShardCoverage(shards, "coverage/lcov.info", partial)
+          JS
       - name: Archive TypeScript coverage artifact
         if: always() && hashFiles('coverage/lcov.info') != ''
         continue-on-error: true
@@ -310,7 +358,7 @@ jobs:
   coverage-reporting:
     name: Report coverage (advisory)
     runs-on: ubuntu-latest
-    needs: [typecheck-and-tests, ha-core]
+    needs: [merge-coverage, ha-core]
     if: |
       !cancelled() &&
       github.actor != 'dependabot[bot]' &&

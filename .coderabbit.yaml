@@ -12,6 +12,8 @@ reviews:
       - dev
       - release
   high_level_summary: true
+  # Updating the PR description emits an edited event and restarts the full suite.
+  high_level_summary_in_walkthrough: true
   review_status: true
   poem: false
 
