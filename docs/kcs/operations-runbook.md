@@ -588,6 +588,8 @@ For a Routine created on 6 March with `FREQ=DAILY;INTERVAL=2`, verify that 7 Mar
 
 To check a repeat limit, create a temporary Task in a Board and Area with `FREQ=DAILY;COUNT=2`. Complete it and check that exactly one new Task appears in the same Area for the following day. It must show `COUNT=1`. Complete that Task and check that no third Task appears. For an older series, [review the remaining count](routine-scheduling-and-recurrence.md) before completing the open Task.
 
+For a date exception, create a local task due on a future Wednesday with `FREQ=WEEKLY;COUNT=3`. In **Upcoming dates**, skip the following Wednesday. Reload and verify the saved date. Complete the first ticket and check that only the third Wednesday appears with `COUNT=1`. View the completed ticket and choose **Undo skip** before the skipped day passes. Check that the middle Wednesday now has a single task with no repeat. Run `e2e/task-repeat-skip.spec.ts` for concurrent changes, revoked access, clock changes and end dates.
+
 If Meitheal cannot save the next occurrence, it rolls back the completion and any checklist edits submitted with it. Reload the task and retry the completion. If the response includes a retry interval, wait for it before trying again.
 
 If two people edit the same step differently or an older occurrence has steps without IDs, Details can ask you to **Load latest checklist**. Review your draft against the saved checklist, then reapply the changes that still belong. See [Edit a checklist in two sessions](task-lifecycle-glossary.md#edit-a-checklist-in-two-sessions).
@@ -922,3 +924,9 @@ In a blank Description, select the writing area to show formatting controls. Use
 ### Check repeat dates and recovery
 
 On a disposable Board, give an Event a start and a different deadline. Check that the weekly preset follows the start. In a 320-pixel view choose **Custom**, then **After** and two occurrences. Verify that every control fits and that **Done** remains reachable in landscape. Save and resume a last-Monday draft with **Completion date** selected. Check the choice again after publication. Reject an edit in the test fixture and confirm that the previous rule returns. A Routine and an imported series should each identify where to change the schedule.
+
+### Calendar link recovery
+
+Use a disposable appointment on an approved writable calendar. In [Task Details](calendar-shell-guide.md#link-a-saved-appointment), confirm one creation, a title change and a date change. Refresh the provider and verify that the same appointment changed. Restart the App and reopen the review. Compare a competing edit before applying it. Confirm that disconnect leaves the provider event and that remote deletion leaves the task. A missing event in a partial read must leave imported work intact.
+
+If an operation is unconfirmed, check access, the original calendar, its attribution and the approved destination. Do not clear the local claim to retry. Check provider support for event IDs and individual actions in Home Assistant. For CalDAV, check collection privileges and strong entity tags. The App refuses edits when the resource is ambiguous or has become an invitation or a different series. Resolve those changes in the original calendar. Never copy credentials, calendar contents or ingress URLs into a support report.

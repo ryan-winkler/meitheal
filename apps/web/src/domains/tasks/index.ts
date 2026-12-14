@@ -135,3 +135,4 @@ export {
 } from "./board-key"
 export { isWorkBlockEligible, parseTaskWorkBlock, type TaskWorkBlock } from "./task-work-block"
 export { workBlockDays, eligibleWorkBlockTask, taskWorkBlockCandidates, taskWorkBlockColumns, taskWorkBlockInRanges } from "./persistence/task-work-block-query"
+export { acceptsCalendarDate, calendarDecisions, type CalendarDecision } from "./calendar-decisions"

@@ -161,6 +161,11 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
         const repeat = byId<HTMLSelectElement>("td-recurrence")!
         const repeatAnchor = byId<HTMLSelectElement>("td-recurrence-anchor")!
         const repeatFrom = byId("td-repeat-from")!
+        const skipPanel = byId<HTMLDetailsElement>("td-repeat-dates")!
+        const skipDate = byId<HTMLSelectElement>("td-skip-date")!
+        const skipButton = byId<HTMLButtonElement>("td-skip-button")!
+        const skipHint = byId("td-skip-hint")!
+        let fixedSchedule = false
         let localRepeat = false
         let savingRepeat = -1
         let savedRule = ""
@@ -731,6 +736,8 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
           dueInput.disabled = !editable || routineDue
           repeat.disabled = !editable || !localRepeat || savingRepeat === detailGeneration
           repeatFrom.hidden = !localRepeat || !savedRule
+          skipPanel.hidden = !editable || repeatFrom.hidden || !fixedSchedule || savedAnchor !== "due_date"
+          if (skipPanel.hidden) skipPanel.open = false
           repeatAnchor.disabled = !editable || repeatFrom.hidden || savingRepeat === detailGeneration
           for (const input of [startInput, endInput, allDayEl]) input.disabled = !editable
           if (typeSelect) typeSelect.disabled = !editable
@@ -1593,6 +1600,11 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
             savedAnchor = t.recurrence_anchor === "completion_date" ? "completion_date" : "due_date"
             repeatAnchor.value = savedAnchor
             savedRule = repeatPicker.syncValue(String(t.recurrence_rule ?? ""))
+            fixedSchedule = t.calendar_sync_state !== "synced" && !!effectiveTaskScheduledDate(t)
+            skipPanel.open = false
+            skipDate.replaceChildren()
+            skipDate.hidden = skipButton.hidden = true
+            skipHint.textContent = ""
 
             const isPromoted = Boolean(t.is_promoted);
             if (promoteButton) {
@@ -1983,6 +1995,9 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
             if (result.ok) {
               if (generation === detailGeneration) {
                 currentTaskVersion = result.version
+                fixedSchedule = result.task.calendar_sync_state !== "synced" && !!effectiveTaskScheduledDate(result.task)
+                skipPanel.open = false
+                syncTaskActionControls()
                 displayPlan(result.task)
                 if ("due_date" in patch) void labelsApi.refreshReminder(taskId, _modalAbortController?.signal)
                 setTicketSaveFeedback("saved", primaryField)
@@ -2518,6 +2533,63 @@ import { loadPillarPrinciplesOptions } from "./task-taxonomy-client"
         for (const field of [dueInput, startInput, endInput, allDayEl, byId("td-task-kind")]) {
           field?.addEventListener("change", repeatPicker.refreshPresets, { signal: __signal })
         }
+        // A preview reads the saved schedule only when it is opened. Use the
+        // ticket's write queue so changing dates cannot race a skip or Undo.
+        let skipVersion: number | null = null
+        async function previewRepeat(write: boolean) {
+          const id = currentTaskId
+          const context = currentTaskApiContext()
+          const signal = _modalAbortController?.signal
+          if (!id || !context || !signal || signal.aborted || skipPanel.hidden || boardWithheld) return
+          const live = () => !signal.aborted && currentTaskId === id && !boardWithheld &&
+            currentTaskActions.has("edit") && sameTaskApiContext(context, currentTaskApiContext())
+          const day = skipDate.value
+          const version = skipVersion
+          const action = skipDate.disabled ? "undo" : "skip"
+          const labels = skipPanel.dataset
+          skipButton.disabled = true
+          skipHint.textContent = labels.busy!
+          await queueTaskWrite(id, async () => {
+            if (!live()) return
+            try {
+              if (write && (version === null || version !== currentTaskVersion || taskSaveConflict)) throw new Error()
+              const response = await fetch("/api/tasks/" + encodeURIComponent(currentTicketKey || id) + "/repeat", {
+                signal, headers: taskApiHeaders(context, { "Content-Type": "application/json" }),
+                ...(write ? { method: "POST", body: JSON.stringify({ action, day, version }) } : {}),
+              })
+              const state = await response.json()
+              if (!live()) return
+              if (!response.ok || !Number.isSafeInteger(state.version) ||
+                currentTaskVersion !== (write ? version : state.version)) throw new Error()
+              if (write) {
+                currentTaskVersion = state.version
+                showToast((action === "undo" ? labels.restored : labels.skipped)!, "success")
+              }
+              skipVersion = state.version
+              const choices: string[] = state.skipped ? [state.skipped] : state.dates
+              const format = new Intl.DateTimeFormat(document.documentElement.lang || "en-IE", {
+                timeZone: "UTC", weekday: "short", day: "numeric", month: "short", year: "numeric",
+              })
+              skipDate.replaceChildren(...choices.map(value => new Option(format.format(new Date(value)), value)))
+              skipDate.disabled = !!state.skipped
+              skipDate.hidden = !choices.length
+              skipButton.textContent = (state.skipped ? labels.undo : labels.skip)!
+              skipButton.hidden = !choices.length || (!!state.skipped && !state.canUndo)
+              skipButton.disabled = false
+              skipHint.textContent = (!choices.length ? labels.empty : state.skipped
+                ? (state.consumed && state.canUndo ? labels.consumed : labels.skipped)
+                : state.finite ? labels.finite : labels.hint)!
+            } catch {
+              if (!live()) return
+              skipButton.hidden = skipDate.hidden = true
+              skipHint.textContent = labels.error!
+            }
+          })
+        }
+        skipPanel.addEventListener("toggle", () => {
+          if (skipPanel.open) void previewRepeat(false)
+        }, { signal: __signal })
+        skipButton.addEventListener("click", () => void previewRepeat(true), { signal: __signal })
         async function saveRepeat(event: Event) {
           const field = event.target === repeat ? "recurrence_rule" : "recurrence_anchor"
           const input = field === "recurrence_rule" ? repeat : repeatAnchor

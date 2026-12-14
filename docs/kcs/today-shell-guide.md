@@ -33,6 +33,17 @@ These anchors stay on the same route, which keeps the page ingress-safe in Home 
 
 ## Common Jobs
 
+### See what is happening now
+
+1. In **Today → Overview**, open **Right now**. The strip uses the [household calendar](calendar-shell-guide.md) for the current Board. It checks today’s appointments and planned work in the household timezone each minute while open. A deadline alone does not reserve time.
+2. **Now** shows overlapping events, including all-day appointments. **Next** shows the next start today, including ties. Each group shows up to three events. Unassigned events appear under **Shared**. An empty line means no matching event was found. Other calendars may be unavailable or waiting for their next sync.
+3. Choose **Show names and titles** for details on this screen. The strip starts with anonymous time blocks. Closing the strip or hiding the tab clears the choice. This only changes the strip. The rest of Today still contains personal information.
+4. For a shared screen choose **Discreet wall display**. This separate view refreshes each minute. It receives anonymous labels and time blocks without names, event titles, locations, presence or links to the rest of Today. It still uses your signed-in account. Use a device with restricted navigation if others have physical access.
+
+A current Home Assistant administrator using ingress can choose **Show Home or Away** after turning on names. Only people visible on the household calendar with matching Home Assistant user IDs qualify, up to 24 per request. **Unknown** includes a missing person link, named zone, conflicting states or unavailable Core response. No location, tracker details or zone names are shown or saved. Standalone calendars work without Home Assistant.
+
+**If the strip is unavailable**, check that you can read the entire Board. Review hidden people and keywords in the household calendar and confirm calendar approvals and the latest sync. If access changes while the strip is open, it clears the previous result. Refresh Today after you regain access.
+
 ### Jump to the part of Today you need
 
 1. Open `Today`.

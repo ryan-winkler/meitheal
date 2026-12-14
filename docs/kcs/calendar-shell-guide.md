@@ -14,6 +14,8 @@ A saved Calendar shortcut with all task kinds is marked current only when Calend
 
 ## Common Jobs
 
+Select **Household** to [plan by person or print the household schedule](household-calendar.md). Use **Agenda** on a phone, **Three days** for a short plan or **Countdown** to see how long until the next event.
+
 ### Read and edit Event dates
 
 **All day** includes the end date. For a trip from 28 to 30 March, enter 30 March as **End**. Home Assistant and CalDAV use 31 March as the first day after the event. Meitheal converts this date once at each boundary. An all-day event without an end covers one day. A timed event that ends at midnight stops before the next day begins.
@@ -134,9 +136,9 @@ Meitheal syncs two kinds of calendar: Home Assistant calendar entities, and CalD
 
 Check these first:
 
-- **Sync direction (Home Assistant).** A Home Assistant calendar set to **↑ Export only** never brings changes into Meitheal. Choose **↓ Import only** or **↔ Bidirectional** with the direction selector on that calendar's card under **Settings → Connected Services → Calendar Sync**. CalDAV calendars only import.
+- **Sync direction (Home Assistant).** A Home Assistant calendar set to **↑ Export only** never brings changes into Meitheal. Choose **↓ Import only** or **↔ Bidirectional** with the direction selector on that calendar's card under **Settings → Connected Services → Calendar Sync**. Background CalDAV sync only imports. An administrator can separately link an event to a writable collection.
 - **Background sync.** Scheduled Home Assistant calendars share the **Home Assistant sync interval**. They also sync about 10 seconds after the current or next event changes. Direct CalDAV imports use their own frequency for each destination. **Manual only** stops automatic imports, including startup and entity changes. Use **Sync now** to import.
-- **Events Meitheal sent.** Meitheal adds "Added from Meitheal" to the description of events it sends to a calendar, and never imports those events back from Home Assistant or CalDAV. Manage the task in Meitheal. Edit the separate event in the calendar app.
+- **Events Meitheal sent.** Meitheal adds "Added from Meitheal" to the description of events it sends to a calendar, and never imports those events back from Home Assistant or CalDAV. For a one-way send, edit the separate event in the calendar app. For a linked event, use **Calendar links and changes** in Task Details.
 - **Shared CalDAV invitations.** Two calendars can contain the same invitation. Each has its own task. If a task from an older version was linked only by a display name used by more than one calendar, sync leaves that task alone and imports the two calendar copies separately. If an older link names exactly one calendar, sync attaches it to that calendar on the next import.
 - **Sync window.** Sync reads events from 7 days ago to 30 days ahead. A CalDAV event that started earlier still counts if its end overlaps the window. That includes events whose calendar supplies a duration instead of an end time. Very long filtered repeats can exceed the scan limit. If that happens, sync reports an incomplete import and still saves the other events.
 
@@ -146,11 +148,11 @@ To bring an edited title or all-day date back in step, make the calendar and Mei
 
 A calendar sync that changes a task advances its edit version, even if someone saved another field after the sync started. If a Home Assistant edit reports a version conflict, refresh the task and retry. A sync that leaves the task unchanged keeps its version.
 
-**Locations and notes.** Home Assistant and CalDAV imports store the event venue in **Location**. If you edit that field in Meitheal, your change stays in place. When an older import first gets its Location, sync removes the old leading 📍 location paragraph from Notes. A description from Home Assistant replaces the linked task’s description. Keep personal notes in a comment or checklist. CalDAV sync writes the description once, when it imports the event, and keeps notes you add in Meitheal after that. Home Assistant sync also adds the `calendar-sync` label to linked tasks and puts it back if it is removed. Leave that label in place.
+**Locations and notes.** Home Assistant and CalDAV imports store the event venue in **Location**. If you edit that field in Meitheal, your change stays in place. Both sources copy the description once on import. Later syncs preserve your notes, including any old location paragraph. You can remove a redundant paragraph after checking the Location field. Home Assistant sync also adds the `calendar-sync` label to linked tasks and puts it back if it is removed. Leave that label in place.
 
 ### A synced task completed itself, or a second task appeared
 
-**An imported event is missing from the provider.** Home Assistant reads from seven days ago to thirty days ahead. An event can move outside that window. CalDAV can also return an empty collection or fail to read one of several calendars. In either case Meitheal keeps the task, its completion state and its last confirmed dates. Those dates may be out of date. Check the original calendar and run sync again. If the appointment really was cancelled, remove the imported task in Meitheal. Check the series before removing a repeating task. A later occurrence can still appear.
+**An imported event is missing from the provider.** Home Assistant reads from seven days ago to thirty days ahead. An event can move outside that window. CalDAV can also return an empty collection or fail to read one of several calendars. In either case Meitheal keeps the task, its completion state and its last confirmed dates. Those dates may be out of date. Check the original calendar and run sync again. If the appointment really was cancelled, retire its dates in Task Details. The ticket and its history stay on the Board.
 
 **An event came back.** An event with the same provider ID on the same calendar can update the existing task. Two different provider IDs keep separate tasks even if both appointments have the same title. If an earlier release completed an appointment that is still scheduled, check the original date and reopen the task manually.
 
@@ -161,6 +163,21 @@ A calendar sync that changes a task advances its edit version, even if someone s
 **Deleting a synced task.** Sync does not restore a deleted standalone task when its calendar event is rescheduled and retains the same ID. For a repeating series, the next occurrence after the deleted one gets a new task when it comes up. You can change the sync interval or approve the same CalDAV collections again. The first collection approval after an upgrade also keeps this behavior when Meitheal can match the original Board, profile and exact collection path.
 
 If you change accounts, pause CalDAV, change the collection selection or change the Board approval, Meitheal keeps the old deletion in place. The same applies if only a display name survives or earlier changes prevent a reliable match. If later dates are missing, check the selected Board and calendar. To start over, create a new series with a new event ID in the source calendar.
+
+### Review imported dates
+
+Save the task and open **Scheduling → Calendar links and changes**. Choose the calendar that supplied the appointment. Editors can retire a whole import on this Board. For a series, choose a date to skip just that occurrence or retire that date and later dates. A moved CalDAV occurrence shows its original date too. **Restore dates** clears these exclusions and shows the latest dates supplied by the calendar. No action here changes the provider's event.
+
+If Home Assistant omitted an ID, check whether similar dates belong together. **Keep events separate** splits a guessed series at the next sync. The first date stays on this ticket and other dates get their own tickets. Restore excluded dates before separating. A split cannot be undone here.
+
+### Link a saved appointment
+
+1. An administrator with task edit access can open **Scheduling → Calendar links and changes** and choose an approved calendar. For Home Assistant, enable manual export. For standalone use, approve the CalDAV collection in Settings. The server must advertise permission to create events.
+2. Check the saved title and dates. **Create linked event** sends those fields and a unique reference. It leaves out your notes, location, labels and checklist. A Task uses its due date. Use an Event for a start and end. Supported CalDAV repeats are shared as a whole series. Manage invitations, exceptions, unsupported patterns and repeating Home Assistant events in their original calendar.
+3. Reopen this panel after making changes. Compare **Last shared**, **Saved task** and **Calendar**. Apply the combined changes when the edits affect different fields. Start and end are one edit. If both copies changed the same field, choose which value to keep. Independent edits are kept with that choice. Save and reopen after a concurrent edit.
+4. **Disconnect only** keeps both copies. **Delete from calendar** removes the linked appointment, including all dates of a linked series. Neither action deletes your task. Both keep a record to prevent another send to that destination.
+
+If the calendar cannot confirm a unique event, check the original calendar and refresh. Leave the attribution intact. Home Assistant checks around the original and saved dates and needs an event ID. A large move, an unavailable provider or a changed series can leave only disconnect available. If delivery is uncertain, an automatic retry could make a duplicate. A confirmed refusal allows a fresh review after you correct permissions.
 
 ### Send a task to Home Assistant
 

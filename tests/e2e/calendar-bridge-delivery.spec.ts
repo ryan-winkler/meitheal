@@ -381,3 +381,154 @@ for (const legacy of [false, true]) {
       expect(ha.serviceCalls.filter(call => call.service === "create_event")).toHaveLength(0)
     }))
 }
+
+test("linked HA writes require a unique receipt and the same UID after restart", async () =>
+  withCalendarFixture(async ha => {
+    ha.setStates([fixtureCalendar("calendar.family", 7)])
+    await initEntitySubscription()
+    await waitForInitialEntityHydration()
+    const { scope, binding } = await integrationFixture({
+      integration: "calendar", sourceId: "calendar.family", purpose: "calendar.sync",
+    })
+    const db = getPersistenceClient()
+    const repo = new TaskRepository(db, scope)
+    const id = randomUUID()
+    await repo.createTask({
+      id, title: "Visit", description: "Never shared", status: "pending", priority: 2, task_type: "task",
+      task_kind: "calendar_event", labels: "[]", area_id: "default", framework_payload: "{}", custom_fields: "{}",
+      progress: 0, parent_id: null, due_date: null, start_date: "2027-01-03", end_date: "2027-01-03",
+      color: null, assigned_to: null,
+    })
+    const { POST } = await import("../../apps/web/src/pages/api/calendar/review")
+    const call = (action?: string, version?: string) => integrationRoute(POST, "/api/calendar/review",
+      { task: id, target: binding.id, action, version })
+    const review = async () => {
+      const result = await call()
+      expect(result.status).toBe(200)
+      return result.json()
+    }
+    const before = await review()
+    expect(before.actions).toEqual(["create"])
+    const results = await Promise.all([call("create", before.version), call("create", before.version)])
+    expect(results.map(r => r.status).sort()).toEqual([200, 409])
+    expect(ha.calendarWrites).toHaveLength(1)
+    const created = ha.calendarWrites[0]!.event!
+    expect(created.description).not.toContain("Never shared")
+    expect(created.dtend).toBe("2027-01-04")
+    const provider = { uid: "visit", summary: "Visit", description: created.description, start: created.dtstart, end: created.dtend }
+    ha.setCalendarEvents([{ ...provider, description: undefined }])
+    expect((await review()).actions).toEqual(["unlink"])
+    ha.setCalendarEvents([provider, { ...provider, uid: "copy" }])
+    expect((await review()).actions).toEqual(["unlink"])
+    for (const second of [provider, { ...provider, uid: undefined }]) {
+      ha.setCalendarEvents([provider, second])
+      expect((await review()).actions).toEqual(["unlink"])
+    }
+    resetPersistenceForTests()
+    await ensureSchema()
+    ha.setCalendarEvents([provider])
+    const linked = await review()
+    expect(linked.actions).toContain("delete")
+    ha.setCalendarEvents([{ ...provider, uid: "copy" }])
+    expect((await call("delete", linked.version)).status).toBe(409)
+    ha.setCalendarEvents([{ ...provider, summary: "Remote title" }])
+    const local = new TaskRepository(getPersistenceClient(), (await integrationFixture({
+      integration: "calendar", sourceId: "calendar.family", purpose: "calendar.sync",
+    })).scope)
+    expect((await local.updateTask(id, { title: "Local title" })).ok).toBeTruthy()
+    const competing = await review()
+    expect(competing.conflicts).toEqual(["title"])
+    expect(competing.actions).not.toContain("merge")
+    expect((await call("pull", competing.version)).status).toBe(200)
+    expect((await local.findById(id))?.title).toBe("Remote title")
+    const check = await review()
+    expect((await call("delete", check.version)).status).toBe(200)
+    expect(ha.calendarWrites.at(-1)).toMatchObject({ type: "calendar/event/delete", uid: "visit" })
+    expect((await call("delete", check.version)).status).toBe(200)
+    expect(ha.calendarWrites).toHaveLength(2)
+    expect(await local.findById(id)).toBeTruthy()
+  }))
+
+test("an editor can retire, restore and separate missing-ID dates without reassigning the second task", async () =>
+  withCalendarFixture(async ha => {
+    const { binding, scope } = await integrationFixture({
+      integration: "calendar", sourceId: "calendar.family", purpose: "calendar.sync",
+    })
+    const { calendarFixtureConfig } = await import("../helpers/ordinary-integration-fixture")
+    const { syncFromHA } = await import("../../apps/web/src/domains/calendar")
+    const { POST } = await import("../../apps/web/src/pages/api/calendar/review")
+    const repo = new TaskRepository(getPersistenceClient(), scope)
+    await startCalendarSync(calendarFixtureConfig(binding))
+    const events = ["01", "08", "15", "22"].map(day => ({
+      summary: "Meet", start: "2027-01-" + day, end: "2027-01-" + String(Number(day) + 1).padStart(2, "0"),
+    }))
+    ha.setCalendarEvents(events.slice(0, 3))
+    await syncFromHA(binding.id)
+    const tasks = async () => (await repo.findAll({ limit: 10 })).tasks
+    const task = (await tasks())[0]!.id
+    const run = async (action: string, date?: string) => {
+      const body = { task, target: binding.id }
+      const result = await integrationRoute(POST, "/api/calendar/review", body)
+      expect(result.status).toBe(200)
+      const { version } = await result.json()
+      const answer = await integrationRoute(POST, "/api/calendar/review", { ...body, action, version, date })
+      expect(answer.status).toBe(200)
+    }
+    const dates = async () => Object.keys(await repo.getLinkedCalendarEvents("2027-01-01", "2027-01-31", "UTC"))
+    await run("omit", events[1]!.start)
+    await syncFromHA(binding.id)
+    expect(await dates()).toEqual(["2027-01-01", "2027-01-15"])
+    await run("restore")
+    expect(await dates()).toHaveLength(3)
+    await run("future", events[1]!.start)
+    expect(await dates()).toEqual(["2027-01-01"])
+    await run("retire")
+    expect(await dates()).toHaveLength(0)
+    await run("restore")
+    await run("omit", events[0]!.start)
+    expect((await repo.updateTask(task, { description: "My notes" })).ok).toBeTruthy()
+    ha.setCalendarEvents([{ ...events[0], description: "Changed provider notes" }])
+    await syncFromHA(binding.id)
+    await run("restore")
+    expect(await dates()).toEqual([events[0]!.start])
+    ha.setCalendarEvents(events.slice(0, 3).map(event => ({ ...event, description: "New provider notes" })))
+    await syncFromHA(binding.id)
+    expect((await repo.findById(task))?.description).toBe("My notes")
+    await run("separate")
+    ha.setCalendarEvents(events.slice(1, 3))
+    await syncFromHA(binding.id)
+    expect(await dates()).toEqual(expect.arrayContaining(["2027-01-01", "2027-01-08", "2027-01-15"]))
+    expect(await tasks()).toHaveLength(3)
+    ha.setCalendarEvents([events[0], events[2], events[3]])
+    await syncFromHA(binding.id)
+    await syncFromHA(binding.id)
+    expect(await tasks()).toHaveLength(4)
+    expect((await tasks()).some(row => row.start_date === "2027-01-08")).toBe(true)
+  }))
+
+test("a retired one-off remains independent when a third date appears", async () =>
+  withCalendarFixture(async ha => {
+    const { binding, scope } = await integrationFixture({
+      integration: "calendar", sourceId: "calendar.family", purpose: "calendar.sync",
+    })
+    const { calendarFixtureConfig } = await import("../helpers/ordinary-integration-fixture")
+    const { syncFromHA } = await import("../../apps/web/src/domains/calendar")
+    const { POST } = await import("../../apps/web/src/pages/api/calendar/review")
+    const repo = new TaskRepository(getPersistenceClient(), scope)
+    await startCalendarSync(calendarFixtureConfig(binding))
+    const events = ["01", "08", "15"].map(day => ({
+      summary: "Meet", start: "2027-01-" + day, end: "2027-01-" + String(Number(day) + 1).padStart(2, "0"),
+    }))
+    ha.setCalendarEvents(events.slice(0, 2))
+    await syncFromHA(binding.id)
+    const task = (await repo.findAll({ limit: 10 })).tasks.find(t => t.start_date === events[0]!.start)!.id
+    const route = (extra: object) => integrationRoute(POST, "/api/calendar/review", { task, target: binding.id, ...extra })
+    const { version } = await (await route({})).json()
+    expect((await route({ action: "retire", version })).status).toBe(200)
+    for (const dates of [events, events.slice(0, 1), events]) {
+      ha.setCalendarEvents(dates)
+      await syncFromHA(binding.id)
+      expect(Object.keys(await repo.getLinkedCalendarEvents("2027-01-01", "2027-01-31", "UTC")).sort())
+        .toEqual(["2027-01-08", "2027-01-15"])
+    }
+  }))

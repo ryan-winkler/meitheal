@@ -12,6 +12,12 @@ description: "Implement client controls that work with the application lifecycle
 
 Meitheal's frontend runs entirely as Astro SSR with client-side JavaScript in `<script>` blocks. This creates specific patterns and pitfalls around event listener management, especially during development with Vite's Hot Module Replacement (HMR).
 
+## Repeated DOM calls in production
+
+Keep direct DOM calls readable in source. The production client build uses the TypeScript parser to find repeated direct browser calls and shares a small helper within a module before minification. It preserves the method receiver and arguments. Optional calls, callbacks and modules that might bind a replacement global keep their original calls.
+
+If a browser interaction differs between dev and the built app, run the compact DOM tests, build the web application and reproduce it against the built script. Check the original and emitted call sites together. Run the existing asset budget after any changes to the build pass.
+
 ## Critical Pattern: AbortSignal for Listener Cleanup
 
 Astro's `pageLifecycle.onPageLoad(signal)` provides an `AbortSignal` that aborts on page navigation. **Every `addEventListener` call must pass `{ signal }` to prevent listener accumulation.**

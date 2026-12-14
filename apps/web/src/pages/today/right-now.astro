@@ -1,0 +1,59 @@
+---
+import { resolveBoardPageScope, boardScopeResponse } from "@lib/board-http"
+import { formatDayHeading, formatTimeInZone, isValidTimezone } from "@lib/date"
+import { readStoredHouseholdTimezone } from "@lib/task-queries"
+import { readRightNow, type RightNow } from "@lib/today-right-now"
+import "../../styles/global.css"
+
+// A shared display must never receive the rest of Today, including shell
+// metadata, assignees or previews. There is deliberately no detailed mode.
+const result = await resolveBoardPageScope(Astro)
+if (!result.ok) return boardScopeResponse(result.errorCode)
+Astro.response.headers.set("Cache-Control", "private, no-store")
+const timezone = Astro.locals.timezone && isValidTimezone(Astro.locals.timezone)
+  ? Astro.locals.timezone : await readStoredHouseholdTimezone()
+const now = new Date()
+let data: RightNow | undefined
+try {
+  data = await readRightNow(result.scope, timezone)
+} catch {
+  Astro.response.status = 503
+}
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="refresh" content="60" />
+    <title>Right now · Meitheal</title>
+  </head>
+  <body>
+    <main>
+      <h1>Right now</h1>
+      <p>{formatDayHeading(now, "en-IE", timezone)} · {formatTimeInZone(now, timezone)} · Discreet display</p>
+      {!data ? <p role="status">Schedule unavailable. Retrying in a minute.</p>
+        : !data.rows.length ? <p>No events left today.</p>
+        : <div class="columns">
+          {data.rows.map(row => <section class="card">
+            <h2>{row.name}</h2>
+            <h3>Now</h3>
+            {row.current.length ? row.current.map(item => <p>{item.time}</p>) : <p>—</p>}
+            <h3>Next</h3>
+            {row.next.length ? row.next.map(item => <p>{item.time}</p>) : <p>—</p>}
+          </section>)}
+        </div>}
+      {data?.truncated && <p>Some events are omitted.</p>}
+    </main>
+  </body>
+</html>
+
+<style>
+  body { min-height: 100dvh; overflow: auto; display: block; }
+  main { padding: clamp(20px, 5vw, 72px); font-size: clamp(1rem, 2.2vw, 2rem); }
+  .columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15em), 1fr)); gap: 20px; margin-block: 1em; }
+  .card { padding: 1em; font-variant-numeric: tabular-nums; }
+  h1 { font-size: 1.5em; font-weight: 650; }
+  h2 { font-size: 1.15em; font-weight: 600; }
+  h3 { font-size: .75em; margin-top: 1em; color: var(--accent-text); }
+</style>

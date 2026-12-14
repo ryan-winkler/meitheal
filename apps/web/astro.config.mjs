@@ -4,6 +4,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { minify } from "terser";
+import { compactDomCalls } from "./scripts/compact-dom-calls.mjs";
 
 // ── Single source of truth for version ──────────────────────────────
 // Read from meitheal-hub/config.yaml at build time. This value is
@@ -90,7 +91,7 @@ export default defineConfig({
         await Promise.all(jsFiles.map(async (name) => {
           const target = new URL(name, astroDir)
           const source = readFileSync(target, "utf8")
-          const result = await minify(source, {
+          const result = await minify(compactDomCalls(source), {
             module: true,
             ecma: 2020,
             compress: { passes: 3, hoist_funs: true },

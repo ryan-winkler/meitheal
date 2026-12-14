@@ -389,6 +389,19 @@ try {
                         <option value="completion_date">{t("task_detail.repeat_completed", locale)}</option>
                       </select>
                       <small id="td-repeat-hint" class="text-xs text-text-secondary">{t("task_detail.repeat_fallback", locale)}</small>
+                      <details id="td-repeat-dates" hidden class="col-span-full min-w-0 text-xs"
+                        data-skip={t("task_detail.repeat_skip", locale)} data-undo={t("task_detail.repeat_undo", locale)}
+                        data-busy={t("task_detail.repeat_busy", locale)} data-empty={t("task_detail.repeat_empty", locale)}
+                        data-error={t("task_detail.repeat_error", locale)} data-consumed={t("task_detail.repeat_consumed", locale)}
+                        data-finite={t("task_detail.repeat_finite", locale)} data-hint={t("task_detail.repeat_hint", locale)}
+                        data-skipped={t("task_detail.repeat_skipped", locale)} data-restored={t("task_detail.repeat_restored", locale)}>
+                        <summary class="cursor-pointer font-medium py-2">{t("task_detail.repeat_dates", locale)}</summary>
+                        <div class="flex flex-wrap gap-2 items-center">
+                          <select hidden class="form-select flex-1 text-xs min-w-0" id="td-skip-date" aria-label={t("task_detail.repeat_choose", locale)} aria-describedby="td-skip-hint"></select>
+                          <button hidden type="button" class="btn btn-secondary btn-sm" id="td-skip-button">{t("task_detail.repeat_skip", locale)}</button>
+                        </div>
+                        <p id="td-skip-hint" role="status" class="mt-1 text-text-secondary"></p>
+                      </details>
                     </div>
                   </div>
 
@@ -425,6 +438,10 @@ try {
                 </div>
 
                     <p id="td-routine-date-hint" class="text-xs text-text-secondary" hidden>A generated Routine task keeps its original date.</p>
+                <details id="td-calendar-review" class="td-event-schedule">
+                  <summary><Icon name="calendar-event" size={16} sprite /> Calendar links and changes</summary>
+                  <div data-review class="grid gap-2 p-2 text-sm break-words" aria-live="polite"></div>
+                </details>
                 <details id="td-event-schedule" class="td-event-schedule">
                   <summary>
                     <Icon name="calendar-event" size={16} sprite />

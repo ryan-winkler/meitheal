@@ -311,7 +311,27 @@ export function initCalendarPage(signal: AbortSignal): void {
     else mobileAgendaRequest?.abort()
   }, { signal })
 
+  let countdownTimer: number | undefined
+  function updateCountdown() {
+    clearTimeout(countdownTimer)
+    const display = month.querySelector("[data-countdown]")
+    if (!display || signal.aborted) return
+    const now = Date.now()
+    const remaining = Array.from(month.querySelectorAll<HTMLElement>(".household-ticket[data-start]"))
+      .filter(el => Number(el.dataset.start) > now)
+      .sort((a, b) => Number(a.dataset.start) - Number(b.dataset.start))[0]
+    const ms = Number(remaining?.dataset.start) - now
+    const minutes = Math.ceil(ms / 60_000)
+    const time = minutes >= 1440 ? Math.floor(minutes / 1440) + "d " + Math.floor(minutes % 1440 / 60) + "h"
+      : minutes > 59 ? Math.floor(minutes / 60) + "h " + minutes % 60 + "m" : minutes + "m"
+    display.textContent = remaining ? "In " + time + " · " + remaining.querySelector("strong")?.textContent
+      : "No upcoming event in this view"
+    if (remaining) countdownTimer = window.setTimeout(updateCountdown, ms % 60_000 || 60_000)
+  }
+  signal.addEventListener("abort", () => clearTimeout(countdownTimer), { once: true })
+
   function previewEvents() {
+    updateCountdown()
     previewsRequest?.abort()
     hydrateDayView()
     hydrateMobileAgenda()
@@ -614,16 +634,65 @@ export function initCalendarPage(signal: AbortSignal): void {
     if (restoreFocus) focusMonthDay(closedDay)
   }
 
+  shell.addEventListener("reset", event => {
+    if (event.target instanceof HTMLFormElement) event.target.closest("dialog")?.close()
+  }, { signal })
+  shell.addEventListener("submit", async event => {
+    const form = event.target
+    if (!(form instanceof HTMLFormElement) || !form.matches("[data-planner-form]")) return
+    event.preventDefault()
+    if (!calendarContext || !sameTaskApiContext(calendarContext, currentTaskApiContext())) return
+    const button = form.querySelector<HTMLButtonElement>("[type=submit]")!
+    if (button.disabled) return
+    button.disabled = true
+    const values = new FormData(form)
+    const task = form.dataset.task
+    const body = task ? { task, also: values.getAll("also") } : { settings: JSON.stringify(Object.fromEntries(values)) }
+    const alert = form.querySelector("[role=alert]")!
+    alert.textContent = "Saving…"
+    try {
+      const response = await fetch("/api/calendar/planner", {
+        method: "POST", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+        headers: taskApiHeaders(calendarContext, { "content-type": "application/json" }),
+        body: JSON.stringify({ ...body, version: form.closest<HTMLElement>("[data-version]")!.dataset.version }),
+      })
+      const data = await response.json()
+      if (signal.aborted || !sameTaskApiContext(calendarContext, currentTaskApiContext())) return
+      if (!response.ok || !data.ok) {
+        alert.textContent = data.detail || "Refresh this Board and try again."
+        return
+      }
+      form.closest("dialog")?.close()
+      showToast("Household calendar saved", "success")
+      await refresh(new URL(desired))
+    } catch {
+      alert.textContent = "Could not confirm your changes. Refresh the calendar before trying again."
+    } finally { button.disabled = false }
+  }, { signal })
+
   shell.addEventListener("click", event => {
     if (event.defaultPrevented) return
     const target = event.target as Element
+    if (target.closest("[data-planner-print]")) return window.print()
+    const also = target.closest<HTMLElement>("[data-also]")
+    if (also) {
+      const dialog = byId("household-also") as HTMLDialogElement
+      const ticket = also.parentElement!.querySelector<HTMLElement>("[data-task-id]")!
+      dialog.querySelector("form")!.dataset.task = ticket.dataset.taskId!
+      dialog.querySelector("[data-also-title]")!.textContent = ticket.querySelector("strong")!.textContent
+      dialog.querySelector("[role=alert]")!.textContent = ""
+      const selected = new Set(JSON.parse(also.dataset.also!))
+      for (const input of dialog.querySelectorAll("input")) input.checked = selected.has(input.value)
+      dialog.showModal()
+      return
+    }
     const navLink = target.closest<HTMLAnchorElement>("[data-calendar-nav]")
     if (navLink) {
       if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
       event.preventDefault()
       const destination = new URL(navLink.href)
       const next = new URL(desired)
-      for (const key of ["calView", "year", "month", "date"]) {
+      for (const key of ["calView", "year", "month", "date", "planner", "span", "countdown"]) {
         const value = destination.searchParams.get(key)
         if (value === null) next.searchParams.delete(key)
         else next.searchParams.set(key, value)
@@ -647,6 +716,11 @@ export function initCalendarPage(signal: AbortSignal): void {
       const view = new URL("/calendar", location.origin)
       const current = new URLSearchParams(location.search)
       if (current.has("calView")) view.searchParams.set("calView", parseCalendarViewMode(current.get("calView")))
+      if (month.querySelector("[data-household]")) {
+        view.searchParams.set("planner", current.get("planner") === "agenda" ? "agenda" : "people")
+        if (current.get("span") === "3") view.searchParams.set("span", "3")
+        if (current.get("countdown") === "on") view.searchParams.set("countdown", "on")
+      }
       for (const key of ["year", "month", "date"]) {
         const value = current.get(key)?.trim()
         if (value && (key === "date" ? /^\d{4}-\d{2}-\d{2}$/ : /^\d{1,4}$/).test(value)) view.searchParams.set(key, value)
@@ -685,7 +759,7 @@ export function initCalendarPage(signal: AbortSignal): void {
       return
     }
     const gcalTaskId = target.closest<HTMLElement>(
-      "[data-cal-hourly] [data-task-id], #cal-mobile-agenda-items [data-task-id]",
+      "[data-cal-hourly] [data-task-id], #cal-mobile-agenda-items [data-task-id], .household-ticket",
     )?.dataset.taskId
     if (gcalTaskId) {
       openTaskDetailHandoff(gcalTaskId)
@@ -872,6 +946,7 @@ export function initCalendarPage(signal: AbortSignal): void {
   const rememberedArea = readCalendarTaskFilters(desired.searchParams).area === undefined ? getRememberedAreaId() : ""
   const shouldDefaultMobileDay = window.innerWidth <= 768
     && !desired.searchParams.has("calView")
+    && !desired.searchParams.has("planner")
     && month.dataset.calendarMode !== "day"
 
   if (shouldDefaultMobileDay) {

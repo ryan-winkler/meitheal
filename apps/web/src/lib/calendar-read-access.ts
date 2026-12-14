@@ -1,5 +1,5 @@
 import type { APIContext } from "astro"
-import { CALENDAR_ENTITY_SETTINGS, calendarModeForEntity, configuredCalendarEntityIds } from "@domains/calendar"
+import { visibleCalendarDates, CALENDAR_ENTITY_SETTINGS, calendarModeForEntity, configuredCalendarEntityIds } from "@domains/calendar"
 import { CalendarFeature, getCalendarEntityFeatures, listCalendarEvents } from "@domains/ha"
 import {
   canReadBoardAggregate, getPersistenceClient, SettingsRepository, validateIntegrationScope, type BoardScope, type WorkBinding,
@@ -70,8 +70,12 @@ export async function readCalendarFeed({ request, url, locals }: APIContext, sco
     if (access instanceof Response) return access
     if (!await operationAllowed()) return apiError("Calendar access changed.", 409)
     if (adminPreview) return apiJson({ entity_id: entityId, events })
+    const approved = await requestIntegrationBinding(scope, "calendar", "calendar.sync", { entity_id: entityId }, read)
+    if (!approved?.ok) return apiError("Calendar access changed.", 409)
+    const visible = await visibleCalendarDates(approved.value.binding, events, locals.timezone || "Europe/Dublin", start, end, operationAllowed)
+    if (!await operationAllowed()) return apiError("Calendar access changed.", 409)
     return apiJson({
-      ok: true, entity_id: entityId, events,
+      ok: true, entity_id: entityId, events: visible,
       supported_features: {
         create: (features & CalendarFeature.CREATE_EVENT) !== 0,
         update: (features & CalendarFeature.UPDATE_EVENT) !== 0,

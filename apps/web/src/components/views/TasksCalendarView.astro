@@ -19,6 +19,7 @@ import { taskViewUrl } from "../../lib/task-view-route"
 import SignalBar from "../layout/SignalBar.astro"
 import FilterToolbar from "../ui/FilterToolbar.astro"
 import Icon from "../ui/Icon.astro"
+import HouseholdCalendar from "./HouseholdCalendar.astro"
 import CalendarRoutinePreview from "./CalendarRoutinePreview.astro"
 
 interface Props {
@@ -33,7 +34,9 @@ const todayStr = calendarToday(tz)
 const normalizedWeekStart = normalizeWeekStart(weekStart)
 
 const url = new URL(Astro.request.url)
+const plannerRequested = ["people", "agenda"].includes(url.searchParams.get("planner") || "")
 const cal = resolveCalendarViewState({
+  weekLength: plannerRequested && url.searchParams.get("span") === "3" ? 3 : 7,
   viewParam: url.searchParams.get("calView"),
   dateParam: url.searchParams.get("date"),
   yearParam: url.searchParams.get("year"),
@@ -42,7 +45,8 @@ const cal = resolveCalendarViewState({
   weekStart: normalizedWeekStart,
 })
 
-function calendarHref(targetSpec?: Partial<CalendarNavTarget>) {
+const household = cal.view !== "year" && plannerRequested
+function calendarHref(targetSpec?: Partial<CalendarNavTarget>, planner = household) {
   const target = taskViewUrl(url, "calendar")
   target.pathname = `/boards/${encodeURIComponent(scope.boardId)}`
   target.searchParams.delete("calendarRefresh")
@@ -50,7 +54,12 @@ function calendarHref(targetSpec?: Partial<CalendarNavTarget>) {
   target.searchParams.delete("comment")
 
   const nextView = targetSpec?.view ?? cal.view
-  if (nextView === "month") target.searchParams.delete("calView")
+  if (planner && nextView !== "year") {
+    target.searchParams.set("planner", url.searchParams.get("planner") === "agenda" ? "agenda" : "people")
+  } else {
+    for (const key of ["planner", "span", "countdown"]) target.searchParams.delete(key)
+  }
+  if (nextView === "month" && !planner) target.searchParams.delete("calView")
   else target.searchParams.set("calView", nextView)
 
   if (targetSpec?.year === undefined && targetSpec?.month === undefined && targetSpec?.date === undefined) {
@@ -71,13 +80,13 @@ function calendarHref(targetSpec?: Partial<CalendarNavTarget>) {
 
 const filter = createCalendarTaskFilter(url.searchParams, tz)
 let calendarAvailable = true
-if (url.searchParams.has("calendarRefresh")) Astro.response.headers.set("Cache-Control", "no-store")
+if (household || url.searchParams.has("calendarRefresh")) Astro.response.headers.set("Cache-Control", "no-store")
 
 const tasksByDay: Record<string, Pick<CalendarDayInfo, "count" | "colors" | "haEvents" | "scheduledEvents">> = {}
 let rangeTotal = 0
 let rangeHAEvents = 0
 
-try {
+if (!household) try {
   await ensureSchema()
   const repo = new TaskRepository(getPersistenceClient(), scope)
 
@@ -121,7 +130,7 @@ interface CalDay {
 
 const monthPrefix = `${String(cal.year).padStart(4, "0")}-${String(cal.month + 1).padStart(2, "0")}`
 const monthGrid: CalDay[][] = []
-if (cal.view === "month") {
+if (cal.view === "month" && !household) {
   const firstDow = new Date(Date.UTC(cal.year, cal.month, 1)).getUTCDay()
   const startDayOfWeek = (firstDow - weekStartIndex(normalizedWeekStart) + 7) % 7
   const totalDays = daysInUtcMonth(cal.year, cal.month)
@@ -159,7 +168,7 @@ const scheduledDayCount = Object.values(tasksByDay).filter(day => day.count > 0)
 const itemWord = rangeTotal === 1 ? "item" : "items"
 const dayWord = scheduledDayCount === 1 ? "day" : "days"
 const haEventWord = rangeHAEvents === 1 ? "synced event" : "synced events"
-const periodLabel = cal.view === "day" ? "day" : cal.view === "week" ? "week" : cal.view === "year" ? "year" : "month"
+const periodLabel = cal.weekDays.length === 3 ? "three days" : cal.view
 const agendaNote = filter.matches && !Object.values(tasksByDay).some(day => day.count)
   ? `No tasks match these filters this ${periodLabel}.`
   : cal.view === "day"
@@ -203,25 +212,31 @@ const hourlySlots = Array.from({ length: 24 }, (_, hour) => {
       data-calendar-mode={cal.view}
       data-calendar-anchor={cal.anchorDate}
       data-calendar-available={String(calendarAvailable)}
-      data-calendar-events={String(filter.showConnectedEvents)}
+      data-calendar-events={String(!household && filter.showConnectedEvents)}
     >
-      {calendarAvailable && <SignalBar>
+      {calendarAvailable && !household && <SignalBar>
         <span id="calendar-signal-summary">
           <strong>{rangeTotal}</strong> {itemWord} across <strong>{scheduledDayCount}</strong> {dayWord}
           {filter.showConnectedEvents && <> · <strong>{rangeHAEvents}</strong> {haEventWord}</>}
         </span>
       </SignalBar>}
 
-      {calendarAvailable && <CalendarRoutinePreview {scope} today={todayStr} />}
+      {calendarAvailable && !household && <CalendarRoutinePreview {scope} today={todayStr} />}
 
       <section class="card calendar-card" aria-labelledby="calendar-month-heading">
         <div class="card-header calendar-controls">
           <div class="calendar-heading-group">
+            <a class="btn btn-sm btn-secondary household-toggle" data-calendar-nav="household"
+              href={calendarHref({ view: cal.view === "year" ? "month" : cal.view, year: cal.year, month: cal.month, date: cal.anchorDate }, !household)}
+              title={household ? "Return to Calendar" : "Household calendar"} aria-label={household ? "Return to Calendar" : "Household calendar"}>
+              <Icon name={household ? "calendar" : "users"} size={16}/>
+              <span>{household ? "Calendar" : "Household"}</span>
+            </a>
             <h2 class="card-title" id="calendar-month-heading">
               <span class="cal-heading__full">{cal.heading}</span>
               <span class="cal-heading__short">{cal.shortHeading}</span>
             </h2>
-            {cal.view === "month" && (
+            {!household && cal.view === "month" && (
               <button
                 type="button"
                 id="cal-mobile-month-toggle"
@@ -289,6 +304,8 @@ const hourlySlots = Array.from({ length: 24 }, (_, hour) => {
           </div>
         </div>
 
+        {household ? <HouseholdCalendar {scope} {cal} {canCreate} timezone={tz} today={todayStr}
+          href={calendarHref({ view: cal.view, year: cal.year, month: cal.month, date: cal.anchorDate })}/> : <>
         {/* ───────── DAY VIEW ───────── */}
         {cal.view === "day" && (
           <div
@@ -541,6 +558,7 @@ const hourlySlots = Array.from({ length: 24 }, (_, hour) => {
         <p class="card-footer calendar-agenda-note">
           {calendarAvailable ? agendaNote : "Calendar counts are temporarily unavailable."}
         </p>
+        </>}
       </section>
     </div>
 
@@ -692,6 +710,8 @@ const hourlySlots = Array.from({ length: 24 }, (_, hour) => {
     gap: 10px 16px;
     padding: 12px 16px;
   }
+  .calendar-heading-group { display:flex; align-items:center; gap:10px; min-width:0 }
+  .household-toggle { flex-shrink:0; gap:5px }
   .calendar-controls h2 {
     font-size: 16px;
     margin: 0;
@@ -1459,6 +1479,7 @@ const hourlySlots = Array.from({ length: 24 }, (_, hour) => {
     .calendar-month {
       gap: 0;
     }
+    .calendar-card:has(.household) { padding: 6px }
     .calendar-month > .signal-bar,
     #calendar-signal-summary {
       display: none;
@@ -1487,28 +1508,20 @@ const hourlySlots = Array.from({ length: 24 }, (_, hour) => {
       color: var(--accent-text, var(--accent));
     }
     .calendar-controls {
-      padding: 8px 12px;
+      padding: 8px;
       gap: 8px;
       display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-columns: minmax(0, 1fr);
       align-items: center;
     }
-    .calendar-heading-group {
-      grid-column: 1;
-      grid-row: 1;
-      min-width: 0;
-    }
+    .calendar-heading-group, .calendar-navigation { justify-content:space-between }
     .calendar-toolbar-actions {
       display: contents;
     }
     .calendar-navigation {
-      grid-column: 2;
-      grid-row: 1;
       gap: 4px;
     }
     .cal-view-switcher {
-      grid-column: 1 / -1;
-      grid-row: 2;
       width: 100%;
     }
     .cal-view-switcher > .btn {
@@ -1518,7 +1531,10 @@ const hourlySlots = Array.from({ length: 24 }, (_, hour) => {
       font-size: 12px;
       min-height: 32px;
     }
-    .calendar-month[data-calendar-mode="month"] #calendar-month-heading {
+    .household-toggle { padding:6px; min-width:40px; min-height:40px }
+    .calendar-heading-group > .household-toggle span { display:none }
+    .calendar-heading-group > :is(h2,.cal-mobile-month-toggle) { min-width:0; white-space:normal; text-align:right }
+    .calendar-month[data-calendar-mode="month"]:not(:has(.household)) #calendar-month-heading {
       display: none;
     }
     #calendar-month-heading {
@@ -1721,6 +1737,7 @@ const hourlySlots = Array.from({ length: 24 }, (_, hour) => {
       padding: 8px 12px;
     }
     .cal-day-view__summary,
+    #calendar-shell:has(.household) .cal-mobile-fab,
     #calendar-shell:has(.calendar-month[data-calendar-mode="day"]) .cal-mobile-fab {
       display: none;
     }

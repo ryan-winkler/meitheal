@@ -43,21 +43,21 @@ import {
  */
 import {
   onEntityChange,
-  listCalendarEvents,
+  listCalendarEvents, calendarSnapshot,
   dispatchCalendarEvent,
   calendarCreationAvailable,
   emitCalendarSynced,
   type CalendarEvent
 } from "../ha"
 import { createLogger, defaultRedactionPatterns } from "@meitheal/domain-observability"
-import type { SyncTaskMutation } from "@domains/tasks"
+import { acceptsCalendarDate, calendarDecisions, type CalendarDecision, type SyncTaskMutation } from "@domains/tasks"
 import { haEventOperationAllowed } from "../../lib/webhook-dispatcher"
 import { isClosedStatus, isDoneStatus, STATUS } from "../../lib/status-config"
 import {
   calendarDayFromInput,
   calendarToday,
   calendarEventDay,
-  compareCalendarStarts,
+  compareCalendarStarts, calendarOccurrenceStartKey,
   formatTimeInZone,
   normalizeCalendarEventSummary
 } from "../../lib/date"
@@ -683,7 +683,6 @@ async function readSyncedTaskFields(
 }
 
 interface PreviousSyncedFields {
-  legacyLocation: boolean
   title?: string | undefined
   start?: string | undefined
   end?: string | null | undefined
@@ -700,7 +699,6 @@ function readPreviousSyncedFields(payload: string | null): PreviousSyncedFields 
     const text = (value: unknown) => (typeof value === "string" ? value : undefined)
     return {
       title: text(parsed.summary),
-      legacyLocation: !("location" in parsed),
       location: text(parsed.location) ?? null,
       start: text(parsed.start) ?? text(parsed.dtstart),
       end: text(parsed.effective_end) ?? text(parsed.end) ?? text(parsed.dtend) ?? null,
@@ -796,13 +794,9 @@ export function planInboundCalendarUpdate(
     plan.dueDate = incoming.start
     plan.updateDueDate = true
   }
-  if (
-    unchanged(current.start_date, previous?.start) ||
-    (legacyPayload && current.start_date == null)
-  ) {
+  if ((unchanged(current.start_date, previous?.start) || (legacyPayload && current.start_date == null)) &&
+      (unchanged(current.end_date, previous?.end) || (legacyPayload && current.end_date == null))) {
     plan.startDate = incoming.start
-  }
-  if (unchanged(current.end_date, previous?.end) || (legacyPayload && current.end_date == null)) {
     plan.endDate = incoming.end
   }
   if (nextKind !== kind) plan.taskKind = nextKind
@@ -848,7 +842,7 @@ export function planInboundCalendarUpdate(
   }
   if (importedBySync && calendarOwned && (!closed || plan.status) && previous &&
       previous.location !== (incoming.location ?? null)) {
-    plan.eventLocation = { previous: previous.location ?? null, next: incoming.location ?? null, legacy: previous.legacyLocation }
+    plan.eventLocation = { previous: previous.location ?? null, next: incoming.location ?? null }
   }
   // The commit writes each planned field only while it still holds the value read here.
   const snapshot = (value: unknown) =>
@@ -907,6 +901,7 @@ export interface SeriesOccurrenceEntry {
 
 export interface GroupedCalendarSeries<T> {
   seriesUid: string
+  separated?: boolean
   legacyCandidateUids: string[]
   /**
    * Keys an earlier release used for this series. They are tried only after every current
@@ -1082,13 +1077,33 @@ function haOccurrenceKey(summary: string, start: string): string | null {
   return Number.isFinite(instant) ? `${normalizeCalendarEventSummary(summary)}::${instant}` : null
 }
 
+// A nonempty read still supersedes the last date list when all returned dates
+// were hidden on this Board. Leave the task and its comparison baseline alone.
+function refreshHiddenDates(
+  changes: SyncTaskMutation[], source: "ha.calendar_sync" | "caldav", entityId: string, externalId: string,
+  link: { taskId: string, confirmationId: string, payload?: string | null, suppressed?: boolean } | undefined,
+  dates: Array<{ start: string, end?: string | undefined, originalStart?: string | undefined }>, today: string, timezone: string
+) {
+  if (!link?.payload || link.suppressed || !dates.length) return
+  const { occurrences } = selectRepresentativeOccurrence(dates, today, timezone)
+  const payload = JSON.stringify({ ...JSON.parse(link.payload), occurrences: occurrences.map(o => ({
+    original_start: o.originalStart, start: o.start, end: o.end, effective_end: o.effectiveEndDay
+  })) })
+  if (payload !== link.payload) changes.push({
+    kind: "update", taskId: link.taskId, updatedAt: Date.now(),
+    confirmation: { source: "calendar", entityId, externalId, confirmationSource: source, confirmationId: link.confirmationId, payload }
+  })
+}
+
 function groupHAEventsIntoSeries(
   entityId: string,
   events: CalendarEvent[],
   todayStr: string,
   timezone: string,
   /** Series keys that already have a task: such a series stays grouped while fewer dates are visible. */
-  knownSeriesKeys: ReadonlyMap<string, { payload?: string | null | undefined; suppressed?: boolean }>
+  knownSeriesKeys: ReadonlyMap<string, { payload?: string | null | undefined; suppressed?: boolean }>,
+  decisions: Map<string, CalendarDecision>,
+  hidden: Map<string, CalendarEvent[]>
 ): GroupedCalendarSeries<CalendarEvent>[] {
   const withUid = new Map<string, CalendarEvent[]>()
   const withoutUid = new Map<string, CalendarEvent[]>()
@@ -1156,7 +1171,14 @@ function groupHAEventsIntoSeries(
     group: CalendarEvent[],
     aliasCandidateUids: string[] = []
   ) => {
-    const selected = selectRepresentativeOccurrence(group, todayStr, timezone)
+    const decision = decisions.get(seriesUid) ?? aliasCandidateUids.map(uid => decisions.get(uid)).find(Boolean)
+    const visible = group.filter(evt => acceptsCalendarDate(decision, evt.start, timezone))
+    if (!visible.length) {
+      const key = [seriesUid, ...aliasCandidateUids].find(uid => decisions.has(uid))
+      if (key) hidden.set(key, group)
+      return
+    }
+    const selected = selectRepresentativeOccurrence(visible, todayStr, timezone)
     const explicitRRule =
       group.map((evt) => normalizeRRule(evt.rrule)).find((r): r is string => r !== null) ?? null
     const inferredRecurrenceRule =
@@ -1177,7 +1199,7 @@ function groupHAEventsIntoSeries(
       representativeEndDate: repEnd,
       recurrenceRule: explicitRRule,
       inferredRecurrenceRule,
-      occurrences: selected.occurrences
+      occurrences: visible.length === group.length ? selected.occurrences : selectRepresentativeOccurrence(group, todayStr, timezone).occurrences
     })
   }
 
@@ -1193,6 +1215,20 @@ function groupHAEventsIntoSeries(
     const collision = savedKeys.has(keyUid) && savedKeys.get(keyUid) !== key
     const sourceUid = keyUid + "::source"
     const seriesKeyUid = collision || knownSeriesKeys.has(sourceUid) ? sourceUid : keyUid
+    const decision = decisions.get(seriesKeyUid)
+    if (decision?.separate || legacyPerOcc.some(uid => decisions.has(uid))) {
+      const handled = new Set<string>()
+      for (const [i, evt] of group.entries()) {
+        const id = decision?.first && calendarOccurrenceStartKey(evt.start, timezone) === calendarOccurrenceStartKey(decision.first, timezone)
+          ? seriesKeyUid : legacyPerOcc[i]!
+        if (handled.has(id)) continue
+        handled.add(id)
+        const count = seriesList.length
+        finalizeGroup(id, [id], [evt])
+        if (seriesList.length > count) seriesList[count]!.separated = true
+      }
+      continue
+    }
     // A verified exact identity takes precedence over an unavailable alias.
     const priorKeys = knownSeriesKeys.has(seriesKeyUid) ? [] : [...(priorHouseholdKeys.get(key) ?? [])]
     // An unverified alias cannot group or suppress independently confirmed
@@ -1235,6 +1271,25 @@ function groupHAEventsIntoSeries(
   }
 
   return seriesList
+}
+
+/** Keep a live HA overlay from drawing dates the Board has retired.
+ * Never match an identified event to another UID by title. */
+export async function visibleCalendarDates(binding: WorkBinding, events: CalendarEvent[], timezone: string,
+  start: string, end: string, allowed: () => Promise<boolean>) {
+  const { decisions } = await calendarDecisions((await getStoreModule()).getPersistenceClient(), binding, binding.sourceId)
+  if (!decisions.size) return events
+  const entity = binding.sourceId
+  let rows = events
+  if (events.some(event => !event.uid) && [...decisions.keys()].some(uid => !uid.startsWith("ha-cal-"))) {
+    const timestamp = (value: string) => value.length === 10 ? value + "T00:00:00Z" : value
+    rows = await calendarSnapshot(entity, timestamp(start), timestamp(end), allowed)
+  }
+  return rows.filter(event => {
+    const keys = event.uid ? [event.uid] : [`ha-cal-${entity}-${event.summary}-${event.start}`,
+      ...haSeriesKeyUids(entity, [event], timezone)]
+    return keys.every(key => acceptsCalendarDate(decisions.get(key), event.start, timezone))
+  })
 }
 
 /** Inner sync logic — always called within concurrency guard */
@@ -1294,8 +1349,21 @@ async function _syncEntityFromHAInner(
     let skipped = 0
 
     // ── Loop prevention: skip events that Meitheal pushed outbound or reminded ──
+    const repository = new TaskRepository(client, context.scope)
+    const references = await repository.listCalendarSyncReferences(context, entityId)
+    const review = await calendarDecisions(mod.getPersistenceClient(), context.binding, entityId)
+    const { decisions } = review
+    // The service can omit identity. Prefer the UID-bearing subscription for
+    // new calendars. Do not silently re-key legacy imports or their tombstones.
+    let source = events
+    if (events.some(event => !event.uid) && !references.some(ref => ref.externalId.startsWith("ha-cal-"))) {
+      const snapshot = await calendarSnapshot(entityId, start, end, operationAllowed).catch(() => null)
+      if (snapshot?.length && snapshot.every(row => row.uid?.trim())) source = snapshot
+      else if (references.some(ref => ref.source === "ha.calendar_sync"))
+        throw new Error("Unable to confirm calendar identities")
+    }
     const inboundEvents: CalendarEvent[] = []
-    for (const evt of events) {
+    for (const evt of source) {
       if (isMeithealOriginatedEvent(evt.summary, evt.description)) {
         skipped++
       } else {
@@ -1303,8 +1371,6 @@ async function _syncEntityFromHAInner(
       }
     }
 
-    const repository = new TaskRepository(client, context.scope)
-    const references = await repository.listCalendarSyncReferences(context, entityId)
     // Resolve occurrence and series keys in one scoped lookup before
     // grouping. Only keys used by the final groups can claim a task.
     const candidates = new Set(haSeriesKeyUids(entityId, inboundEvents, timezone))
@@ -1319,12 +1385,15 @@ async function _syncEntityFromHAInner(
       { source: "calendar", entityId, externalIds: [...candidates] },
       context
     )
+    const hidden = new Map<string, CalendarEvent[]>()
     const seriesList = groupHAEventsIntoSeries(
       entityId,
       inboundEvents,
       todayStr,
       timezone,
-      existingLookup
+      existingLookup,
+      decisions,
+      hidden
     )
     const used = new Set(seriesList.flatMap(series => [...series.legacyCandidateUids, ...series.aliasCandidateUids]))
     for (const key of existingLookup.keys()) if (!used.has(key)) existingLookup.delete(key)
@@ -1419,7 +1488,7 @@ async function _syncEntityFromHAInner(
     const unmatched = new Map<string, Series | null>()
     for (const series of seriesList) {
       const { summary, uid } = series.representative
-      if (!summary || uid?.trim() ||
+      if (series.separated || !summary || uid?.trim() ||
           series.recurrenceRule || series.occurrences.length !== 1 || series.representative.recurrence_id ||
           series.seriesUid.startsWith(`ha-cal-series-${entityId}-`) ||
           series.legacyCandidateUids.some(key => existingMap.has(key) || tombstones.has(key) || suppressedUids.has(key)) ||
@@ -1433,7 +1502,9 @@ async function _syncEntityFromHAInner(
     }
     const moves = new Map<Series, Reference | null>()
     for (const [id, ref] of byTask) {
-      if (!ref || seriesKeys.has(ref.externalId)) continue
+      if (!ref || seriesKeys.has(ref.externalId) || decisions.has(ref.externalId)) continue
+      const prior = readPreviousSyncedFields(ref.payload)
+      if (prior?.title && prior.start && decisions.get(`ha-cal-series-${entityId}-${haSeriesKey({ summary: prior.title, start: prior.start, end: "" }, timezone)}`)?.separate) continue
       const task = referencedTasks.get(id)
       if (!task || typeof task.title !== "string" || isClosedStatus(String(task.status ?? "")) ||
           !importedCalendarFields(task, context.binding.id)) continue
@@ -1501,6 +1572,10 @@ async function _syncEntityFromHAInner(
     }
     let errors = 0
     const mutations: SyncTaskMutation[] = []
+    for (const [uid, dates] of hidden) {
+      const link = references.find(row => row.externalId === uid && !row.taskDeleted)
+      refreshHiddenDates(mutations, "ha.calendar_sync", entityId, uid, link, dates, todayStr, timezone)
+    }
     const mutationSummaries: string[] = []
     const nowMs = Date.now()
 
@@ -1595,6 +1670,7 @@ async function _syncEntityFromHAInner(
         end: evt.end,
         effective_end: series.representativeEndDate,
         entity_id: entityId,
+        idless: !evt.uid?.trim(),
         rrule: series.recurrenceRule,
         inferred_rrule: series.inferredRecurrenceRule,
         series: repeats,
@@ -1609,7 +1685,6 @@ async function _syncEntityFromHAInner(
       if (moved) existingTaskId = moved.taskId
       if (existingTaskId) {
         touchedTaskIds.add(existingTaskId)
-        const inboundDesc = stripMeithealAttribution(evt.description)
         const currentTask = currentTasks.get(existingTaskId)
         const previousPayload = matchedCandidateUid
           ? (existingLookup.get(matchedCandidateUid)?.payload ?? null)
@@ -1637,7 +1712,7 @@ async function _syncEntityFromHAInner(
           taskId: existingTaskId,
           replacedCalendarLinks,
           ...plan,
-          ...(keepClosed ? {} : { description: inboundDesc, ensureCalendarSyncLabel: true }),
+          ...(keepClosed ? {} : { ensureCalendarSyncLabel: true }),
           updatedAt: nowMs,
           confirmation: {
             source: "calendar",
@@ -1705,7 +1780,7 @@ async function _syncEntityFromHAInner(
 
     if (mutations.length > 0) {
       const commitRes = await mod.commitSyncMutationChunks(mutations, context, {
-        signal: state.abortController.signal
+        review, signal: state.abortController.signal
       })
       created += commitRes.created
       updated += commitRes.updated
@@ -1914,7 +1989,7 @@ export async function pushTaskToCalendar(
   return await deliverTaskToCalendar(context, taskId, manual) === "created"
 }
 
-const exportKeys = [...CALENDAR_ENTITY_SETTINGS, "timezone", "calendar_sync_enabled", "calendar_sync_mode", "calendar_sync_modes",
+export const exportKeys = [...CALENDAR_ENTITY_SETTINGS, "timezone", "calendar_sync_enabled", "calendar_sync_mode", "calendar_sync_modes",
   "calendar_manual_push_enabled", "calendar_sync_interval_ms", "calendar_write_back", "calendar_write_ticket_details"]
 
 function exportPolicy(settings: Record<string, string>, entity: string, manual: boolean, config?: CalendarSyncConfig) {
@@ -2581,7 +2656,16 @@ async function importCalDAVEvents(
 
         const nowMs = Date.now()
         const calMutations: SyncTaskMutation[] = []
-        for (const [uid, group] of groupedByUid) {
+        const review = await calendarDecisions(mod.getPersistenceClient(), context.binding, calendarKey)
+        const { decisions } = review
+        for (const [uid, allDates] of groupedByUid) {
+          const group = allDates.filter(evt => acceptsCalendarDate(decisions.get(uid), evt.recurrenceId ?? evt.dtstart, timezone))
+          if (!group.length) {
+            const link = existingCalLinks.get(uid)
+            if (link && currentCalTasks.has(link.taskId)) refreshHiddenDates(calMutations, "caldav", calendarKey, uid, link,
+              allDates.map(evt => ({ start: evt.dtstart, end: evt.dtend, originalStart: evt.recurrenceId })), todayStr, timezone)
+            continue
+          }
           const replacedCalendarLinks: NonNullable<SyncTaskMutation["replacedCalendarLinks"]> = []
           const wrapped = group.map((evt) => ({
             evt,
@@ -2634,7 +2718,9 @@ async function importCalDAVEvents(
             rrule: recurrenceRule,
             inferred_rrule: inferredRecurrenceRule,
             series: repeats,
-            occurrences: selected.occurrences.map((o) => ({
+            occurrences: (group.length === allDates.length ? selected : selectRepresentativeOccurrence(
+              allDates.map(evt => ({ originalStart: evt.recurrenceId, start: evt.dtstart, end: evt.dtend })), todayStr, timezone
+            )).occurrences.map((o) => ({
               original_start: o.originalStart,
               start: o.start,
               end: o.end,
@@ -2732,7 +2818,7 @@ async function importCalDAVEvents(
           })
         }
         if (calMutations.length > 0) {
-          const commitRes = await mod.commitSyncMutationChunks(calMutations, context)
+          const commitRes = await mod.commitSyncMutationChunks(calMutations, context, { review })
           totalCreated += commitRes.created
           totalUpdated += commitRes.updated
           if (commitRes.errors.length > 0) {

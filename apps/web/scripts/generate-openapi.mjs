@@ -811,7 +811,55 @@ const boardKanbanParams = [
   ...["pending", "active", "complete"].map(key => ({ name: `kp.${key}`, in: "query", schema: { type: "integer", minimum: 1 } })),
 ]
 
+const calendarResponse = (description, properties) => ({
+  200: jsonContent({ type: "object", properties }, description),
+  400: err400, 403: problemContent("Browser or Board access required"),
+  404: problemContent("Unavailable task"), 409: problemContent("Refresh to see the latest saved version"),
+  413: problemContent("Request too large"), 415: problemContent("JSON required"),
+  502: problemContent("Check the original calendar before retrying"), 503: problemContent("Calendar unavailable"),
+})
+const calendarRequest = (required, properties) => ({
+  required: true, content: { "application/json": { schema: { type: "object", additionalProperties: false, required, properties } } },
+})
+const calendarText = { type: "string" }
+const calendarFlag = { type: "boolean" }
+const calendarItems = { type: "array", items: { type: "object" } }
+const calendarDates = { type: "array", items: calendarText }
+const repeatResponse = calendarResponse("Upcoming fixed schedule", {
+  dates: calendarDates, skipped: { type: ["string", "null"] }, finite: calendarFlag,
+  version: { type: "integer" }, consumed: calendarFlag, canUndo: calendarFlag,
+})
 const paths = {
+  "/api/tasks/{id}/repeat": {
+    get: { operationId: "previewTaskRepeat", tags: ["Tasks"], security: ingressSession, parameters: [boardIdParam],
+      summary: "Preview the next dates of a local task", responses: repeatResponse },
+    post: { operationId: "changeTaskRepeat", tags: ["Tasks"], security: ingressSession, parameters: [boardIdParam],
+      summary: "Skip or restore one future task date", responses: repeatResponse,
+      requestBody: calendarRequest(["action", "day", "version"], {
+        action: { type: "string", enum: ["skip", "undo"] }, day: { type: "string", format: "date" }, version: { type: "integer" },
+      }) },
+  },
+  "/api/calendar/planner": {
+    post: { operationId: "saveCalendarPlanner", tags: ["Tasks"], security: ingressSession,
+      summary: "Save Board calendar rules or local assignments",
+      requestBody: calendarRequest(["version"], { version: calendarText, settings: calendarText, task: calendarText, also: calendarDates }),
+      responses: calendarResponse("Saved calendar choices", { ok: calendarFlag }) },
+  },
+  "/api/calendar/right-now": {
+    get: { operationId: "readCalendarNow", tags: ["Tasks"], security: ingressSession,
+      summary: "Read the current and next permitted calendar entries",
+      parameters: ["details", "presence"].map(name => ({ name, in: "query", schema: { type: "string", enum: ["1"] } })),
+      responses: calendarResponse("Current and next events", { rows: calendarItems, truncated: calendarFlag }) },
+  },
+  "/api/calendar/review": {
+    post: { operationId: "reviewCalendarLink", tags: ["Tasks"], security: ingressSession,
+      summary: "Review saved task and calendar changes",
+      description: "Send the task ID to list destinations. Choose a target to compare versions. Include its review version and an offered action to confirm a change.",
+      requestBody: calendarRequest(["task"], { task: calendarText, target: calendarText, date: calendarText, version: calendarText,
+        action: { type: "string", enum: ["create", "merge", "push", "pull", "unlink", "delete", "retire", "restore", "omit", "future", "separate"] } }),
+      responses: calendarResponse("Calendar review or receipt", { choices: calendarItems, version: calendarText, message: calendarText,
+        actions: calendarDates, dates: calendarDates, changed: calendarFlag, unavailable: calendarFlag }) },
+  },
   "/api/agent-context": {
     get: { operationId: "getAgentContext", tags: ["Agents"], summary: "Read the current credential's Board enrollment metadata",
       security: [{ bearerAuth: [] }], description: "Requires tasks:read. Genuine Supervisor ingress also intersects the current HA caller. No task fields or capture default are returned. A verified human ingress response can provide the existing Board session header.",

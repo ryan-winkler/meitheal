@@ -97,7 +97,27 @@ export function initLabelsAndSubtasks({ calendarTaskVersion, saveTD, getCurrentT
     const label = pushCalendarBtn.querySelector("span")
     if (label) label.textContent = pushCalendarBtn.dataset[busy ? "sending" : "label"] ?? ""
   }
+  const review = document.querySelector<HTMLDetailsElement>("#td-calendar-review")
+  let stopReview: (() => void) | undefined
+  review?.addEventListener("toggle", async () => {
+    stopReview?.()
+    const id = getCurrentTaskId(), opened = generation
+    const active = () => id === getCurrentTaskId() && opened === generation && !signal?.aborted
+    if (!id || !review.open) return
+    if (await calendarTaskVersion(id).catch(() => null) === null) {
+      if (active()) review.querySelector("[data-review]")!.textContent = "Save your changes before reviewing the calendar."
+      return
+    }
+    const { startCalendarReview } = await import("./calendar-review")
+    if (active() && review.open) stopReview = startCalendarReview(review, id, active, () => openTaskDetail(id))
+  }, opts)
+  signal?.addEventListener("abort", () => stopReview?.(), { once: true, signal })
   function loadCalendar(task: Record<string, unknown>) {
+    stopReview?.()
+    if (review) {
+      review.open = false
+      review.hidden = !task.id
+    }
     generation++
     preview = String(task.calendar_push ?? "")
     receipt = String(task.calendar_export ?? "")
