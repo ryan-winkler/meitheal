@@ -37,7 +37,9 @@ The Dockerfile pins the local amd64 fallback by digest. Refresh that digest with
   ```sh
   uv venv --python 3.14 .venv
   VIRTUAL_ENV="$PWD/.venv" uv pip install --require-hashes --no-deps -r <file>
-  VIRTUAL_ENV="$PWD/.venv" .venv/bin/python check_test_environment.py
+  status=0
+  report=$(VIRTUAL_ENV="$PWD/.venv" uv pip check -q 2>&1) || status=$?
+  .venv/bin/python check_test_environment.py "$status" "$report"
   ```
 
   Use a fresh environment and keep `--no-deps`. Both older Core versions declare vulnerable `orjson`. The test locks omit that distribution and use the [patched implementation adopted by Home Assistant](https://github.com/home-assistant/core/pull/197772). The compatibility package makes `import orjson` resolve to `meteorjson`. This substitution applies only to the test environments. Installed integrations use the libraries supplied by their Home Assistant host.

@@ -1,6 +1,6 @@
 """Verify the frozen Core test environment, including intentional substitutions."""
 
-import subprocess
+import sys
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
@@ -46,17 +46,12 @@ def main():
     if expected:
         expected.append(f"Found {len(expected)} incompatibilities")
 
-    result = subprocess.run(
-        ["uv", "pip", "check", "-q"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        check=False,
-    )
-    if result.returncode != int(bool(expected)) or sorted(
-        result.stdout.splitlines()
-    ) != sorted(expected):
-        raise SystemExit(f"Unexpected Core {core} dependency report:\n{result.stdout}")
+    status, report = sys.argv[1:]
+    expected_status = "1" if expected else "0"
+    if status != expected_status or sorted(report.splitlines()) != sorted(expected):
+        raise SystemExit(
+            f"Unexpected Core {core} dependency report (exit {status})\n{report}"
+        )
 
 
 if __name__ == "__main__":

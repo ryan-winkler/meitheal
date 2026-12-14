@@ -262,7 +262,9 @@ test("both Core CI profiles build this checkout before required App/native proto
     "uv pip install --require-hashes --no-deps -r \"$TEST_REQUIREMENTS\"",
   )
   const verification = coreRun.indexOf("python check_test_environment.py")
-  expect(verification).toBeGreaterThan(coreRun.indexOf("uv pip install"))
+  const report = coreRun.indexOf("uv pip check -q")
+  expect(report).toBeGreaterThan(coreRun.indexOf("uv pip install"))
+  expect(verification).toBeGreaterThan(report)
   expect(verification).toBeLessThan(coreRun.indexOf("python -m pytest"))
 })
 
