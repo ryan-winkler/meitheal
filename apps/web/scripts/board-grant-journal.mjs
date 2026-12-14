@@ -233,6 +233,22 @@ export async function finalizeStartupBoardGrant(client, revision) {
   if (!revision) return
   // Re-read the marker on each database read attempt. Publication and mismatch
   // handling stay outside the bounded startup retry.
-  const current = await inspectBoardGrantRevision(client, getBoardGrantPath(client), retryStartupLock)
+  const path = getBoardGrantPath(client)
+  const current = await inspectBoardGrantRevision(client, path, retryStartupLock)
   if (current !== revision) throw new Error("Board continuity publication is pending; governed access remains locked")
+
+  // Supervisor can unpack a private marker as 0644. Only narrow permissions
+  // on the verified file, never recreate the marker or follow a replacement.
+  const stats = lstatSync(path)
+  if ((stats.mode & 0o077) === 0) return
+  rejectSymlinkPath(path)
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  try {
+    const opened = await file.stat()
+    if (!opened.isFile() || opened.nlink !== 1 || opened.dev !== stats.dev || opened.ino !== stats.ino) {
+      throw new Error("Cannot secure the restored Board marker. Check the stopped App data volume.")
+    }
+    await file.chmod(opened.mode & 0o600)
+    await file.sync()
+  } finally { await file.close() }
 }

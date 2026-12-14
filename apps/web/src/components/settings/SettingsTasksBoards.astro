@@ -3,6 +3,7 @@ import SettingsHomeAssistantArea from "./SettingsHomeAssistantArea.astro"
 import { t } from "../../i18n/translations"
 import type { Locale } from "../../lib/locale"
 import { SETTINGS_SECTIONS } from "../../lib/settings-registry"
+import { FEATURE_DEFAULTS, getFeatureFlags } from "../../lib/feature-flags"
 import { VALID_CUSTOM_FIELD_TYPES } from "../../lib/custom-field-defs"
 import TaskDetailLayoutEditor from "../tasks/TaskDetailLayoutEditor.astro"
 import SettingsActionRow from "./SettingsActionRow.astro"
@@ -16,6 +17,16 @@ interface Props {
   locale: Locale
 }
 const { locale } = Astro.props
+
+const features = await getFeatureFlags()
+const featureGroups = Object.entries({
+  productivity: "Productivity",
+  integrations: "Integrations",
+  visual: "Visual",
+}).map(([category, heading]) => ({
+  heading,
+  items: Object.entries(FEATURE_DEFAULTS).filter(([, feature]) => feature.category === category),
+}))
 
 const tasksBoardsSection = SETTINGS_SECTIONS.find((section) => section.id === "tasks-boards-settings")!
 ---
@@ -197,6 +208,23 @@ const tasksBoardsSection = SETTINGS_SECTIONS.find((section) => section.id === "t
       <button type="button" class="btn btn-ghost" id="add-custom-field" slot="actions"
         >{t("settings.add_field", locale)}</button
       >
+      <template id="custom-field-template">
+        <div class="custom-field-row">
+          <input type="text" class="form-input" placeholder={t("settings.custom_field_name_label", locale)}
+            aria-label={t("settings.custom_field_name_label", locale)} />
+          <select class="form-select cf-type-select" aria-label="Field type">
+            {[...VALID_CUSTOM_FIELD_TYPES].map(type => (
+              <option value={type}>{t(`settings.custom_field_type_${type}` as any, locale)}</option>
+            ))}
+          </select>
+          <input type="text" class="form-input cf-options-input" aria-label="Field options"
+            placeholder="Options (comma-separated)" style="display:none;flex:2;" />
+          <button type="button" class="btn btn-primary custom-field-save settings-text-xs" style="padding:4px 12px;">
+            {t("settings.save", locale)}
+          </button>
+          <button type="button" class="btn btn-ghost text-danger" aria-label="Discard new field" style="padding:4px 8px;">×</button>
+        </div>
+      </template>
       <div id="custom-fields-list">
         <div class="custom-field-row">
           <input
@@ -241,7 +269,32 @@ const tasksBoardsSection = SETTINGS_SECTIONS.find((section) => section.id === "t
       subtitle={t("settings.features_desc", locale)}
     >
       <div id="feature-toggles-container" class="settings-stack--sm" style="gap: 10px;" data-save-error={t("settings.feature_save_error", locale)}>
-        <span class="settings-description">{t("settings.features_loading", locale)}</span>
+        {featureGroups.map(({ heading, items }) => items.length > 0 && (
+          <div class="mb-2">
+            <div class="mb-2 pt-1 font-semibold settings-text-xs text-text-secondary">{heading}</div>
+            {items.map(([name, feature]) => (
+              <div class="settings-row">
+                <label class="toggle-switch shrink-0">
+                  <input type="checkbox" id={`feature-toggle-${name}`} data-feature={name}
+                    aria-label={feature.label} checked={features[name] ?? feature.default} />
+                  <span class="toggle-slider"></span>
+                </label>
+                <div class="flex-1">
+                  <div class="flex items-center gap-2 flex-wrap settings-label--inline">
+                    {feature.label}
+                    {feature.docsUrl && /^https?:\/\//i.test(feature.docsUrl) && (
+                      <a class="badge bg-azure-lt" href={feature.docsUrl} target="_blank" rel="noopener noreferrer"
+                        aria-label={`${feature.label} documentation (opens in new tab)`}>Docs ↗</a>
+                    )}
+                  </div>
+                  <div class="settings-text-xs text-text-secondary">{feature.description}</div>
+                  <span class="text-danger settings-text-xs" role="status"></span>
+                </div>
+              </div>
+            ))}
+          </div>
+        ))}
+        <div class="settings-row settings-text-xs text-text-secondary">Some changes take effect on the next page load.</div>
       </div>
     </SettingsPanelCard>
     <SettingsHomeAssistantArea />

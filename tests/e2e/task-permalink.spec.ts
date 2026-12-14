@@ -205,28 +205,37 @@ test("a task link preserves simulated ingress and opens in another authorized co
     await sourcePage.addInitScript(() => {
       Object.defineProperty(navigator, "clipboard", { value: undefined })
     })
-    await sourcePage.goto(entry + "/tasks#kanban")
-    await expect.poll(() => sourcePage.evaluate(() => typeof window.openTaskDetail)).toBe("function")
-    const card = sourcePage.getByRole("link", { name: /^Task: Ingress task permalink round trip,/ })
+    const panel = origin + "/local_meitheal_canary"
+    const mount = (page: Page, initial: string) => page.route(panel + "**", route => route.fulfill({
+      contentType: "text/html",
+      body: `<home-assistant><iframe width="1080" height="760" src="${entry}${initial}"></iframe></home-assistant>`,
+    }))
+    await mount(sourcePage, "/tasks#kanban")
+    await sourcePage.goto(panel)
+    const sourceApp = sourcePage.frameLocator("iframe")
+    await expect.poll(() => sourceApp.locator("body").evaluate(() => typeof window.openTaskDetail)).toBe("function")
+    const card = sourceApp.getByRole("link", { name: /^Task: Ingress task permalink round trip,/ })
     await card.press("Enter")
-    const detail = sourcePage.getByRole("dialog", { name: `Task detail: ${title}` })
+    const detail = sourceApp.getByRole("dialog", { name: `Task detail: ${title}` })
     // Wait for the detail to finish loading its fields on a fresh ingress connection.
     await expect(detail.locator("#td-title")).toHaveValue(title, { timeout: 10_000 })
     const copy = detail.getByRole("button", { name: "Copy task link" })
     await copy.press("Enter")
-    const manual = sourcePage.getByLabel("Copy this task link manually")
+    const manual = sourceApp.getByLabel("Copy this task link manually")
     await expect(manual).toBeFocused()
     const copiedLink = await manual.inputValue()
-    expect(copiedLink).toBe(`${entry}/tickets/${ticket_key}`)
+    expect(copiedLink).toBe(`${panel}?meitheal=/tickets/${ticket_key}`)
 
     const recipientPage = await recipient.newPage()
     const taskRead = recipientPage.waitForResponse(response =>
       response.url() === `${entry}/api/tasks/${ticket_key}` && response.request().method() === "GET")
+    await mount(recipientPage, "/")
     await recipientPage.goto(copiedLink)
-    await expect(recipientPage.locator("#td-title")).toHaveValue(title, { timeout: 15_000 })
+    const recipientApp = recipientPage.frameLocator("iframe")
+    await expect(recipientApp.locator("#td-title")).toHaveValue(title, { timeout: 15_000 })
     expect((await taskRead).status()).toBe(200)
     expect((await recipientPage.reload())?.status()).toBe(200)
-    await expect(recipientPage.locator("#td-title")).toHaveValue(title, { timeout: 15_000 })
+    await expect(recipientApp.locator("#td-title")).toHaveValue(title, { timeout: 15_000 })
   } finally {
     await source.close()
     await recipient.close()

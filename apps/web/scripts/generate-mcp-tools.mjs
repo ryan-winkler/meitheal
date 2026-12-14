@@ -21,6 +21,7 @@ const OUTPUT_PATH = resolve(SCRIPT_DIR, "../src/generated/mcp-tools.json")
 
 /** Must match EXCLUDED_OPS in apps/web/src/pages/api/mcp.ts */
 export const EXCLUDED_OPS = new Set([
+  "checkBrowserSession", "manageBrowserSession",
   "getAgentContext", "getWorkDestinations", "saveWorkDestination",
   "reviewTaskProposal", "acceptTaskProposal",
   "createRule", "replaceRules", "updateRule", "deleteRule", "restoreRuleDefaults",
@@ -28,7 +29,9 @@ export const EXCLUDED_OPS = new Set([
   "useLabelCleanup",
   "updateLabel", "deleteLabel",
   "taskInactivity",
-  "readCalendarAgenda",
+  "previewTaskRepeat", "changeTaskRepeat", "saveCalendarPlanner", "readCalendarNow", "reviewCalendarLink",
+  "readCalendarAgenda", "checkTaskWorkBlock",
+  "getHACalendars", "getHAEvents", "getCalendarSyncStatus", // Live calendars require a human Board session
   "mcpEndpoint",
   "getA2AAgentCard", "sendA2AMessage", "getA2ATask",
   "healthPing",

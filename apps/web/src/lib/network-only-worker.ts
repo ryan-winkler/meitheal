@@ -26,6 +26,9 @@ export async function workerAllowsNetworkOnly(worker: ServiceWorker, capability:
 
 export function privateIngressScope(): URL | null {
   const path = window.__ingress_path
+  // Direct sign-in uses a separate secure origin and never installs a worker.
+  if (!path && window.isSecureContext && document.documentElement.dataset.browserSession &&
+    !navigator.serviceWorker?.controller) return new URL("/", location.origin)
   if (!window.isSecureContext || !path || !/^\/api\/hassio_ingress\/[A-Za-z0-9_-]{1,128}$/.test(path)) return null
   return new URL(path + "/", location.origin)
 }

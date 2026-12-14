@@ -20,7 +20,7 @@ import { readWorkDestinations, currentBoardGrantRevision } from "@domains/tasks"
 import { createHash } from "node:crypto"
 import { createLogger, defaultRedactionPatterns } from "@meitheal/domain-observability"
 import { fetchOutbound } from "@meitheal/integration-core"
-import { getHAConnection, getHAConfiguration } from "./ha-connection"
+import { getHAConnection, getHAConfiguration, onHAConnectionStatus } from "./ha-connection"
 import { initEntitySubscription } from "./ha-entities"
 
 const logger = createLogger({
@@ -51,6 +51,7 @@ async function getDB() {
 
 let initialized = false;
 let initializing = false;
+let stopCalendarListener: (() => void) | undefined
 const UNCONFIGURED_RETRY_MS = 5_000
 let unconfiguredStartup: {
   client: Awaited<ReturnType<typeof getDB>>
@@ -110,6 +111,7 @@ export async function initHAIntegrations(): Promise<void> {
     // Task deadlines are local domain transitions, including in standalone
     // mode or while HA is unavailable. The scheduler itself is idempotent.
     await autoStartDueDateReminders();
+    await autoStartCalendarSync("caldav")
 
     // Only initialize when running as HA addon or configured standalone HA
     if (!(await getHAConfiguration())) {
@@ -151,8 +153,8 @@ export async function initHAIntegrations(): Promise<void> {
     // Step 3: Read saved todo sync settings and auto-start
     await autoStartTodoSync();
 
-    // Step 4: Read saved calendar sync settings and auto-start
-    await autoStartCalendarSync();
+    // Step 4: Start calendar registration and keep one reconnect listener.
+    stopCalendarListener ??= await watchHACalendars()
 
     // Step 5: Auto-start Grocy sync from persisted settings
     await autoStartGrocySync();
@@ -274,123 +276,30 @@ async function autoStartTodoSync(): Promise<void> {
   }
 }
 
-/**
- * Read persisted calendar sync settings from SQLite and auto-start sync.
- * Supports multi-calendar: reads `calendar_entities` JSON array first,
- * falls back to legacy `calendar_entity` single key.
- * Reads configurable interval from `calendar_sync_interval_ms`.
- */
-async function autoStartCalendarSync(): Promise<void> {
+/** Subscribe before the first status read. The serialized refresh keeps an
+ * unchanged registration if the socket reconnects during startup. */
+export async function watchHACalendars() {
+  const unsubscribe = onHAConnectionStatus(state => {
+    if (state === "connected") void autoStartCalendarSync("ha")
+  })
+  await autoStartCalendarSync("ha")
+  return unsubscribe
+}
+
+/** Local CalDAV starts after Board checks even when the HA socket is unavailable. */
+async function autoStartCalendarSync(source: "caldav" | "ha"): Promise<void> {
   try {
-    const { CALENDAR_ENTITY_SETTINGS, configuredCalendarEntityIds, startMultiCalendarSync, startCalDAVSync } =
-      await import("@domains/calendar")
-    const client = await getDB();
-
-    const res = await client.execute({
-      sql: `SELECT key, value FROM settings WHERE key IN (
-        ${CALENDAR_ENTITY_SETTINGS.map(() => "?").join(", ")},
-        'calendar_sync_enabled', 'calendar_write_back', 'calendar_write_ticket_details', 'calendar_sync_interval_ms',
-        'calendar_sync_mode', 'calendar_sync_modes',
-        'caldav_url'
-      )`,
-      args: [...CALENDAR_ENTITY_SETTINGS],
-    });
-
-    const settings: Record<string, string> = {};
-    for (const row of res.rows) {
-      if (typeof row.key === "string" && typeof row.value === "string") {
-        try {
-          settings[row.key] = JSON.parse(row.value);
-        } catch {
-          settings[row.key] = row.value;
-        }
-      }
-    }
-
-    const enabled = settings.calendar_sync_enabled !== "false" && (settings.calendar_sync_enabled as unknown) !== false;
-    const writeBack = settings.calendar_write_back === "true" || (settings.calendar_write_back as unknown) === true;
-    const writeTicketDetails = settings.calendar_write_ticket_details !== "false" && (settings.calendar_write_ticket_details as unknown) !== false;
-    const syncIntervalMs = Number(settings.calendar_sync_interval_ms) || 5 * 60 * 1000;
-
-    const entityIds = configuredCalendarEntityIds(settings)
-
-    if (entityIds.length === 0 && !settings.caldav_url) {
-      logger.log("info", {
-        event: "ha.startup.calendar_sync.skipped",
-        domain: "calendar",
-        component: "ha-startup",
-        request_id: SYS_REQ,
-        message: "Calendar sync not configured (no HA entities or CalDAV set)",
-      });
-      return;
-    }
-
-    if (!enabled) {
-      logger.log("info", {
-        event: "ha.startup.calendar_sync.disabled",
-        domain: "calendar",
-        component: "ha-startup",
-        request_id: SYS_REQ,
-        message: `Calendar sync disabled for ${entityIds.length} entities`,
-      });
-      return;
-    }
-
-    type CalSyncMode = import("@domains/calendar").CalendarSyncMode;
-
-    // Per-entity sync modes from settings (JSON map: {entity_id: mode})
-    let perEntityModes: Record<string, CalSyncMode> = {};
-    if (settings.calendar_sync_modes) {
-      try {
-        const parsed = typeof settings.calendar_sync_modes === "string"
-          ? JSON.parse(settings.calendar_sync_modes)
-          : settings.calendar_sync_modes;
-        if (parsed && typeof parsed === "object") perEntityModes = parsed;
-      } catch { /* invalid JSON */ }
-    }
-    const globalMode: CalSyncMode =
-      (settings.calendar_sync_mode as CalSyncMode) ?? "bidirectional";
-
-    const approvedBindings = (await readWorkDestinations(client))?.bindings.filter(binding => binding.enabled && binding.purpose === "calendar.sync") ?? []
-    const configs = approvedBindings.filter(binding => binding.integration === "calendar" && entityIds.includes(binding.sourceId)).map((binding) => {
-      const entityId = binding.sourceId
-      const mode = perEntityModes[entityId] ?? globalMode;
-      return {
-        bindingId: binding.id, generation: binding.generation, entityId,
-        syncEnabled: true,
-        syncMode: mode,
-        writeBack: mode !== "import" ? writeBack : false,
-        writeTicketDetails: mode !== "import" ? writeTicketDetails : false,
-        syncIntervalMs,
-      };
-    });
-
-    if (configs.length > 0) {
-      await withStartupCap(startMultiCalendarSync(configs), 5_000);
-    }
-
-    if (settings.caldav_url) {
-      for (const binding of approvedBindings.filter(binding => binding.integration === "caldav" && binding.sourceId === "configured-caldav")) {
-        await startCalDAVSync(settings.caldav_url, syncIntervalMs, { bindingId: binding.id, generation: binding.generation })
-      }
-    }
-
-    logger.log("info", {
-      event: "ha.startup.calendar_sync.started",
-      domain: "calendar",
-      component: "ha-startup",
-      request_id: SYS_REQ,
-      message: `Auto-started calendar sync: ${entityIds.length} HA entities, CalDAV: ${!!settings.caldav_url} (interval: ${syncIntervalMs}ms)`,
-      metadata: { entities: entityIds, caldav: !!settings.caldav_url, interval_ms: syncIntervalMs },
-    });
-  } catch (err) {
+    const { refreshCalDAV, refreshHACalendars } = await import("@domains/calendar")
+    await (source === "caldav" ? refreshCalDAV() : refreshHACalendars())
+  } catch {
     logger.log("error", {
       event: "ha.startup.calendar_sync.failed",
       domain: "calendar",
       component: "ha-startup",
       request_id: SYS_REQ,
-      message: `Failed to auto-start calendar sync: ${err}`,
-    });
+      message: "Calendar registration failed. Review Board destinations and saved Calendar settings.",
+      metadata: { source },
+    })
   }
 }
 

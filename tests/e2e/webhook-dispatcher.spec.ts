@@ -79,7 +79,15 @@ test("cached webhook settings cannot deliver Household payloads after marker los
   const originalEnv = process.env.NODE_ENV
   const originalSupervisor = process.env.SUPERVISOR_TOKEN
   let requests = 0
-  const server = createServer((_request, response) => { requests++; response.writeHead(204).end() })
+  let body = ""
+  const server = createServer((request, response) => {
+    request.setEncoding("utf8")
+    request.on("data", chunk => { body += chunk })
+    request.on("end", () => {
+      requests++
+      response.writeHead(204).end()
+    })
+  })
   server.listen(0, "127.0.0.1")
   await once(server, "listening")
   const { port } = server.address() as AddressInfo
@@ -100,8 +108,14 @@ test("cached webhook settings cannot deliver Household payloads after marker los
     await getPersistenceClient().execute({ sql: "INSERT INTO tasks(id,title,status,idempotency_key,request_id,created_at,updated_at) VALUES (?,?,'pending',?,?,?,?)", args: ["current", "Current", "current", "current", now, now] })
     const task = await new TaskRepository(getPersistenceClient(), scope).findById("current")
     if (!task) throw new Error("Current owned Task required")
-    await dispatchTaskEvent("task.created", task, undefined, undefined, undefined, undefined, scope)
+    const scheduled = { ...task, time_block_start: "2026-03-10T09:00:00.000Z", time_block_end: "2026-03-10T10:00:00.000Z" }
+    await dispatchTaskEvent("task.created", scheduled, undefined, undefined, undefined, undefined, scope)
     await expect.poll(() => requests).toBe(1)
+    const event = JSON.parse(body)
+    expect(event.payload).toMatchObject({ id: "current", title: "Current" })
+    expect(event.payload).not.toHaveProperty("time_block_start")
+    expect(event.payload).not.toHaveProperty("time_block_end")
+    expect(scheduled.time_block_start).toBe("2026-03-10T09:00:00.000Z")
     await rm(marker)
     await dispatchTaskEvent("task.created", task, undefined, undefined, undefined, undefined, scope)
     await new Promise(resolve => setTimeout(resolve, 30))

@@ -478,7 +478,7 @@ test.describe("Track D — @container Docked Task Inspector, Ingress Reload Pers
       const saved = await savePromise
       expect(saved.status()).toBe(200)
 
-      // 3. ArrowDown navigation past row 50 (55 steps -> row index 54 / aria-rowindex 55)
+      // 3. ArrowDown navigation past row 50 (55 steps -> row index 54)
       await page.evaluate(() => {
         const sw = document.querySelector<HTMLElement>(".gantt-scroll-wrapper")
         if (sw) sw.scrollTop = 0
@@ -493,12 +493,12 @@ test.describe("Track D — @container Docked Task Inspector, Ingress Reload Pers
         const focusedSidebar = document.querySelector<HTMLElement>(".gantt-sidebar-row--focused")
         return {
           activeRowIndex: Number(active?.getAttribute("data-row-index") ?? -1),
-          activeAriaRowIndex: Number(active?.getAttribute("aria-rowindex") ?? -1),
+          activeRole: active?.getAttribute("role"),
           focusedSidebarRowIndex: Number(focusedSidebar?.dataset.rowIndex ?? -1),
         }
       })
       expect(navState.activeRowIndex).toBe(54)
-      expect(navState.activeAriaRowIndex).toBe(55)
+      expect(navState.activeRole).toBe("button")
       expect(navState.focusedSidebarRowIndex).toBe(54)
 
       // 4. Check the median windowing time, node budget, scrolled rows and off-screen dependency arrow.

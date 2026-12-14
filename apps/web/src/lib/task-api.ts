@@ -1,6 +1,6 @@
 export interface TaskApiContext { boardId: string, session: string, actorKey?: string, boardName?: string }
 
-const workRoute = /^\/api\/(?:calendar\/agenda(?:\/|$)|integrations\/calendar\/push(?:\/|$)|agent-tokens(?:\/|$)|custom-fields(?:\/|$)|todo(?:\/|$)|saved-filters(?:\/|$)|search(?:\/|$)|users(?:\/|$)|lanes(?:\/|$)|gamification(?:\/|$)|tasks(?:\/|$)|areas(?:\/|$)|projects(?:\/|$)|goals(?:\/|$)|templates(?:\/|$)|habits(?:\/|$)|routines(?:\/|$)|labels(?:\/|$)|pillars(?:\/|$)|task-drafts(?:\/|$)|task-pins(?:\/|$)|task-inactivity(?:\/|$)|reminders(?:\/|$)|mention-inbox(?:\/|$)|pomodoro(?:\/|$)|review(?:\/|$)|export\/tasks\.)/
+const workRoute = /^\/api\/(?:ha\/(?:events|calendars)(?:\/|$)|calendar\/agenda(?:\/|$)|integrations\/calendar\/(?:push|sync|status)(?:\/|$)|agent-tokens(?:\/|$)|custom-fields(?:\/|$)|todo(?:\/|$)|saved-filters(?:\/|$)|search(?:\/|$)|users(?:\/|$)|lanes(?:\/|$)|gamification(?:\/|$)|tasks(?:\/|$)|areas(?:\/|$)|projects(?:\/|$)|goals(?:\/|$)|templates(?:\/|$)|habits(?:\/|$)|routines(?:\/|$)|labels(?:\/|$)|pillars(?:\/|$)|task-drafts(?:\/|$)|task-pins(?:\/|$)|task-inactivity(?:\/|$)|reminders(?:\/|$)|comment-people(?:\/|$)|mention-inbox(?:\/|$)|pomodoro(?:\/|$)|review(?:\/|$)|export\/tasks\.)/
 
 /** One explicit context adapter for existing rich task controls and all views. */
 export function taskApiHeaders(context: TaskApiContext, existing?: HeadersInit): Headers {
@@ -18,6 +18,24 @@ export function currentTaskApiContext(): TaskApiContext | null {
   const actorKey = document.querySelector<HTMLMetaElement>('meta[name="meitheal-work-actor"]')?.content
   const boardName = document.querySelector<HTMLMetaElement>('meta[name="meitheal-work-board-name"]')?.content
   return boardId && session ? { boardId, session, ...(actorKey ? { actorKey } : {}), ...(boardName ? { boardName } : {}) } : null
+}
+
+// Offline writers share the page's read-only verification, including its
+// account and personal-label checks. Navigation invalidates the callback.
+let verifier: { boardId: string; check: () => Promise<boolean> } | undefined
+
+export function registerBoardVerification(boardId: string, check: () => Promise<boolean>, signal: AbortSignal) {
+  verifier = { boardId, check }
+  signal.addEventListener("abort", () => {
+    if (verifier?.check === check) verifier = undefined
+  }, { once: true })
+}
+
+export async function verifyOfflineBoard(boardId: string) {
+  const active = verifier
+  if (document.body.dataset.workPaused || document.documentElement.dataset.ingressDenied) return false
+  if (!active) return false
+  return active.boardId === boardId && await active.check() && verifier === active
 }
 
 function replaceWindowFetch(wrapped: typeof window.fetch): boolean {

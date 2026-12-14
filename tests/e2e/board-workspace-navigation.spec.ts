@@ -176,6 +176,308 @@ test("creating and closing a Board intake return their committed receipts", asyn
   expect(await closed.json()).toEqual({ ok: true, accessPending: false })
 })
 
+test("repeat capture keeps the chosen Project after a lost reply and starts with a blank title", async ({ boards }) => {
+  const { page, app } = boards
+  const { board, area, project } = await namedWorkspace(boards)
+  await page.goto(app + "/boards/" + board.ticketPrefix)
+  await expect(page.locator("#new-task-overlay")).toHaveAttribute("data-new-task-controller", "ready")
+  await page.evaluate(() => window.openNewTaskModal?.())
+  const title = page.locator("#new-task-title-input")
+  await expect(title).toBeFocused()
+  await title.fill("Ask jo@example.org about Friday #12")
+  const group = page.locator("#new-task-area")
+  const placement = page.locator("#new-task-project")
+  if (!await placement.isVisible()) await page.locator("#nt-options > summary").click()
+  await placement.selectOption(project.id)
+  await expect(group).toHaveValue(area.id)
+
+  const formatting = page.locator("#nt-format")
+  await expect(page.locator("#nt-format-tools")).toBeHidden()
+  await formatting.click()
+  await expect(page.locator("#nt-format-tools")).toBeVisible()
+  await formatting.click()
+  const toggle = page.locator("#nt-split-toggle")
+  const another = page.locator("#submit-new-task-another")
+  await toggle.press("ArrowDown")
+  await expect(another).toBeFocused()
+  await expect(another.locator("kbd")).toBeVisible()
+  await page.keyboard.press("End")
+  await expect(page.locator('[data-after-create="open"]')).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(toggle).toBeFocused()
+
+  const saved: { id: string, area_id: string, project_id: string, title: string }[] = []
+  await page.route("**/api/tasks", async route => {
+    if (route.request().method() !== "POST") return route.continue()
+    expect(route.request().headers()["x-meitheal-board-id"]).toBe(board.id)
+    const result = await route.fetch()
+    expect(result.status()).toBe(201)
+    saved.push(await result.json())
+    if (saved.length === 1) return route.abort("failed")
+    return route.fulfill({ response: result })
+  })
+  await toggle.press("Enter")
+  await another.press("Enter")
+  await expect(page.locator("#nt-split-menu")).toBeHidden()
+  await page.locator("#nt-check-save").click()
+  await expect(title).toBeFocused()
+  await expect(title).toHaveValue("")
+  await expect(placement).toHaveValue(project.id)
+  await expect(group).toHaveValue(area.id)
+  await title.fill("Fit the shelf")
+  await expect(page.locator("#submit-new-task-another")).toBeEnabled()
+  await title.press("Control+Shift+Enter")
+  await expect(title).toHaveValue("")
+  await expect(title).toBeFocused()
+  await expect(placement).toHaveValue(project.id)
+  expect(saved.map(task => task.title)).toEqual(["Ask jo@example.org about Friday #12", "Fit the shelf"])
+  for (const task of saved) expect(task).toMatchObject({ area_id: area.id, project_id: project.id })
+  await page.keyboard.press("Escape")
+  for (const task of saved) await expect(page.locator(`.kanban-card[data-id="${task.id}"]`)).toHaveCount(1)
+})
+
+test("repeat capture recovers on a renamed Board after the connection drops before the reply", async ({ boards }) => {
+  const { page, app, origin, member } = boards
+  await member.addCookies([{ name: "feedback-fixture", value: "admin", url: origin }])
+  const headers = await currentBoardWriteHeaders(member.request, "household", { origin }, app)
+  const url = app + "/api/boards/household"
+  const { board } = await (await member.request.get(url)).json()
+  const renamed = await member.request.patch(url, {
+    headers, data: { action: "rename", name: "Church", revision: board.revision },
+  })
+  expect(renamed.status(), await renamed.text()).toBe(200)
+  const area = await post({ ...boards, headers }, "/areas", { name: "Garage" })
+  const project = await post({ ...boards, headers }, "/projects", { title: "Storage", area_id: area.id })
+  await page.goto(app + "/boards/MTH")
+  const overlay = page.locator("#new-task-overlay")
+  await expect(overlay).toHaveAttribute("data-new-task-controller", "ready")
+  await page.evaluate(() => window.openNewTaskModal?.())
+  await expect(page.locator("#nt-capture-board")).toContainText("Church")
+  const title = page.locator("#new-task-title-input")
+  await title.fill("Label the bins")
+  const placement = page.locator("#new-task-project")
+  if (!await placement.isVisible()) await page.locator("#nt-options > summary").click()
+  await placement.selectOption(project.id)
+  let creates = 0
+  await page.route("**/api/tasks", async route => {
+    if (route.request().method() !== "POST") return route.continue()
+    creates++
+    const result = await route.fetch()
+    expect(result.status()).toBe(201)
+    await page.evaluate(() => window.dispatchEvent(new Event("offline")))
+    await route.abort("failed")
+  })
+  await expect(page.locator("#submit-new-task-another")).toBeEnabled()
+  await title.press("Control+Shift+Enter")
+  await expect(overlay).toBeHidden()
+  await page.evaluate(() => window.dispatchEvent(new Event("online")))
+  await page.locator("#nt-check-save").click()
+  await expect(title).toHaveValue("")
+  await expect(title).toBeFocused()
+  await expect(placement).toHaveValue(project.id)
+  expect(creates).toBe(1)
+})
+
+test("repeat capture shares a prefill through the HA panel and publishes a draft at phone width", async ({ boards }) => {
+  const { page, app, origin, member } = boards
+  const { board, area, project } = await namedWorkspace(boards)
+  await page.setViewportSize({ width: 320, height: 740 })
+  await page.route("**/api/health", route => route.fulfill({ json: { supervisor_reachable: true, addon_slug: "local_meitheal_canary" } }))
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", { value: {
+      writeText: async (value: string) => { document.documentElement.dataset.copied = value },
+    } })
+  })
+  await page.goto(app + "/boards/" + board.ticketPrefix + "?search=omit-this#kanban")
+  const overlay = page.locator("#new-task-overlay")
+  await expect(overlay).toHaveAttribute("data-new-task-controller", "ready")
+  await page.evaluate(() => window.openNewTaskModal?.("standard_action", { customFields: { note: "Private template value" } }))
+  const title = page.locator("#new-task-title-input")
+  await title.fill("Benches & lamps")
+  const placement = page.locator("#new-task-project")
+  if (!await placement.isVisible()) await page.locator("#nt-options > summary").click()
+  await placement.selectOption(project.id)
+  await page.locator("#nt-copy-prefill-link").click()
+  await expect(page.locator("html")).toHaveAttribute("data-copied", /^https:/)
+  const panel = new URL((await page.locator("html").getAttribute("data-copied"))!)
+  expect(panel.pathname).toBe("/local_meitheal_canary")
+  expect([...panel.searchParams.keys()]).toEqual(["meitheal"])
+  const work = new URL(panel.searchParams.get("meitheal")!, origin)
+  expect(work.pathname).toBe("/boards/" + board.ticketPrefix)
+  expect(work.searchParams.get("title")).toBe("Benches & lamps")
+  expect(work.searchParams.get("project_id")).toBe(project.id)
+  expect(work.searchParams.get("area_id")).toBe(area.id)
+  expect(work.searchParams.has("search")).toBe(false)
+  expect(work.searchParams.has("custom_fields")).toBe(false)
+  expect(work.hash).toBe("")
+
+  const recipient = await member.newPage()
+  await recipient.route(origin + "/local_meitheal_canary**", route => route.fulfill({
+    contentType: "text/html",
+    body: `<home-assistant><iframe width="1080" height="760" src="${app}/"></iframe></home-assistant>`,
+  }))
+  await recipient.goto(panel.href)
+  const frame = recipient.frameLocator("iframe")
+  await expect(frame.locator("#new-task-title-input")).toHaveValue("Benches & lamps")
+  await expect(frame.locator("#new-task-project")).toHaveValue(project.id)
+  await recipient.close()
+
+  await overlay.getByRole("button", { name: "Draft", exact: true }).click()
+  await overlay.getByRole("button", { name: "Save draft", exact: true }).click()
+  await expect(page.locator("#nt-draft-status")).toHaveText("Draft saved.")
+  await page.locator("#nt-split-toggle").click()
+  const menu = page.locator("#nt-split-menu")
+  await expect(menu).toBeVisible()
+  if (process.env.MEITHEAL_FORM_SCREENSHOT_DIR) {
+    await page.screenshot({ path: process.env.MEITHEAL_FORM_SCREENSHOT_DIR + "/publish-menu.png", animations: "disabled" })
+  }
+  expect(await menu.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+  const box = (await menu.boundingBox())!
+  expect(box.x).toBeGreaterThanOrEqual(0)
+  expect(box.x + box.width).toBeLessThanOrEqual(320)
+  await menu.getByRole("menuitem", { name: "Publish and add another" }).click()
+  await expect(title).toHaveValue("")
+  await expect(title).toBeFocused()
+  await expect(placement).toHaveValue(project.id)
+  await expect(page.locator("#submit-new-task-another")).toContainText("Create and add another")
+})
+
+test("a missing parent needs a decision before opening a separate task", async ({ boards }) => {
+  const { page, app } = boards
+  const { board } = await namedWorkspace(boards)
+  let writes = 0
+  page.on("request", request => {
+    if (request.method() === "POST" && request.url() === app + "/api/tasks") writes++
+  })
+  const url = app + "/boards/" + board.ticketPrefix + "?create=1&title=New+lamp&parent_id=unavailable"
+  const open = page.getByRole("button", { name: "Open without parent" })
+  await page.goto(url)
+  await expect(open).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(open).toBeHidden()
+  await expect(page.locator("#new-task-overlay")).toBeHidden()
+  await page.goto(url)
+  await open.click()
+  await expect(page.locator("#new-task-title-input")).toHaveValue("New lamp")
+  await expect(page.locator("#new-task-parent-id")).toHaveValue("")
+  expect(new URL(page.url()).searchParams.has("parent_id")).toBe(false)
+  expect(writes).toBe(0)
+})
+
+test("repeat capture restores a suspended editor only on its original page", async ({ boards }) => {
+  const { page, app } = boards
+  const { board, project } = await namedWorkspace(boards)
+  await page.goto(app + "/boards/" + board.ticketPrefix)
+  const overlay = page.locator("#new-task-overlay")
+  await expect(overlay).toHaveAttribute("data-new-task-controller", "ready")
+  await page.evaluate(projectId => window.openNewTaskModal?.("standard_action", { title: "Keep on this Board", projectId }), project.id)
+  const title = page.locator("#new-task-title-input")
+  const placement = page.locator("#new-task-project")
+  await expect(placement).toHaveValue(project.id)
+  await page.evaluate(() => window.openNewTaskModal?.("checklist", { title: "Second list", checklistItems: ["Lamp", "Plug"] }))
+  await expect(title).toHaveValue("Second list")
+  await expect(page.locator("#nt-checklist-items-container li")).toHaveCount(2)
+  await page.keyboard.press("Escape")
+  await expect(title).toHaveValue("Keep on this Board")
+  await expect(placement).toHaveValue(project.id)
+  await expect(title).toBeFocused()
+  await page.evaluate(() => window.openNewTaskModal?.("standard_action", { title: "Another task" }))
+  await expect(title).toHaveValue("Another task")
+  await page.goto(app + "/boards/MTH")
+  await expect(overlay).toHaveAttribute("data-new-task-controller", "ready")
+  await page.evaluate(() => window.openNewTaskModal?.())
+  await expect(title).toHaveValue("")
+  await page.keyboard.press("Escape")
+  await expect(overlay).toBeHidden()
+})
+
+for (const addAnother of [false, true]) {
+  test(`repeat capture restores the first editor after a nested save${addAnother ? " and add another" : ""}`, async ({ boards }) => {
+    const { page, app, member } = boards
+    const { board, area, project } = await namedWorkspace(boards)
+    await page.goto(app + "/boards/" + board.ticketPrefix)
+    const overlay = page.locator("#new-task-overlay")
+    await expect(overlay).toHaveAttribute("data-new-task-controller", "ready")
+    const title = page.locator("#new-task-title-input")
+    const placement = page.locator("#new-task-project")
+    let creates = 0
+    let navigations = 0
+    page.on("request", request => {
+      if (request.isNavigationRequest() && request.frame() === page.mainFrame()) navigations++
+      if (request.method() === "POST" && request.url() === app + "/api/tasks") creates++
+    })
+    await page.evaluate(projectId => window.openNewTaskModal?.("standard_action", { projectId }), project.id)
+    await title.fill("Keep the first task")
+    await expect(placement).toHaveValue(project.id)
+    await page.evaluate(areaId => window.openNewTaskModal?.("checklist", {
+      title: "Check the light", checklistItems: ["Lamp", "Plug"], areaId,
+    }), area.id)
+    await expect(title).toHaveValue("Check the light")
+    await expect(page.locator(addAnother ? "#submit-new-task-another" : "#submit-new-task-btn")).toBeEnabled()
+    const saved = page.waitForResponse(response => response.request().method() === "POST" && response.url() === app + "/api/tasks")
+    await title.press(addAnother ? "Control+Shift+Enter" : "Control+Enter")
+    const response = await saved
+    expect(response.status()).toBe(201)
+    const task = await response.json()
+    expect(task).toMatchObject({ title: "Check the light", area_id: area.id, project_id: null })
+    const headers = response.request().headers()
+    expect(headers["x-meitheal-board-id"]).toBe(board.id)
+    const receipt = await member.request.get(app + "/api/tasks?captureReceipt=1", { headers: {
+      ...boards.headers, "x-meitheal-board-id": board.id,
+      "x-meitheal-capture-attempt": headers["x-meitheal-capture-attempt"]!,
+    } })
+    expect(receipt.status()).toBe(200)
+    expect(await receipt.json()).toMatchObject({ id: task.id })
+    if (addAnother) {
+      await expect(title).toHaveValue("")
+      await expect(title).toBeFocused()
+      await page.keyboard.press("Escape")
+    }
+    await expect(title).toHaveValue("Keep the first task")
+    await expect(placement).toHaveValue(project.id)
+    await expect(title).toBeFocused()
+    await page.evaluate(() => document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", {
+      detail: { action: "child-created" },
+    })))
+    await title.press("End")
+    await page.keyboard.type(" here")
+    await expect(title).toHaveValue("Keep the first task here")
+    await expect(placement).toHaveValue(project.id)
+    expect(navigations).toBe(0)
+    await page.keyboard.press("Escape")
+    await expect(overlay).toBeHidden()
+    await expect(page.locator(`.kanban-card[data-id="${task.id}"]`)).toHaveCount(1)
+    expect(creates).toBe(1)
+  })
+}
+
+test("repeat capture keeps later edits when checking a lost reply", async ({ boards }) => {
+  const { page, app } = boards
+  await page.goto(app + "/boards/MTH")
+  await expect(page.locator("#new-task-overlay")).toHaveAttribute("data-new-task-controller", "ready")
+  await page.evaluate(() => window.openNewTaskModal?.())
+  const title = page.locator("#new-task-title-input")
+  await title.fill("Water the garden")
+  let creates = 0
+  await page.route("**/api/tasks", async route => {
+    if (route.request().method() !== "POST") return route.continue()
+    creates++
+    expect((await route.fetch()).status()).toBe(201)
+    return route.abort("failed")
+  })
+  await expect(page.locator("#submit-new-task-another")).toBeEnabled()
+  await title.press("Control+Shift+Enter")
+  const check = page.locator("#nt-check-save")
+  await expect(check).toBeVisible()
+  await title.fill("Water the roses")
+  await check.click()
+  await expect(check).toHaveText("Open task")
+  await expect(page.locator("#nt-create-receipt-status")).toContainText("Copy any later edits")
+  await expect(title).toHaveValue("Water the roses")
+  await expect(page.locator("#submit-new-task-btn")).toBeDisabled()
+  expect(creates).toBe(1)
+})
+
 test("Household is a peer Board and every scoped workspace destination retains the selected Board and Project", async ({ boards }, info) => {
   test.setTimeout(90_000)
   const { page, app } = boards
@@ -336,4 +638,66 @@ base("real Household Astro swaps retain the sidebar and update its scoped destin
   await main("progress").click()
   await expect(page.locator("#goals-tab-root")).toHaveAttribute("data-area-id", area.id)
   await expect(page.locator("#sidebar")).toHaveAttribute("data-continuity-probe", "retained")
+})
+
+test("Board bookmarks keep the same authorized task across two key changes", async ({ boards }) => {
+  const { page, app, member, headers, origin } = boards
+  const { id } = await post(boards, "/boards", { name: "Household repairs", ticketPrefix: "HOME" })
+  const scoped = { ...boards, headers: { ...headers, "x-meitheal-board-id": id } }
+  const task = await post(scoped, "/tasks", { title: "Choose the kitchen paint" })
+  expect(task.ticket_key).toBe("HOME-1")
+  const change = async (ticketPrefix: string, expectedStatus = 200) => {
+    const url = app + "/api/boards/" + id
+    const { board } = await (await member.request.get(url)).json()
+    const result = await member.request.patch(url, {
+      headers: scoped.headers, data: { action: "ticket-prefix", ticketPrefix, revision: board.revision },
+    })
+    expect(result.status(), await result.text()).toBe(expectedStatus)
+  }
+  await change("HOUSE")
+  await change("PAINT")
+  const newTask = await post(scoped, "/tasks", { title: "Paint the hall" })
+  expect(newTask.ticket_key).toBe("PAINT-2")
+  const duplicate = await member.request.post(app + "/api/boards", { headers, data: { name: "Elsewhere", ticketPrefix: "home" } })
+  expect(duplicate.status()).toBe(409)
+  const other = await post(boards, "/boards", { name: "Home" })
+  expect(other.ticketPrefix).not.toBe("HOME")
+  await change(other.ticketPrefix, 409)
+
+  await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", { value: undefined }))
+  await page.route("**/api/health", route => route.fulfill({ json: { supervisor_reachable: true, addon_slug: "local_meitheal_canary" } }))
+  await page.goto(app + "/boards")
+  await page.getByRole("button", { name: "Copy link to Household repairs" }).press("Enter")
+  const manual = page.getByLabel("Link to Household repairs", { exact: true })
+  await expect(manual).toBeFocused()
+  await expect(manual).toHaveValue(origin + "/local_meitheal_canary?meitheal=/boards/PAINT")
+  await expect(page.locator(`[data-board-card="${id}"] .board-name`)).toHaveAttribute("href", new URL(app).pathname + "/boards/PAINT")
+  for (const address of ["HOME", "house", "PAINT", id]) {
+    const response = await page.goto(app + "/boards/" + address)
+    expect(response?.status(), address).toBe(200)
+    await expect(page.locator('meta[name="meitheal-work-board"]')).toHaveAttribute("content", id)
+    await expect(page.locator(`.kanban-card[data-id="${task.id}"]`).first()).toBeVisible()
+    await expect.poll(async () => new URL((await page.locator('#sidebar [data-page="today"]').first().getAttribute("href"))!, app).searchParams.get("board_id")).toBe(id)
+  }
+  for (const path of ["/tickets/home-001", "/t/HOUSE-1", "/home-1", "/tickets/PAINT-1"]) {
+    await page.goto(app + path)
+    await expect(page.locator("#td-title")).toHaveValue(task.title)
+    await expect(page).toHaveURL(app + "/tickets/PAINT-1")
+  }
+  const old = await member.request.get(app + "/tickets/HOME-1?comment=7", { maxRedirects: 0 })
+  expect(old.headers().location).toBe(new URL(app).pathname + "/tickets/PAINT-1?comment=7")
+  expect(old.headers()["cache-control"]).toContain("no-store")
+  for (const path of ["/tickets/HOME-2", "/boards/HOME?board_id=household", "/tickets/HOME-1?board=household",
+    `/boards/HOME?board=${id}&board=${id}`, "/tickets/HOME-1?board_id="]) {
+    const response = await member.request.get(app + path, { maxRedirects: 0 })
+    expect(response.status(), path).toBe(404)
+    expect(response.headers().location).toBeUndefined()
+  }
+  await member.addCookies([{ name: "feedback-fixture", value: "member-two", url: origin }])
+  for (const path of ["/boards/HOME", "/tickets/HOME-1"]) {
+    const response = await member.request.get(app + path, { maxRedirects: 0 })
+    expect(response.status()).toBe(404)
+    expect(response.headers().location).toBeUndefined()
+    expect(await response.text()).not.toContain(task.title)
+  }
 })

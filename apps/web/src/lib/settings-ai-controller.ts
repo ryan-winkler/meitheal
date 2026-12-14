@@ -13,7 +13,7 @@ import { fetchHaAgents, renderHaAgentOptions } from "@lib/ha-agent-picker"
 import { pageLifecycle } from "@lib/page-lifecycle"
 import { initAgentTokensSettings } from "@lib/settings-agent-tokens-controller"
 import { settingsStore } from "@lib/settings-store"
-import { saveSetting, saveSettings, showSettingsSaveError, whenSectionVisible } from "@lib/settings-utils"
+import { byId, saveSetting, saveSettings, showSettingsSaveError, whenSectionVisible } from "@lib/settings-utils"
 import { showToast } from "@lib/toast"
 import { notifyWebMcpPreferenceChanged, refreshWebMcpPreference } from "@lib/webmcp-controller"
 import { getClientLocale, t } from "../i18n/client"
@@ -26,7 +26,7 @@ let aiHandoffEditable = false
 
 /** Count checked discovery documents, never saved preferences or token tools. */
 async function refreshProtocolDiscovery(): Promise<void> {
-  const badge = document.getElementById("agent-protocols-status")
+  const badge = byId("agent-protocols-status")
   if (!badge) return
   discoveryProbe?.abort()
   const controller = new AbortController()
@@ -36,12 +36,12 @@ async function refreshProtocolDiscovery(): Promise<void> {
   const probe = String(Number(badge.dataset.probe || 0) + 1)
   badge.dataset.probe = probe
   const current = () => !pageSignal.aborted && !controller.signal.aborted &&
-    document.getElementById("agent-protocols-status") === badge && badge.dataset.probe === probe
+    byId("agent-protocols-status") === badge && badge.dataset.probe === probe
   badge.textContent = badge.dataset.checking ?? ""
   badge.className = "badge badge-pending"
   let available = 0
   await Promise.all((["a2a", "mcp"] as const).map(async protocol => {
-    const status = document.getElementById(`agent-${protocol}-runtime-status`)
+    const status = byId(`agent-${protocol}-runtime-status`)
     const link = document.querySelector<HTMLAnchorElement>(`[data-protocol-link="${protocol}"]`)
     if (!status || !link) return
     link.hidden = true
@@ -81,37 +81,37 @@ async function refreshProtocolDiscovery(): Promise<void> {
 }
 
 function renderAgentBadge(select: HTMLSelectElement, label?: string) {
-  const badge = document.getElementById("ha-agent-status")
+  const badge = byId("ha-agent-status")
   if (badge) badge.textContent = label ?? select.selectedOptions[0]?.text ?? select.dataset.default ?? "Default"
 }
 
 function initHaAgentSettings() {
-  const select = document.querySelector<HTMLSelectElement>("#ha-agent-select-settings")
+  const select = byId<HTMLSelectElement>("ha-agent-select-settings")
   if (!select) return
 
   pageLifecycle.on(select, "change", () => {
     renderAgentBadge(select)
-    const status = document.getElementById("ha-agent-discovery-status")
+    const status = byId("ha-agent-discovery-status")
     if (status) status.textContent = select.selectedOptions[0]?.dataset.unavailable === "true"
       ? t("settings.ha_agent_selected_unavailable", getClientLocale())
       : t("settings.ha_agent_save_hint", getClientLocale())
   })
-  const refresh = document.getElementById("refresh-ha-agents")
+  const refresh = byId("refresh-ha-agents")
   if (refresh) pageLifecycle.on(refresh, "click", () => {
     if (refresh.getAttribute("aria-busy") !== "true") void restoreHaAgent(select.value)
   })
   whenSectionVisible(select, () => {
     void restoreHaAgent(select.value)
   }, true)
-  const save = document.querySelector<HTMLButtonElement>("#save-ha-agent")
+  const save = byId<HTMLButtonElement>("save-ha-agent")
   if (save) pageLifecycle.on(save, "click", withAsyncButton(save, async () => {
     await saveSetting("ha-assist-agent", select.value)
     sessionStorage.removeItem("meitheal:assist-agent")
     showToast(save.dataset.textSaved || "Agent setting saved.", "success")
   }, { loadingText: "Saving…", onError: showSettingsSaveError }))
 
-  const test = document.querySelector<HTMLButtonElement>("#test-ha-agent")
-  const result = document.getElementById("ha-agent-test-result")
+  const test = byId<HTMLButtonElement>("test-ha-agent")
+  const result = byId("ha-agent-test-result")
   if (test && result) pageLifecycle.on(test, "click", withAsyncButton(test, async () => {
     const signal = pageLifecycle.signal
     result.textContent = test.dataset.textTesting ?? "Testing…"
@@ -135,7 +135,7 @@ function initHaAgentSettings() {
 let agentDiscoveryVersion = 0
 
 async function restoreHaAgent(savedAgent: unknown) {
-  const select = document.querySelector<HTMLSelectElement>("#ha-agent-select-settings")
+  const select = byId<HTMLSelectElement>("ha-agent-select-settings")
   if (!select) return
   const selected = typeof savedAgent === "string" ? savedAgent : select.value
   // Retain the persisted ID even if HA is disconnected on first load.
@@ -149,8 +149,8 @@ async function restoreHaAgent(savedAgent: unknown) {
   }
   const version = ++agentDiscoveryVersion
   const signal = pageLifecycle.signal
-  const status = document.getElementById("ha-agent-discovery-status")
-  const refresh = document.querySelector<HTMLButtonElement>("#refresh-ha-agents")
+  const status = byId("ha-agent-discovery-status")
+  const refresh = byId<HTMLButtonElement>("refresh-ha-agents")
   if (status) status.textContent = t("settings.ha_agent_loading", getClientLocale())
   if (refresh) {
     refresh.setAttribute("aria-disabled", "true")
@@ -189,7 +189,7 @@ function fixProtocolLinks(): void {
 }
 
 function updateExtAiBadge(select: HTMLSelectElement | null): void {
-  const badge = document.getElementById("ext-ai-badge")
+  const badge = byId("ext-ai-badge")
   if (!badge) return
   badge.textContent = aiHandoffEditable ? select?.selectedOptions[0]?.textContent ?? "" : ""
   badge.hidden = !badge.textContent
@@ -200,7 +200,7 @@ export function initAISettings(): void {
   initAgentTokensSettings()
   fixProtocolLinks()
 
-  const hideAskAiToggle = document.querySelector<HTMLInputElement>("#toggle-hide-ask-ai")
+  const hideAskAiToggle = byId<HTMLInputElement>("toggle-hide-ask-ai")
   if (hideAskAiToggle) {
     const initialHidden = readHideAskAi()
     hideAskAiToggle.checked = initialHidden
@@ -211,7 +211,7 @@ export function initAISettings(): void {
     })
   }
 
-  const disableAiAssistToggle = document.querySelector<HTMLInputElement>("#toggle-disable-ai-assist")
+  const disableAiAssistToggle = byId<HTMLInputElement>("toggle-disable-ai-assist")
   if (disableAiAssistToggle) {
     pageLifecycle.on(disableAiAssistToggle, "change", async () => {
       const next = disableAiAssistToggle.checked
@@ -229,15 +229,15 @@ export function initAISettings(): void {
       }
     })
   }
-  const checkDiscovery = document.querySelector<HTMLButtonElement>("#refresh-agent-discovery")
+  const checkDiscovery = byId<HTMLButtonElement>("refresh-agent-discovery")
   if (checkDiscovery) pageLifecycle.on(checkDiscovery, "click", withAsyncButton(checkDiscovery, refreshProtocolDiscovery, {
     loadingText: checkDiscovery.dataset.checking ?? "",
   }))
   // AI provider custom URL toggle
-  const aiProviderEl = document.querySelector<HTMLSelectElement>("#ai-provider")
+  const aiProviderEl = byId<HTMLSelectElement>("ai-provider")
   if (aiProviderEl) {
     pageLifecycle.on(aiProviderEl, "change", () => {
-      const group = document.getElementById("ai-custom-url-group")
+      const group = byId("ai-custom-url-group")
       if (group) {
         group.style.display = ["custom", "ollama"].includes(aiProviderEl.value) ? "" : "none"
       }
@@ -245,12 +245,12 @@ export function initAISettings(): void {
     })
   }
 
-  const customUrlInput = document.querySelector<HTMLInputElement>("#ai-custom-url")
-  const shareUrl = document.querySelector<HTMLInputElement>("#ai-custom-url-share")
+  const customUrlInput = byId<HTMLInputElement>("ai-custom-url")
+  const shareUrl = byId<HTMLInputElement>("ai-custom-url-share")
   if (customUrlInput && shareUrl) pageLifecycle.on(customUrlInput, "input", () => { shareUrl.checked = false })
 
   // Save AI settings
-  const saveAiBtn = document.querySelector<HTMLButtonElement>("#save-ai")
+  const saveAiBtn = byId<HTMLButtonElement>("save-ai")
   if (saveAiBtn && aiProviderEl && customUrlInput && shareUrl) {
     pageLifecycle.on(saveAiBtn, "click", withAsyncButton(saveAiBtn, async () => {
       if (!aiHandoffEditable) return
@@ -301,12 +301,12 @@ export function initAISettings(): void {
   }
 
   // Save agent protocols
-  const saveProtocolsBtn = document.getElementById("save-agent-protocols") as HTMLButtonElement | null
+  const saveProtocolsBtn = byId<HTMLButtonElement>("save-agent-protocols")
   if (saveProtocolsBtn) {
     pageLifecycle.on(saveProtocolsBtn, "click", withAsyncButton(saveProtocolsBtn, async () => {
-    const a2a = (document.getElementById("agent-a2a-enabled") as HTMLInputElement)?.checked ?? true
-    const webmcp = (document.getElementById("agent-webmcp-enabled") as HTMLInputElement)?.checked ?? false
-    const mcp = (document.getElementById("agent-mcp-enabled") as HTMLInputElement)?.checked ?? true
+    const a2a = byId<HTMLInputElement>("agent-a2a-enabled")?.checked ?? true
+    const webmcp = byId<HTMLInputElement>("agent-webmcp-enabled")?.checked ?? false
+    const mcp = byId<HTMLInputElement>("agent-mcp-enabled")?.checked ?? true
 
     try {
       await saveSettings({
@@ -332,31 +332,31 @@ export function restoreAISettings(s: Record<string, unknown>): void {
   // AI provider
   aiHandoffEditable = s["ai-handoff-editable"] === true
   savedAiProvider = typeof s["ai-provider"] === "string" ? s["ai-provider"] : null
-  const provider = document.querySelector<HTMLSelectElement>("#ai-provider")
+  const provider = byId<HTMLSelectElement>("ai-provider")
   if (provider) {
     provider.disabled = !aiHandoffEditable
     provider.value = savedAiProvider ?? "chatgpt"
   }
-  const editor = document.getElementById("ai-provider-editor")
+  const editor = byId("ai-provider-editor")
   if (editor) editor.hidden = !aiHandoffEditable
   updateExtAiBadge(provider)
-  const group = document.getElementById("ai-custom-url-group")
+  const group = byId("ai-custom-url-group")
   if (group) group.style.display = savedAiProvider === "custom" || savedAiProvider === "ollama" ? "" : "none"
   savedAiUrl = typeof s["ai-custom-url"] === "string" ? s["ai-custom-url"] : null
   savedAiUrlShared = Boolean(savedAiUrl) && s["ai-custom-url-approved"] === savedAiUrl
-  const urlInput = document.querySelector<HTMLInputElement>("#ai-custom-url")
+  const urlInput = byId<HTMLInputElement>("ai-custom-url")
   if (urlInput) {
     urlInput.disabled = !aiHandoffEditable
     urlInput.value = savedAiUrl ?? ""
   }
-  const shareUrl = document.querySelector<HTMLInputElement>("#ai-custom-url-share")
+  const shareUrl = byId<HTMLInputElement>("ai-custom-url-share")
   if (shareUrl) {
     shareUrl.disabled = !aiHandoffEditable
     shareUrl.checked = savedAiUrlShared
   }
-  const save = document.querySelector<HTMLButtonElement>("#save-ai")
+  const save = byId<HTMLButtonElement>("save-ai")
   if (save) save.disabled = !aiHandoffEditable
-  const unavailable = document.getElementById("ai-provider-unavailable")
+  const unavailable = byId("ai-provider-unavailable")
   if (unavailable) unavailable.hidden = aiHandoffEditable
 
   // Agent Protocols
@@ -366,23 +366,23 @@ export function restoreAISettings(s: Record<string, unknown>): void {
   refreshWebMcpPreference()
   const mcpEnabled = s["agent-protocols-mcp-enabled"]
   if (a2aEnabled !== undefined)
-    (document.getElementById("agent-a2a-enabled") as HTMLInputElement).checked =
+    byId<HTMLInputElement>("agent-a2a-enabled")!.checked =
       a2aEnabled === true || a2aEnabled === "true"
   if (webmcpEnabled !== undefined)
-    (document.getElementById("agent-webmcp-enabled") as HTMLInputElement).checked =
+    byId<HTMLInputElement>("agent-webmcp-enabled")!.checked =
       webmcpEnabled === true || webmcpEnabled === "true"
   if (mcpEnabled !== undefined)
-    (document.getElementById("agent-mcp-enabled") as HTMLInputElement).checked =
+    byId<HTMLInputElement>("agent-mcp-enabled")!.checked =
       mcpEnabled === true || mcpEnabled === "true"
 
-  const disableAiEl = document.querySelector<HTMLInputElement>("#toggle-disable-ai-assist")
+  const disableAiEl = byId<HTMLInputElement>("toggle-disable-ai-assist")
   if (disableAiEl) {
     const disabled = s.ai_assist_disabled === true || s.ai_assist_disabled === "true"
     disableAiEl.checked = disabled
     document.documentElement.toggleAttribute("data-ai-assist-disabled", disabled)
   }
 
-  whenSectionVisible(document.getElementById("agent-protocols-status"), () => {
+  whenSectionVisible(byId("agent-protocols-status"), () => {
     void refreshProtocolDiscovery()
   })
 }

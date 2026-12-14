@@ -31,9 +31,11 @@ import {
 } from "../../apps/web/drizzle/migrations/0016_ordinary_boards.mjs"
 import { resolveIntakeSubmissionScope } from "../../apps/web/src/domains/tasks/intake-scope"
 import { CUSTOM_BOARD_KEYS_MIGRATION } from "../../apps/web/drizzle/migrations/0017_custom_board_keys.mjs"
-import { TASK_EXPERIENCE_MIGRATION, TASK_EXPERIENCE_SCHEMA_VERSION } from "../../apps/web/drizzle/migrations/0018_task_experience.mjs"
+import { TASK_EXPERIENCE_MIGRATION } from "../../apps/web/drizzle/migrations/0018_task_experience.mjs"
+import { BOARD_BOOKMARKS_MIGRATION } from "../../apps/web/drizzle/migrations/0019_board_bookmarks.mjs"
+import { LOCAL_ACCOUNTS_MIGRATION, LOCAL_ACCOUNTS_SCHEMA_VERSION } from "../../apps/web/drizzle/migrations/0020_local_accounts.mjs"
 
-const schema25Upgrade = ["0016_ordinary_boards.mjs", CUSTOM_BOARD_KEYS_MIGRATION, TASK_EXPERIENCE_MIGRATION]
+const schema25Upgrade = ["0016_ordinary_boards.mjs", CUSTOM_BOARD_KEYS_MIGRATION, TASK_EXPERIENCE_MIGRATION, BOARD_BOOKMARKS_MIGRATION, LOCAL_ACCOUNTS_MIGRATION]
 
 let directory: string
 let db: Awaited<ReturnType<typeof openDatabaseForStartup>>
@@ -214,7 +216,7 @@ test("an eligible local schema25 upgrade enrolls Board authority and applies the
   })
   expect(
     (await db.execute("SELECT value FROM app_settings WHERE key = 'schema_version'")).rows[0]?.value
-  ).toBe(String(TASK_EXPERIENCE_SCHEMA_VERSION))
+  ).toBe(String(LOCAL_ACCOUNTS_SCHEMA_VERSION))
   expect(
     (await db.execute("PRAGMA table_info(task_boards)")).rows.some(
       (row) => row.name === "storage_encoding"
@@ -507,4 +509,40 @@ test("only current Board managers receive exact persisted sharing and denial pol
   const viewer = await boards.findAccess(human("viewer"), created.result.id)
   expect(viewer?.role).toBe("viewer")
   expect(viewer?.policy).toBeUndefined()
+})
+
+test("Household key changes keep only recorded tickets, roll back and survive restart", async () => {
+  const { boardBookmarkId, ticketBookmark } = await import("../../apps/web/src/domains/tasks/persistence/board-bookmarks")
+  await initialize()
+  const owner = human("parent", true)
+  const boards = new NamedBoardRepository(db, marker)
+  const create = (id: string, number: number) => db.execute({
+    sql: "INSERT INTO tasks(id,title,idempotency_key,request_id,ticket_number,created_at,updated_at) VALUES (?, 'Example', ?, ?, ?, 1, 1)",
+    args: [id, id, id, number],
+  })
+  await create("original", 1)
+  await expect(withStartupWriteTransaction(db, async tx => {
+    await tx.execute("UPDATE task_boards SET ticket_prefix = 'TEMP' WHERE id = 'household'")
+    throw new Error("cancel change")
+  })).rejects.toThrow("cancel change")
+  expect((await db.execute("SELECT * FROM board_key_history")).rows).toEqual([])
+  expect((await db.execute("SELECT * FROM ticket_key_history")).rows).toEqual([])
+  expect(await boards.updateTicketPrefix(owner, "household", "COTTAGE", 1)).toMatchObject({ status: "committed" })
+  await create("later", 2)
+  expect(await ticketBookmark(db, "MTH-2", "MTH-2")).toBeNull()
+  expect(await boards.updateTicketPrefix(owner, "household", "MTH", 2)).toMatchObject({ status: "committed" })
+  expect(await boards.updateTicketPrefix(owner, "household", "HOME", 3)).toMatchObject({ status: "committed" })
+  db.close()
+  db = await openDatabaseForStartup(`file:${join(directory, "test.db")}`, { markerPath: marker })
+  expect(await initialize()).toMatchObject({ state: "ready", applied: [] })
+  expect(await boardBookmarkId(db, "mth")).toBe("household")
+  expect(await ticketBookmark(db, "MTH-1", "MTH-1")).toEqual({ id: "original", boardId: "household", currentKey: "HOME-1" })
+  expect(await ticketBookmark(db, "COTTAGE-2", "COTTAGE-2")).toMatchObject({ id: "later" })
+  await create("MTH-1", 3)
+  expect(await ticketBookmark(db, "MTH-1", "MTH-1")).toBeNull()
+  await db.execute("DELETE FROM tasks WHERE id = 'original'")
+  expect(await ticketBookmark(db, "COTTAGE-1", "COTTAGE-1")).toBeNull()
+  expect(await ticketBookmark(db, "MTH-1", "MTH-1")).toBeNull()
+  await db.execute("DROP TRIGGER board_key_history_update")
+  await expect(validateStartupTaskSchema(db)).rejects.toThrow(/board_key_history_update/)
 })

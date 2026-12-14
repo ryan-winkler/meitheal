@@ -35,7 +35,7 @@ import {
   sanitizeCustomLinkIcon,
   sanitizeLabel,
   serializeSidebarConfig,
-  SIDEBAR_PERSONAL_STORAGE_KEY,
+  personalSidebarStorageKey,
   toggleItemVisibility,
   toggleSectionVisibility,
   unpinCustomItem,
@@ -528,7 +528,7 @@ export function restoreSidebarSettings(settings: Record<string, unknown>): void 
     window.addEventListener(SIDEBAR_CONFIG_UPDATED_EVENT, syncNotices, { signal })
     window.addEventListener(SIDEBAR_PERSONAL_CLEARED_EVENT, syncNotices, { signal })
     window.addEventListener("storage", event => {
-      if (event.key === SIDEBAR_PERSONAL_STORAGE_KEY || event.key === null) syncNotices()
+      if (event.key === personalSidebarStorageKey() || event.key === null) syncNotices()
     }, { signal })
 
     renderTree()

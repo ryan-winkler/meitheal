@@ -1,4 +1,5 @@
 /** Public task persistence and board-availability operations used across contexts. */
+export { boardBookmarkId, ticketBookmark } from "./persistence/board-bookmarks"
 export { BoardAccessService, validateBoardFeature, validateBoardPlacement } from "./board-access-service"
 export {
   createBoardAgentCredential,
@@ -8,13 +9,13 @@ export {
 } from "./agent-board-authority"
 export { resolveHAAssignmentProof, type AssignmentProof } from "./assignment-proof"
 export { listSharedGoals } from "./persistence/shared-goal-repository"
-export { ROUTINE_NEWLY_COMPLETED, TemplateRepository } from "./persistence/template-repository"
+export { ROUTINE_NEWLY_COMPLETED, TemplateRepository, type RoutinePreview } from "./persistence/template-repository"
 export {
   isVerifiedPrincipalCurrent, boardPlanningOwnership, boardTaskOwnership, boardOwnerInsertExpression,
   guardWorkPersistence, sql, sourceSql, joinSql, type SqlFragment,
 } from "./server-persistence"
 export {
-  requireBoardScope, scopeAssignedTo, scopePermits, scopeServicePurpose, scopeBoardAccess, validateBoardScope,
+  boardAdministratorExpiry, requireBoardScope, scopeAssignedTo, scopePermits, scopeServicePurpose, scopeBoardAccess, validateBoardScope,
   type BoardScope, type BoardCapabilities, type ScopeResult, type VerifiedPrincipal,
   type WorkOperation, type WorkResource, type WorkAction, type WorkspaceContext, type TaskPlacement,
 } from "./board-scope"
@@ -30,7 +31,7 @@ export {
   readWorkDestinations, parseWorkDestinations, selectWorkBinding, bindingAllows,
   type WorkBinding, type WorkDestinations, type WorkDestination,
 } from "./integration-destinations"
-export { projectPublicTaskFields, TASK_PUBLIC_FIELDS } from "./task-projection"
+export { projectPublicTaskFields, projectTaskEventFields, TASK_PUBLIC_FIELDS } from "./task-projection"
 export { boardOperationClient, BoardOperationError, canReadBoardAggregate, validateTaskOperation } from "./persistence/board-operation-client"
 export { AreaRepository } from "./persistence/area-repository"
 export { isNamedBoardPreset, NAMED_BOARD_PRESETS, type NamedBoardPreset } from "./named-board-presets"
@@ -106,7 +107,9 @@ export {
 } from "./board-availability"
 
 
-export { isWorkIntegrationSetting, saveWorkIntegrationSettings, saveWorkBinding } from "./work-binding-manager"
+export { readCalDAVApproval, saveCalDAVApproval } from "./caldav-approval"
+export { validCalendarInterval } from "../../lib/calendar-interval"
+export { isWorkIntegrationSetting, saveWorkIntegrationSettings, saveWorkBinding, workBindingRequiresAdmin } from "./work-binding-manager"
 export { currentBoardGrantRevision } from "./persistence/board-grant-fence"
 export { ContinuityLockedError, isGuardedContinuityClient } from "./persistence/continuity-client"
 export { persistManualCalendarConfirmation } from "./persistence/store"
@@ -130,3 +133,6 @@ export {
   validateBoardKey,
   type BoardKeyValidation,
 } from "./board-key"
+export { isWorkBlockEligible, parseTaskWorkBlock, type TaskWorkBlock } from "./task-work-block"
+export { workBlockDays, eligibleWorkBlockTask, taskWorkBlockCandidates, taskWorkBlockColumns, taskWorkBlockInRanges } from "./persistence/task-work-block-query"
+export { acceptsCalendarDate, calendarDecisions, type CalendarDecision } from "./calendar-decisions"

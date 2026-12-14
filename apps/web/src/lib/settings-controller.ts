@@ -20,6 +20,7 @@
  */
 import { createClientLogger } from "@lib/client-logger"
 import { pageLifecycle } from "@lib/page-lifecycle"
+import { byId } from "@lib/settings-utils"
 import { settingsStore } from "@lib/settings-store"
 
 // Domain controllers
@@ -43,7 +44,7 @@ const log = createClientLogger("settings")
 export function initSettingsController(): void {
   function setIntegrationCardExpanded(header: HTMLButtonElement, expanded: boolean): void {
     const bodyId = header.getAttribute("aria-controls")
-    const body = bodyId ? document.getElementById(bodyId) : null
+    const body = bodyId ? byId(bodyId) : null
     if (!body) return
 
     if (!expanded && body.contains(document.activeElement)) header.focus()
@@ -52,7 +53,7 @@ export function initSettingsController(): void {
   }
 
   window.expandIntegrationCard = (bodyId: string) => {
-    const card = document.getElementById(bodyId)?.closest(".integration-card")
+    const card = byId(bodyId)?.closest(".integration-card")
     const header = card?.querySelector<HTMLButtonElement>(".integration-card__header")
     if (header) setIntegrationCardExpanded(header, true)
   }
@@ -79,11 +80,11 @@ export function initSettingsController(): void {
   initSettingsHelp()
   initShortcutsSettings()
 
-  const status = document.getElementById("settings-load-status")
-  const loading = document.getElementById("settings-loading")
-  const error = document.getElementById("settings-load-error")
-  const retry = document.getElementById("settings-load-retry")
-  const panels = document.getElementById("settings-panels")
+  const status = byId("settings-load-status")
+  const loading = byId("settings-loading")
+  const error = byId("settings-load-error")
+  const retry = byId("settings-load-retry")
+  const panels = byId("settings-panels")
   if (!status || !loading || !error || !retry || !panels) return
 
   async function load(): Promise<void> {

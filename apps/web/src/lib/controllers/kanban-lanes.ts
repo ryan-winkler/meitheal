@@ -60,6 +60,7 @@ function resolveLaneColor(lane: LanePanelLane): string {
 export function initLaneManagementPanel(): void {
   const manageLanesBtn = document.getElementById("manage-lanes-btn")
   const laneMgmt = document.getElementById("lane-mgmt")
+  if (!manageLanesBtn && !laneMgmt) return
   const laneList = document.getElementById("lane-list")
   const newLaneInput = document.getElementById("new-lane-input") as HTMLInputElement | null
   const addLaneBtn = document.getElementById("add-lane-btn")

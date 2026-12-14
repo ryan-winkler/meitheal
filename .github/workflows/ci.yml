@@ -46,7 +46,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Verify required governance files
@@ -102,8 +102,8 @@ jobs:
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.22.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+          version: 12.26.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: pnpm
@@ -151,8 +151,8 @@ jobs:
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.22.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+          version: 12.26.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: pnpm
@@ -168,7 +168,7 @@ jobs:
         include:
           - core: "2026.10.4"
             requirements: requirements-test-2026.10.txt
-          - core: "2026.11.1"
+          - core: "2026.11.3"
             requirements: requirements-test.txt
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -176,8 +176,8 @@ jobs:
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.22.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+          version: 12.26.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: pnpm
@@ -187,7 +187,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.14"
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.6"
           enable-cache: true
@@ -203,30 +203,17 @@ jobs:
           export VIRTUAL_ENV="$RUNNER_TEMP/ha-venv"
           export PATH="$VIRTUAL_ENV/bin:$PATH"
           uv pip install --require-hashes --no-deps -r "$TEST_REQUIREMENTS"
-          if [ "$HA_CORE_VERSION" = "2026.11.1" ]; then
-            uv pip check -q
+          status=0
+          report=$(uv pip check -q 2>&1) || status=$?
+          python check_test_environment.py "$status" "$report"
+          if [ "$HA_CORE_VERSION" = "2026.11.3" ]; then
             python -m ruff check .
             python -m pytest -q --cov=custom_components.meitheal --cov-report=xml:coverage-python.xml --cov-report=term-missing:skip-covered
-          elif [ "$HA_CORE_VERSION" = "2026.10.4" ]; then
-            EXPECTED_PILLOW=$(grep -iE '^[[:space:]]*pillow==' overrides-2026.10.txt | sed -nE 's/^[[:space:]]*[^=]+==([^[:space:]#;\\]+).*/\1/p' | head -n 1)
-            [ -n "$EXPECTED_PILLOW" ]
-            UV_CHECK_OUT=""
-            UV_CHECK_STATUS=0
-            UV_CHECK_OUT=$(uv pip check -q 2>&1) || UV_CHECK_STATUS=$?
-            ALLOWED_SUMMARY="Found 1 incompatibility"
-            ALLOWED_LINE='The package `homeassistant` requires `pillow==12.3.0`, but `'"${EXPECTED_PILLOW}"'` is installed'
-            UNEXPECTED=$(printf '%s\n' "$UV_CHECK_OUT" | grep -v '^[[:space:]]*$' | grep -Fvxi "$ALLOWED_SUMMARY" | grep -Fvxi "$ALLOWED_LINE" || true)
-            if [ "$UV_CHECK_STATUS" -eq 0 ] || ! printf '%s\n' "$UV_CHECK_OUT" | grep -Fxi "$ALLOWED_LINE" >/dev/null || [ -n "$UNEXPECTED" ]; then
-              printf '%s\n' "$UV_CHECK_OUT" >&2
-              exit 1
-            fi
-            python -m pytest -q
           else
-            uv pip check -q
             python -m pytest -q
           fi
       - name: Archive Home Assistant Python coverage artifact
-        if: matrix.core == '2026.11.1' && hashFiles('integrations/home-assistant/coverage-python.xml') != ''
+        if: matrix.core == '2026.11.3' && hashFiles('integrations/home-assistant/coverage-python.xml') != ''
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -243,8 +230,8 @@ jobs:
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.22.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+          version: 12.26.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: pnpm
@@ -260,8 +247,8 @@ jobs:
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.22.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+          version: 12.26.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: pnpm
@@ -276,8 +263,8 @@ jobs:
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.22.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+          version: 12.26.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: pnpm
@@ -300,8 +287,8 @@ jobs:
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.22.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+          version: 12.26.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: pnpm

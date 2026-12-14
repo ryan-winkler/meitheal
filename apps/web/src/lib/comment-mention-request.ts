@@ -4,16 +4,17 @@ import { apiProblem } from "./api-response"
 import { commentAttemptHeader, commentAttemptHorizonMs, commentMentionContextHeader, commentMentionContextProblemType, commentMentionProblemType, commentMentions, commentMentionToken } from "./comment-mentions"
 import { matchesMentionInboxContext } from "./mention-inbox-context"
 import { activeParticipantRequired, hasCurrentTaskParticipant } from "./task-participant"
-import { verifiedIngressUser } from "./verified-ingress-user"
+import { localBoardRoster } from "./named-board-request"
+import { verifiedWorkspaceUser } from "./verified-ingress-user"
 
 export function commentPersonKey(id: string): string {
   return createHash("sha256").update(`comment-mention:${id}`).digest("hex").slice(0, 32)
 }
 
-export async function commentPeople(locals: App.Locals, signal: AbortSignal) {
-  const actor = verifiedIngressUser(locals)
-  if (!actor) return
-  const roster = await getCurrentHAUserRoster(actor.id, signal)
+export async function commentPeople(locals: App.Locals, signal: AbortSignal, boardId?: string) {
+  const actor = verifiedWorkspaceUser(locals)
+  if (!actor || (locals.localAccount && !boardId)) return
+  const roster = locals.localAccount ? await localBoardRoster(boardId) : await getCurrentHAUserRoster(actor.id, signal)
   if (!roster) return
   const names = new Map<string, number>()
   const members = [...roster].map(([id, name]) => {
@@ -33,7 +34,7 @@ export function commentMentionProblem(detail: string, status = 409) {
 }
 
 export function isSameIngressMentionRequest(request: Request, path: string | undefined): boolean {
-  if (!path || request.headers.get("sec-fetch-site") !== "same-origin" ||
+  if (path === undefined || request.headers.get("sec-fetch-site") !== "same-origin" ||
       request.headers.get("sec-fetch-mode") !== "same-origin") return false
   try {
     const referer = new URL(request.headers.get("referer") ?? "")
@@ -45,7 +46,7 @@ export function isSameIngressMentionRequest(request: Request, path: string | und
 }
 
 export function checkCommentMentionWriteContext(request: Request, locals: App.Locals): Response | undefined {
-  const user = verifiedIngressUser(locals)
+  const user = verifiedWorkspaceUser(locals)
   if (!user || matchesMentionInboxContext(user.id, request.headers.get(commentMentionContextHeader))) return
   return apiProblem({ status: 409, type: commentMentionContextProblemType, extraHeaders: headers,
     detail: "Your Home Assistant session changed. Copy your draft before reopening Meitheal under the original account." })
@@ -79,14 +80,14 @@ export function legacyCommentAttempt(request: Request, binding: {
 }
 
 export async function prepareCommentMentions(
-  content: string, mentions: ReturnType<typeof commentMentions>, locals: App.Locals, signal: AbortSignal,
+  content: string, mentions: ReturnType<typeof commentMentions>, locals: App.Locals, signal: AbortSignal, boardId?: string,
 ) {
-  const verifiedHuman = Boolean(verifiedIngressUser(locals))
+  const verifiedHuman = Boolean(verifiedWorkspaceUser(locals))
   if (!mentions.length || !verifiedHuman) {
     if (!await hasCurrentTaskParticipant(locals, signal, true)) return activeParticipantRequired()
     return { content, recipients: [] as string[], verifiedHuman }
   }
-  const people = await commentPeople(locals, signal)
+  const people = await commentPeople(locals, signal, boardId)
   if (!people) return activeParticipantRequired()
   const recipients = new Set<string>()
   let canonical = ""

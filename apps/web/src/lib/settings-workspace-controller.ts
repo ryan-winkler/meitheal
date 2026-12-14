@@ -1,17 +1,8 @@
 import { createClientLogger } from "./client-logger"
-import { settingsWriteHeaders } from "./settings-store"
+import { byId, domEl, saveSetting, showSettingsSaveError } from "./settings-utils"
 import { readWorkspacePreferences, saveWorkspacePreferences } from "./workspace-preferences"
 
 const log = createClientLogger("settings", "workspace")
-
-interface FeatureItem {
-  name: string
-  category: "productivity" | "integrations" | "visual" | string
-  label: string
-  description: string
-  enabled?: boolean
-  docsUrl?: string
-}
 
 interface WorkspaceUser {
   id: string
@@ -36,365 +27,128 @@ interface NotificationPrefs {
   reminder_window_minutes?: number
 }
 
-function initTaskCaptureMode(signal: AbortSignal): void {
-  const select = document.getElementById("task-capture-mode-select") as HTMLSelectElement | null
-  const saveBtn = document.getElementById("save-task-capture-mode")
-  const helpEl = document.getElementById("task-capture-mode-help")
-  if (!select) return
-
-  const updateHelp = (): void => {
-    if (!helpEl) return
-    helpEl.textContent = select.value === "quick"
-      ? (helpEl.dataset.modeQuick ?? "")
-      : (helpEl.dataset.modeForm ?? "")
-  }
-
+function initTaskPreferences(signal: AbortSignal): void {
   const prefs = readWorkspacePreferences()
-  select.value = prefs.capture === "quick" ? "quick" : "form"
-  updateHelp()
-
-  select.addEventListener("change", updateHelp, { signal })
-  saveBtn?.addEventListener(
-    "click",
-    () => {
-      const capture = select.value === "quick" ? "quick" : "form"
-      void saveWorkspacePreferences({ capture }).then((ok) => {
-        if (signal.aborted) return
-        if (ok) {
-          window.showToast?.(
-            capture === "quick"
-              ? "New task now opens Quick add on this browser"
-              : "New task now opens the full Task form on this browser",
-            "success",
-          )
-        } else {
-          window.showToast?.("settings.save_error", "error")
-        }
-      })
-    },
-    { signal },
-  )
-}
-
-function initAfterTaskCreate(signal: AbortSignal): void {
-  const select = document.getElementById("after-task-create-select") as HTMLSelectElement | null
-  const saveBtn = document.getElementById("save-after-task-create")
-  const helpEl = document.getElementById("after-task-create-help")
-  if (!select) return
-
-  const updateHelp = (): void => {
-    if (!helpEl) return
-    helpEl.textContent = select.value === "open"
-      ? (helpEl.dataset.modeOpen ?? "")
-      : (helpEl.dataset.modeBoard ?? "")
-  }
-
-  const prefs = readWorkspacePreferences()
-  select.value = prefs.afterTaskCreate === "open" ? "open" : "board"
-  updateHelp()
-
-  select.addEventListener("change", updateHelp, { signal })
-  saveBtn?.addEventListener(
-    "click",
-    () => {
-      const afterTaskCreate = select.value === "open" ? "open" : "board"
-      void saveWorkspacePreferences({ afterTaskCreate }).then((ok) => {
-        if (signal.aborted) return
-        if (ok) {
-          window.showToast?.(
-            afterTaskCreate === "open"
-              ? "New tasks will open automatically after creation"
-              : "You will return to your board after creating a task",
-            "success",
-          )
-        } else {
-          window.showToast?.("settings.save_error", "error")
-        }
-      })
-    },
-    { signal },
-  )
-}
-
-function initBacklogMode(signal: AbortSignal): void {
-  const select = document.getElementById("backlog-mode-select") as HTMLSelectElement | null
-  const saveBtn = document.getElementById("save-backlog-mode")
-  const helpDiv = document.getElementById("backlog-mode-help")
-  if (!select) return
-
-  const helpTexts: Record<string, string | undefined> = {
-    visible: helpDiv?.dataset.modeVisible,
-    hidden: helpDiv?.dataset.modeHidden,
-    disabled: helpDiv?.dataset.modeDisabled,
-  }
-
-  const updateHelp = (): void => {
-    if (helpDiv) helpDiv.textContent = helpTexts[select.value] ?? ""
-  }
-  select.addEventListener("change", updateHelp, { signal })
-
-  fetch("/api/settings?key=backlog_mode", { signal })
-    .then((r) => (r.ok ? r.json() : {}))
-    .then((data: { value?: unknown }) => {
+  for (const [id, key, option, fallback, chosen, standard] of [
+    ["task-capture-mode", "capture", "quick", "form", "New task now opens Quick add on this browser", "New task now opens the full Task form on this browser"],
+    ["after-task-create", "afterTaskCreate", "open", "board", "New tasks will open automatically after creation", "You will return to your board after creating a task"],
+  ] as const) {
+    const select = byId<HTMLSelectElement>(`${id}-select`)
+    if (!select) continue
+    select.value = prefs[key] === option ? option : fallback
+    bindModeHelp(select, id, signal)
+    byId(`save-${id}`)?.addEventListener("click", async () => {
+      const value = select.value === option ? option : fallback
+      const saved = await saveWorkspacePreferences({ [key]: value })
       if (signal.aborted) return
-      if (data.value !== null && data.value !== undefined) {
-        select.value = String(data.value)
-        updateHelp()
-      }
-      window.__backlog_mode = select.value
-    })
-    .catch(() => {
-      /* use default */
-    })
-
-  saveBtn?.addEventListener(
-    "click",
-    () => {
-      const val = select.value
-      fetch("/api/settings", {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ key: "backlog_mode", value: val }),
-        signal,
-      })
-        .then((response) => {
-          if (!response.ok) throw new Error(`Settings save failed: ${response.status}`)
-          window.__backlog_mode = val
-          window.showToast?.("Backlog mode saved — reload Kanban to apply")
-        })
-        .catch((err) => {
-          if (signal.aborted) return
-          log.error("Save backlog mode error:", err)
-          window.showToast?.("settings.save_error", "error")
-        })
-    },
-    { signal },
-  )
+      if (saved) window.showToast?.(value === option ? chosen : standard, "success")
+      else window.showToast?.("settings.save_error", "error")
+    }, { signal })
+  }
 }
 
-function initCompletedRetention(signal: AbortSignal): void {
-  const select = document.getElementById("completed-retention-select") as HTMLSelectElement | null
-  const saveBtn = document.getElementById("save-completed-retention")
-  if (!select) return
+function bindModeHelp(select: HTMLSelectElement, id: string, signal: AbortSignal): void {
+  const help = byId(`${id}-help`)
+  if (!help) return
+  const update = () => { help.textContent = help.getAttribute(`data-mode-${select.value}`) ?? "" }
+  select.addEventListener("change", update, { signal })
+  update()
+}
 
-  fetch("/api/settings?key=completed_auto_hide_days", { signal })
-    .then((r) => (r.ok ? r.json() : {}))
-    .then((data: { value?: unknown }) => {
-      if (signal.aborted) return
-      if (data.value !== null && data.value !== undefined) {
-        select.value = String(data.value)
-      }
-    })
-    .catch(() => {
-      /* use default */
-    })
-
-  saveBtn?.addEventListener(
-    "click",
-    () => {
-      const val = Number(select.value)
-      fetch("/api/settings", {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ key: "completed_auto_hide_days", value: val }),
-        signal,
+function initBoardPreferences(signal: AbortSignal): void {
+  for (const [id, key, label] of [
+    ["backlog-mode", "backlog_mode", "Backlog mode"],
+    ["completed-retention", "completed_auto_hide_days", "Retention setting"],
+  ] as const) {
+    const select = byId<HTMLSelectElement>(`${id}-select`)
+    if (!select) continue
+    const backlog = key === "backlog_mode"
+    fetch(`/api/settings?key=${key}`, { signal })
+      .then(response => response.ok ? response.json() : {})
+      .then(({ value }: { value?: unknown }) => {
+        if (signal.aborted) return
+        if (value != null) select.value = String(value)
+        if (backlog) window.__backlog_mode = select.value
       })
-        .then((response) => {
-          if (!response.ok) throw new Error(`Settings save failed: ${response.status}`)
-          window.showToast?.("Retention setting saved — reload Kanban to apply")
-        })
-        .catch((err) => {
-          if (signal.aborted) return
-          log.error("Save retention error:", err)
-          window.showToast?.("settings.save_error", "error")
-        })
-    },
-    { signal },
-  )
+      .catch(() => { /* Keep the default selection */ })
+      .finally(() => {
+        if (backlog && !signal.aborted) bindModeHelp(select, id, signal)
+      })
+
+    byId(`save-${id}`)?.addEventListener("click", async () => {
+      const value = select.value
+      try {
+        await saveSetting(key, backlog ? value : Number(value))
+        if (signal.aborted) return
+        if (backlog) window.__backlog_mode = value
+        window.showToast?.(`${label} saved — reload Kanban to apply`)
+      } catch (error) {
+        if (!signal.aborted) showSettingsSaveError(error)
+      }
+    }, { signal })
+  }
 }
 
 function initFeatureToggles(signal: AbortSignal): void {
-  const container = document.getElementById("feature-toggles-container")
+  const container = byId("feature-toggles-container")
   if (!container) return
-
-  const categories: Record<string, { label: string }> = {
-    productivity: { label: "Productivity" },
-    integrations: { label: "Integrations" },
-    visual: { label: "Visual" },
-  }
-
-  fetch("/api/features", { signal })
-    .then((r) => {
-      if (!r.ok) throw new Error(`Features load failed: ${r.status}`)
-      return r.json()
-    })
-    .then((data: { features?: FeatureItem[] }) => {
-      if (signal.aborted || !data.features) return
-      container.replaceChildren()
-
-      const grouped: Record<string, FeatureItem[]> = {}
-      for (const f of data.features) {
-        ;(grouped[f.category] ??= []).push(f)
-      }
-
-      for (const cat of Object.keys(categories)) {
-        const features = grouped[cat]
-        if (!features || features.length === 0) continue
-
-        const catInfo = categories[cat]
-        const section = document.createElement("div")
-        section.style.cssText = "margin-bottom: 8px;"
-
-        const heading = document.createElement("div")
-        heading.style.cssText =
-          "font-weight: 600; font-size: 12px; color: var(--text-secondary); margin-bottom: 8px; padding-top: 4px;"
-        heading.textContent = catInfo?.label ?? cat
-        section.appendChild(heading)
-
-        for (const f of features) {
-          const row = document.createElement("div")
-          row.style.cssText =
-            "display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: var(--bg-secondary); border: 1px solid var(--border); border-radius: 8px;"
-
-          const toggleLabel = document.createElement("label")
-          toggleLabel.className = "toggle-switch"
-          toggleLabel.style.flexShrink = "0"
-
-          const checkbox = document.createElement("input")
-          checkbox.type = "checkbox"
-          checkbox.id = `feature-toggle-${f.name}`
-          checkbox.dataset.feature = f.name
-          checkbox.checked = Boolean(f.enabled)
-          checkbox.setAttribute("aria-label", f.label)
-
-          const slider = document.createElement("span")
-          slider.className = "toggle-slider"
-          toggleLabel.append(checkbox, slider)
-
-          const body = document.createElement("div")
-          body.style.flex = "1"
-
-          const titleRow = document.createElement("div")
-          titleRow.style.cssText = "display: flex; align-items: center; gap: 8px; flex-wrap: wrap;"
-
-          const titleEl = document.createElement("div")
-          titleEl.style.cssText = "font-weight: 500; font-size: 13px;"
-          titleEl.textContent = f.label
-          titleRow.appendChild(titleEl)
-
-          if (f.docsUrl && /^https?:\/\//i.test(f.docsUrl)) {
-            const docsLink = document.createElement("a")
-            docsLink.href = f.docsUrl
-            docsLink.target = "_blank"
-            docsLink.rel = "noopener noreferrer"
-            docsLink.className = "badge bg-azure-lt"
-            docsLink.style.cssText = "font-size: 11px; font-weight: 500; text-decoration: none; display: inline-flex; align-items: center; gap: 3px; color: var(--accent-text, var(--accent)); background: color-mix(in srgb, var(--accent) 12%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent); padding: 1px 7px; border-radius: 999px;"
-            docsLink.textContent = "Docs ↗"
-            docsLink.setAttribute("aria-label", `${f.label} documentation (opens in new tab)`)
-            titleRow.appendChild(docsLink)
-          }
-
-          const descEl = document.createElement("div")
-          descEl.style.cssText = "font-size: 12px; color: var(--text-secondary);"
-          descEl.textContent = f.description
-
-          const status = document.createElement("span")
-          status.className = "text-danger settings-text-xs"
-          status.setAttribute("role", "status")
-          body.append(titleRow, descEl, status)
-          row.append(toggleLabel, body)
-
-          checkbox.addEventListener(
-            "change",
-            () => {
-              const enabled = checkbox.checked
-              checkbox.disabled = true
-              status.textContent = ""
-
-              fetch("/api/features", {
-                method: "PUT",
-                headers: { "content-type": "application/json" },
-                body: JSON.stringify({ feature: f.name, enabled }),
-                signal,
-              })
-                .then((response) => {
-                  if (!response.ok) throw new Error(`Feature save failed: ${response.status}`)
-                  return response.json()
-                })
-                .then((result: { feature?: string; enabled?: boolean }) => {
-                  if (result.feature !== f.name || result.enabled !== enabled) {
-                    throw new Error("Feature save was not confirmed")
-                  }
-                  if (signal.aborted) return
-                  window.showToast?.(`${enabled ? "Enabled" : "Disabled"}: ${f.label}`)
-                  if (window.__featureFlags) window.__featureFlags[f.name] = enabled
-                })
-                .catch(() => {
-                  if (!signal.aborted) {
-                    checkbox.checked = !enabled
-                    status.textContent = container.dataset.saveError ?? ""
-                  }
-                })
-                .finally(() => {
-                  checkbox.disabled = false
-                })
-            },
-            { signal },
-          )
-
-          section.appendChild(row)
+  for (const checkbox of container.querySelectorAll<HTMLInputElement>("input[data-feature]")) {
+    const feature = checkbox.dataset.feature
+    const status = checkbox.closest(".settings-row")?.querySelector('[role="status"]')
+    if (!feature || !status) continue
+    checkbox.addEventListener("change", async () => {
+      const enabled = checkbox.checked
+      checkbox.disabled = true
+      status.textContent = ""
+      try {
+        const response = await fetch("/api/features", {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ feature, enabled }),
+          signal,
+        })
+        const result = response.ok ? await response.json() : null
+        if (result?.feature !== feature || result.enabled !== enabled) throw new Error("Feature save was not confirmed")
+        if (signal.aborted) return
+        window.showToast?.(`${enabled ? "Enabled" : "Disabled"}: ${checkbox.getAttribute("aria-label")}`)
+        if (window.__featureFlags) window.__featureFlags[feature] = enabled
+      } catch {
+        if (!signal.aborted) {
+          checkbox.checked = !enabled
+          status.textContent = container.dataset.saveError ?? ""
         }
-
-        container.appendChild(section)
+      } finally {
+        checkbox.disabled = false
       }
-
-      const hint = document.createElement("div")
-      hint.style.cssText =
-        "font-size: 12px; color: var(--text-secondary); margin-top: 4px; padding: 8px 12px; background: var(--bg-secondary); border-radius: 6px; border: 1px dashed var(--border);"
-      const noteStrong = document.createElement("strong")
-      noteStrong.textContent = "Note:"
-      hint.append(noteStrong, document.createTextNode(" Some changes take effect on the next page load."))
-      container.appendChild(hint)
-    })
-    .catch(() => {
-      if (signal.aborted) return
-      const errorSpan = document.createElement("span")
-      errorSpan.style.cssText = "color: var(--danger); font-size: 12px;"
-      errorSpan.textContent = "Failed to load features"
-      container.replaceChildren(errorSpan)
-    })
+    }, { signal })
+  }
 }
 
-function makeStyledEl(tag: string, styles: string, text?: string): HTMLElement {
-  const el = document.createElement(tag)
-  if (styles) el.style.cssText = styles
-  if (text !== undefined) el.textContent = text
-  return el
-}
-
-function makeAvatar(name: string | undefined, bg: string): HTMLElement {
-  const initials = (name || "??").slice(0, 2).toUpperCase()
-  return makeStyledEl(
-    "span",
-    `display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%; color: #fff; font-size: 11px; font-weight: 700; background: ${bg || "var(--accent)"}`,
-    initials,
-  )
+function userRow(user: WorkspaceUser, custom: boolean): HTMLElement {
+  const name = user.display_name || user.name
+  const avatar = domEl("span", "inline-flex items-center justify-center rounded-full font-bold shrink-0", (name || "??").slice(0, 2).toUpperCase())
+  avatar.style.cssText = "width: 28px; height: 28px; font-size: 11px;"
+  avatar.style.background = custom ? "var(--warning)" : "var(--palette-accent)"
+  avatar.style.color = custom ? "var(--on-warning)" : "var(--palette-on-accent)"
+  const row = domEl("div", "settings-row")
+  row.append(avatar, domEl("span", custom ? "settings-label--inline flex-1" : "settings-label--inline", name || user.id))
+  return row
 }
 
 function initNotificationsPanel(signal: AbortSignal): ((users: WorkspaceUser[]) => void) | undefined {
-  const globalToggle = document.getElementById("notif-global-toggle") as HTMLInputElement | null
-  const sidebarCb = document.getElementById("notif-channel-sidebar") as HTMLInputElement | null
-  const mobileCb = document.getElementById("notif-channel-mobile") as HTMLInputElement | null
-  const remindersCb = document.getElementById("notif-channel-reminders") as HTMLInputElement | null
-  const reminderMinutesInput = document.getElementById("notif-reminder-minutes") as HTMLInputElement | null
-  const reminderWindowConfig = document.getElementById("reminder-window-config")
-  const mobileTargetsPanel = document.getElementById("notif-mobile-targets")
-  const mobileTargetList = document.getElementById("notif-mobile-target-list")
-  const userTogglesContainer = document.getElementById("notif-user-toggles")
-  const saveBtn = document.getElementById("save-notif-prefs") as HTMLButtonElement | null
-  const prefsStatus = document.getElementById("notif-prefs-status")
-  const retryPrefs = document.getElementById("retry-notif-prefs")
-  const retryTargets = document.getElementById("retry-notif-mobile-targets")
+  const globalToggle = byId<HTMLInputElement>("notif-global-toggle")
+  const sidebarCb = byId<HTMLInputElement>("notif-channel-sidebar")
+  const mobileCb = byId<HTMLInputElement>("notif-channel-mobile")
+  const remindersCb = byId<HTMLInputElement>("notif-channel-reminders")
+  const reminderMinutesInput = byId<HTMLInputElement>("notif-reminder-minutes")
+  const reminderWindowConfig = byId("reminder-window-config")
+  const mobileTargetsPanel = byId("notif-mobile-targets")
+  const mobileTargetList = byId("notif-mobile-target-list")
+  const userTogglesContainer = byId("notif-user-toggles")
+  const saveBtn = byId<HTMLButtonElement>("save-notif-prefs")
+  const prefsStatus = byId("notif-prefs-status")
+  const retryPrefs = byId("retry-notif-prefs")
+  const retryTargets = byId("retry-notif-mobile-targets")
   if (!globalToggle || !userTogglesContainer) return undefined
 
   let prefs: NotificationPrefs = {}
@@ -440,39 +194,22 @@ function initNotificationsPanel(signal: AbortSignal): ((users: WorkspaceUser[]) 
 
       mobileTargetList.replaceChildren()
       if (mobileServices.length === 0) {
-        const empty = document.createElement("span")
-        empty.style.cssText = "color: var(--text-secondary); font-size: 12px; font-style: italic;"
-        empty.textContent =
-          "No HA Companion App devices found. Install the HA Companion App on your phone to enable mobile push."
-        mobileTargetList.appendChild(empty)
+        mobileTargetList.append(domEl("span", "settings-description",
+          "No HA Companion App devices found. Install the HA Companion App on your phone to enable mobile push."))
         return
       }
 
       const savedSet = new Set(prefs.mobile_targets ?? [])
       for (const svc of mobileServices) {
-        const row = document.createElement("div")
-        row.style.cssText = "display: flex; align-items: center; gap: 8px; padding: 4px 0;"
-
-        const cb = document.createElement("input")
+        const row = domEl("label", "flex items-center gap-2 py-1")
+        const cb = domEl("input")
         cb.type = "checkbox"
         cb.checked = prefs.mobile_targets === undefined || savedSet.has(svc.service)
         cb.dataset.mobileTarget = svc.service
         cb.setAttribute("aria-label", svc.name)
-        cb.style.cssText = "accent-color: var(--accent);"
-        row.appendChild(cb)
-
-        const label = document.createElement("span")
-        label.style.cssText = "font-size: 13px;"
-        label.textContent = svc.name
-        row.appendChild(label)
-
-        const svcLabel = document.createElement("span")
-        svcLabel.style.cssText =
-          "font-size: 12px; color: var(--text-secondary); font-family: var(--font-mono);"
-        svcLabel.textContent = svc.service
-        row.appendChild(svcLabel)
-
-        mobileTargetList.appendChild(row)
+        cb.style.accentColor = "var(--accent)"
+        row.append(cb, domEl("span", "settings-text-sm", svc.name), domEl("span", "settings-text-xs text-text-secondary font-mono", svc.service))
+        mobileTargetList.append(row)
       }
     } catch {
       if (signal.aborted) return
@@ -545,57 +282,28 @@ function initNotificationsPanel(signal: AbortSignal): ((users: WorkspaceUser[]) 
     const disabledSet = new Set(prefs.disabled_users ?? [])
 
     userTogglesContainer.replaceChildren()
-    const heading = document.createElement("div")
-    heading.style.cssText = "font-weight: 600; font-size: 13px; margin-bottom: 4px;"
-    heading.textContent = "Per-user overrides"
-    userTogglesContainer.appendChild(heading)
-
+    const template = byId<HTMLTemplateElement>("notif-user-row")
+    if (!template) return
     const effectiveUsers: WorkspaceUser[] = users.length > 0
       ? users
       : [{ id: "local", name: "Household Member (You)", source: "local" }]
 
     if (users.length === 0) {
-      const hint = document.createElement("span")
-      hint.style.cssText = "color: var(--text-secondary); font-size: 12px;"
-      hint.textContent = "Add household members in Users & Assignment to manage per-person overrides."
-      userTogglesContainer.appendChild(hint)
+      userTogglesContainer.append(domEl("span", "settings-text-xs text-text-secondary",
+        "Add household members in Users & Assignment to manage per-person overrides."))
     }
 
     for (const user of effectiveUsers) {
+      const row = template.content.cloneNode(true) as DocumentFragment
       const uid = user.id || user.name || "local"
-      const isEnabled = current.has(uid) ? Boolean(current.get(uid)) : !disabledSet.has(uid)
-      const row = document.createElement("div")
-      row.className = "settings-row"
-      row.style.cssText = "display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0;"
-
-      const labelWrap = document.createElement("div")
-      labelWrap.style.cssText = "display: flex; align-items: center; gap: 8px; min-width: 0;"
-      const nameEl = document.createElement("span")
-      nameEl.style.cssText = "font-size: 13px; font-weight: 500; color: var(--text-primary);"
-      nameEl.textContent = (user.source === "local" ? user.name : formatWorkspaceUserLabel(user)) ?? ""
-      labelWrap.appendChild(nameEl)
-
-      if (user.source === "local") {
-        const badge = document.createElement("span")
-        badge.className = "badge bg-secondary-lt"
-        badge.style.cssText = "font-size: 11px;"
-        badge.textContent = "This workspace"
-        labelWrap.appendChild(badge)
-      }
-
-      const toggleLabel = document.createElement("label")
-      toggleLabel.className = "toggle-switch shrink-0"
-      const cb = document.createElement("input")
-      cb.type = "checkbox"
+      const local = user.source === "local"
+      row.querySelector(".settings-label--inline")!.textContent = local ? user.name ?? "" : formatWorkspaceUserLabel(user)
+      if (!local) row.querySelector(".badge")!.remove()
+      const cb = row.querySelector("input")!
       cb.dataset.userId = uid
-      cb.checked = isEnabled
-      cb.setAttribute("aria-label", `Notifications for ${user.name}`)
-      const slider = document.createElement("span")
-      slider.className = "toggle-slider"
-      toggleLabel.append(cb, slider)
-
-      row.append(labelWrap, toggleLabel)
-      userTogglesContainer.appendChild(row)
+      cb.checked = current.get(uid) ?? !disabledSet.has(uid)
+      cb.setAttribute("aria-label", `Notifications for ${user.name || user.display_name || uid}`)
+      userTogglesContainer.append(row)
     }
   }
 
@@ -635,33 +343,24 @@ function initNotificationsPanel(signal: AbortSignal): ((users: WorkspaceUser[]) 
       saveBtn.disabled = true
       saveBtn.style.opacity = "0.7"
 
-      fetch("/api/settings", {
-        method: "PUT",
-        headers: settingsWriteHeaders("notification_preferences"),
-        body: JSON.stringify({ key: "notification_preferences", value: payload }),
-        signal,
+      const finish = (saved: boolean) => {
+        if (signal.aborted) return
+        saveBtn.textContent = saved ? "✓ Saved" : "✗ Failed"
+        setTimeout(() => {
+          saveBtn.textContent = origText
+          saveBtn.disabled = false
+          saveBtn.style.opacity = "1"
+        }, saved ? 1500 : 2000)
+      }
+      void saveSetting("notification_preferences", payload).then(() => {
+        if (signal.aborted) return
+        prefs = payload
+        window.showToast?.("Notification preferences saved")
+        finish(true)
+      }).catch(error => {
+        if (!signal.aborted) log.error("Save notification prefs error:", error)
+        finish(false)
       })
-        .then((response) => {
-          if (!response.ok) throw new Error(`Settings save failed: ${response.status}`)
-          prefs = payload
-          saveBtn.textContent = "✓ Saved"
-          window.showToast?.("Notification preferences saved")
-          setTimeout(() => {
-            saveBtn.textContent = origText
-            saveBtn.disabled = false
-            saveBtn.style.opacity = "1"
-          }, 1500)
-        })
-        .catch((err) => {
-          if (signal.aborted) return
-          log.error("Save notification prefs error:", err)
-          saveBtn.textContent = "✗ Failed"
-          setTimeout(() => {
-            saveBtn.textContent = origText
-            saveBtn.disabled = false
-            saveBtn.style.opacity = "1"
-          }, 2000)
-        })
     },
     { signal },
   )
@@ -670,9 +369,9 @@ function initNotificationsPanel(signal: AbortSignal): ((users: WorkspaceUser[]) 
 }
 
 function initPeopleAndNotifications(signal: AbortSignal): void {
-  const select = document.getElementById("default-assignee-select") as HTMLSelectElement | null
-  const discoveredList = document.getElementById("discovered-users-list")
-  const customList = document.getElementById("custom-users-list")
+  const select = byId<HTMLSelectElement>("default-assignee-select")
+  const discoveredList = byId("discovered-users-list")
+  const customList = byId("custom-users-list")
   const renderNotificationUsers = initNotificationsPanel(signal)
   if (!select && !renderNotificationUsers) return
 
@@ -691,36 +390,15 @@ function initPeopleAndNotifications(signal: AbortSignal): void {
     if (!customList) return
     customList.replaceChildren()
     if (users.length === 0) {
-      customList.appendChild(
-        makeStyledEl(
-          "span",
-          "color: var(--text-secondary); font-size: 12px; font-style: italic;",
-          "No custom users added yet",
-        ),
-      )
+      customList.append(domEl("span", "settings-description", "No custom users added yet"))
       return
     }
 
     for (const u of users) {
-      const row = makeStyledEl(
-        "div",
-        "display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--bg-secondary); border: 1px solid var(--border); border-radius: 6px;",
-      )
-      row.appendChild(makeAvatar(u.display_name || u.name, "var(--warning, #f59e0b)"))
-      row.appendChild(
-        makeStyledEl("span", "font-size: 13px; font-weight: 500; flex: 1;", u.display_name || u.name || u.id),
-      )
-      if (u.kind === "agent") {
-        row.appendChild(
-          makeStyledEl(
-            "span",
-            "font-size: 11px; padding: 1px 6px; border: 1px solid var(--border); border-radius: 4px; color: var(--text-secondary);",
-            "AI agent",
-          ),
-        )
-      }
+      const row = userRow(u, true)
+      if (u.kind === "agent") row.append(domEl("span", "badge bg-secondary-lt", "AI agent"))
 
-      const delBtn = document.createElement("button")
+      const delBtn = domEl("button")
       delBtn.type = "button"
       delBtn.className = "btn-icon text-danger"
       delBtn.style.cssText = "font-size: 16px; cursor: pointer;"
@@ -754,24 +432,11 @@ function initPeopleAndNotifications(signal: AbortSignal): void {
     mergedUnavailable: boolean,
   ): void {
     if (!select) return
-    select.replaceChildren()
-    const noneOpt = document.createElement("option")
-    noneOpt.value = ""
-    noneOpt.textContent = "None (unassigned)"
-    select.appendChild(noneOpt)
-
-    for (const u of allUsers) {
-      const opt = document.createElement("option")
-      opt.value = u.id
-      opt.textContent = formatWorkspaceUserLabel(u)
-      select.appendChild(opt)
-    }
+    select.replaceChildren(new Option("None (unassigned)", ""))
+    for (const user of allUsers) select.add(new Option(formatWorkspaceUserLabel(user), user.id))
     if (defaultAssignee) {
       if (!allUsers.some(user => user.id === defaultAssignee)) {
-        const option = document.createElement("option")
-        option.value = defaultAssignee
-        option.textContent = select.dataset.unavailableAssignee ?? ""
-        select.appendChild(option)
+        select.add(new Option(select.dataset.unavailableAssignee ?? "", defaultAssignee))
       }
       select.value = defaultAssignee
     }
@@ -780,29 +445,13 @@ function initPeopleAndNotifications(signal: AbortSignal): void {
     if (discoveredList) {
       discoveredList.replaceChildren()
       if (haUsers.length === 0) {
-        discoveredList.appendChild(
-          makeStyledEl(
-            "span",
-            "color: var(--text-secondary); font-size: 12px; font-style: italic;",
-            mergedUnavailable ? "Could not load Home Assistant users" : "No HA users found (standalone mode?)",
-          ),
-        )
+        discoveredList.append(domEl("span", "settings-description",
+          mergedUnavailable ? "Could not load Home Assistant users" : "No HA users found (standalone mode?)"))
       } else {
-        for (const u of haUsers) {
-          const row = makeStyledEl(
-            "div",
-            "display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--bg-secondary); border: 1px solid var(--border); border-radius: 6px;",
-          )
-          row.appendChild(makeAvatar(u.display_name || u.name, "var(--accent)"))
-          row.appendChild(makeStyledEl("span", "font-size: 13px; font-weight: 500;", u.display_name || u.name || u.id))
-          row.appendChild(
-            makeStyledEl(
-              "span",
-              "font-size: 12px; color: var(--text-secondary); font-family: var(--font-mono);",
-              u.id,
-            ),
-          )
-          discoveredList.appendChild(row)
+        for (const user of haUsers) {
+          const row = userRow(user, false)
+          row.append(domEl("span", "settings-text-xs text-text-secondary font-mono", user.id))
+          discoveredList.append(row)
         }
       }
     }
@@ -829,7 +478,7 @@ function initPeopleAndNotifications(signal: AbortSignal): void {
     renderNotificationUsers?.(users ?? customUsersData)
   }
 
-  document.getElementById("save-default-assignee")?.addEventListener(
+  byId("save-default-assignee")?.addEventListener(
     "click",
     () => {
       if (!select || select.disabled) return
@@ -850,10 +499,10 @@ function initPeopleAndNotifications(signal: AbortSignal): void {
     { signal },
   )
 
-  document.getElementById("add-custom-user-btn")?.addEventListener(
+  byId("add-custom-user-btn")?.addEventListener(
     "click",
     () => {
-      const input = document.getElementById("new-custom-user-name") as HTMLInputElement | null
+      const input = byId<HTMLInputElement>("new-custom-user-name")
       const name = (input?.value || "").trim()
       if (!name) {
         input?.focus()
@@ -883,10 +532,8 @@ function initPeopleAndNotifications(signal: AbortSignal): void {
 }
 
 export function initSettingsWorkspace(signal: AbortSignal): void {
-  initTaskCaptureMode(signal)
-  initAfterTaskCreate(signal)
-  initBacklogMode(signal)
-  initCompletedRetention(signal)
+  initTaskPreferences(signal)
+  initBoardPreferences(signal)
   initFeatureToggles(signal)
   initPeopleAndNotifications(signal)
 }

@@ -1,14 +1,14 @@
 # ── Global build args ──
 # BUILD_FROM is passed by HA Supervisor/build.json. Keep a valid local default so
 # Docker tooling and GitHub annotations do not treat the runtime FROM as empty.
-ARG BUILD_FROM=ghcr.io/home-assistant/amd64-base:3.23
+ARG BUILD_FROM=ghcr.io/home-assistant/amd64-base:3.23@sha256:ae611a165ab25de2a12a35434349c08f2e8c2337277f6c3ced21e60410309fc1
 
 # ── Stage 1: Build ──
 # Pinned to $BUILDPLATFORM (host arch) to avoid QEMU crashes on aarch64 cross-builds.
 # Output is pure JS — no native addons — so build artifacts are arch-independent.
 # Layer order is optimised for Docker cache: deps change less often than source.
 # Dependabot keeps the tag and digest current together.
-FROM --platform=$BUILDPLATFORM node:26-alpine3.23@sha256:39d8c143e60e99ae98f014bebea1e72fc96d3c9bdf9504bc3a27af5c05bfa39f AS builder
+FROM --platform=$BUILDPLATFORM node:26-alpine3.23@sha256:b8c56f4bf34a261b6f580d6b0bc56cee3bd0271208a8457935d47d5778b411cc AS builder
 
 # pnpm comes from a lockfile with an integrity hash, not a floating npm install.
 COPY meitheal-hub/toolchain/package.json meitheal-hub/toolchain/package-lock.json /opt/toolchain/
@@ -70,7 +70,7 @@ RUN apk add --no-cache nodejs curl ca-certificates bash 'zlib>=1.4-r0'
 
 WORKDIR /opt/meitheal
 
-COPY LICENSE NOTICE ./
+COPY LICENSE NOTICE CHANGELOG.md ./
 COPY --from=runtime-deps /opt/meitheal/ ./
 COPY --from=builder /build/apps/web/dist apps/web/dist/
 COPY --from=builder /build/apps/web/scripts/ apps/web/scripts/
@@ -79,7 +79,9 @@ COPY --from=builder /build/apps/web/drizzle/ apps/web/drizzle/
 # Copy entrypoints from builder (not from build context)
 COPY --from=builder /build/meitheal-hub/run.sh /run.sh
 COPY --from=builder /build/meitheal-hub/run-local.sh /run-local.sh
-RUN chmod +x /run.sh /run-local.sh
+RUN chmod +x /run.sh /run-local.sh \
+    && printf '%s\n' "$MEITHEAL_VERSION" > /opt/meitheal/app-version \
+    && chmod 0444 /opt/meitheal/app-version
 
 # Copy rootfs overlay (backup scripts, service definitions)
 COPY --from=builder /build/meitheal-hub/rootfs/ /

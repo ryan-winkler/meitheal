@@ -1,0 +1,158 @@
+---
+import { listLocalAccounts, listLocalIdentities, localProvider, pairedHomeAssistant, providerOnly } from "@domains/auth"
+import { getPersistenceClient, IdentityRepository } from "@domains/tasks"
+import HomeAssistantNotice from "../auth/HomeAssistantNotice.astro"
+import BrowserDuration from "../auth/BrowserDuration.astro"
+import SettingsPanelCard from "./SettingsPanelCard.astro"
+
+const account = Astro.locals.localAccount!
+const provider = localProvider()
+const external = providerOnly() || !account.hasPassword
+const home = pairedHomeAssistant()
+const identities = await listLocalIdentities(getPersistenceClient(), account.id, account.sessionId)
+const linkedHome = home && identities.some(entry => entry.issuer === home.issuer && !entry.suspended)
+const linked = provider && identities
+  .some(entry => entry.issuer === provider.issuer && !entry.suspended)
+const people = account.isAdmin ? await listLocalAccounts(getPersistenceClient(), account.id, account.sessionId) : []
+const assignees = account.isAdmin ? (await new IdentityRepository(getPersistenceClient()).listCustomUsersMinimal())
+  .filter(row => row.kind === "human") : []
+---
+<div class="account-settings">
+  <SettingsPanelCard id="sign-in" title="Sign-in & security" subtitle={account.displayName + " · @" + account.handle} icon="shield-check" collapsible={false}>
+    <form method="post" data-session-form={linked ? "provider-duration" : "duration"}>
+      <BrowserDuration current={account.duration} />
+      {account.expiresAt !== null && <p class="settings-hint--sm">
+        Current session ends by <time datetime={new Date(account.expiresAt).toISOString()}>{new Date(account.expiresAt).toUTCString()}</time>.
+      </p>}
+      {linked && provider ? <>
+        <p class="settings-hint--sm">Verify with {provider.label}. It may accept a recent sign-in or ask for a password or passkey. Only this browser changes.</p>
+        <button class="btn-primary" formnovalidate>Continue with {provider.label}</button>
+        {!external && <details>
+          <summary>Use my Meitheal password instead</summary>
+          <label><span class="form-label">Current password</span>
+            <input type="password" name="password" class="form-input" autocomplete="current-password" />
+          </label>
+          <button class="btn-secondary" value="duration">Update session</button>
+        </details>}
+      </> : external ? <p role="alert">Your provider is unavailable. Contact the host to recover access.</p> : <>
+      <label><span class="form-label">Current password</span>
+        <input type="password" name="password" class="form-input" required autocomplete="current-password" />
+      </label>
+      <button class="btn-primary">Update session</button>
+      </>}
+      <p role="status"></p>
+    </form>
+    <form method="post" data-session-form="logout">
+      <div class="session-actions">
+        <button class="btn-secondary" value="logout">Sign out</button>
+        <button class="btn-secondary" value="logout-others">Sign out other browsers</button>
+        <button class="btn-secondary" value="logout-all">Sign out everywhere</button>
+      </div>
+      <p role="status"></p>
+    </form>
+    {Astro.url.searchParams.has("provider") && <p role="alert">Could not verify the provider account. Try again.</p>}
+    {home && <div class="provider">
+      <h3>Home Assistant · {new URL(home.origin).host}</h3>
+      {Astro.url.searchParams.has("provider") && <p>If Home Assistant sign-in failed, review your Home Assistant security sessions and remove any unfinished Meitheal login before retrying.</p>}
+      <p class="settings-hint--sm">{linkedHome
+        ? "You can sign in to this profile with Home Assistant. Removing the link signs you out on all devices."
+        : "Verify both accounts within five minutes to use Home Assistant for this profile. Board permissions stay the same."}</p>
+      <HomeAssistantNotice />
+      <form method="post" data-session-form={linkedHome ? "unlink-ha" : "link-ha"}>
+        {external ? <p>Verify with {provider?.label} first, then sign in to Home Assistant.</p> :
+          <label><span class="form-label">Confirm your Meitheal password</span>
+            <input type="password" name="password" required autocomplete="current-password" class="form-input" />
+          </label>}
+        <button class="btn-secondary">{linkedHome ? "Unlink Home Assistant" : "Link Home Assistant"}</button>
+        <p role="status"></p>
+      </form>
+    </div>}
+    {provider && <div class="provider">
+      <h3>{provider.label} · {new URL(provider.issuer).host}</h3>
+      {external ? <p>Manage your sign-in method with {provider.label}.</p> : <form method="post" data-session-form={linked ? "unlink" : "link"}>
+        <label><span class="form-label">Confirm your Meitheal password</span>
+          <input type="password" name="password" required autocomplete="current-password" class="form-input" />
+        </label>
+        <button class="btn-secondary">{linked ? "Unlink account" : "Link account"}</button>
+        <p role="status"></p>
+      </form>}
+    </div>}
+    {!external && <details>
+      <summary>Change password</summary>
+      <form method="post" data-session-form="password">
+        <label><span class="form-label">Current password</span>
+          <input type="password" name="password" class="form-input" required autocomplete="current-password" />
+        </label>
+        <label><span class="form-label">New password · at least 15 characters</span>
+          <input type="password" name="newPassword" class="form-input" required minlength="15" autocomplete="new-password" />
+        </label>
+        <button class="btn-primary">Change password and sign out everywhere</button>
+        <p role="status"></p>
+      </form>
+    </details>}
+  </SettingsPanelCard>
+  {account.isAdmin && <SettingsPanelCard id="people" title="Local accounts" subtitle="Invite people individually. Share Boards separately." icon="users">
+    <form method="post" data-session-form="invite">
+      <label><span class="form-label">New handle</span>
+        <input class="form-input" name="handle" required autocomplete="off" placeholder="@alex" maxlength="33" autocapitalize="off" spellcheck="false" />
+      </label>
+      {!external && <label><span class="form-label">Your administrator password</span>
+        <input class="form-input" type="password" name="password" required autocomplete="current-password" />
+      </label>}
+      <button class="btn-primary">Create invitation code</button>
+      <p role="status"></p>
+    </form>
+    {people.map(person =>
+      <details>
+        <summary>{person.displayName} · @{person.handle}{person.disabled ? " · Disabled" : ""}</summary>
+        {(assignees.length > 0 || person.assigneeId) && (!person.disabled || person.assigneeId) &&
+          <form method="post" data-session-form="assignee">
+            <input type="hidden" name="target" value={person.id} />
+            <input type="hidden" name="previous" value={person.assigneeId} />
+            <label><span class="form-label">Task assignee</span>
+              <select name="assignee" class="form-select">
+                <option value="" selected={!person.assigneeId}>No linked assignee</option>
+                {assignees.map(row =>
+                  <option value={String(row.id)} selected={row.id === person.assigneeId} disabled={person.disabled && row.id !== person.assigneeId}>{String(row.name)}</option>)}
+              </select>
+            </label>
+            <p class="settings-hint--sm">Link one person to their work history. This does not grant Board access or reassign tasks.</p>
+            {!external && <label><span class="form-label">Your administrator password</span>
+              <input class="form-input" type="password" name="password" required autocomplete="current-password" />
+            </label>}
+            <button class="btn-secondary">Save assignee</button>
+            <p role="status"></p>
+          </form>}
+        {assignees.length === 0 && <p class="settings-hint--sm">Add a custom user in People &amp; assignment to link this account to a task assignee.</p>}
+        {person.id !== account.id && <form method="post" data-session-form="manage">
+          <input type="hidden" name="target" value={person.id} />
+          {!external && <label><span class="form-label">Your administrator password</span>
+            <input class="form-input" type="password" name="password" required autocomplete="current-password" />
+          </label>}
+          <p class="settings-hint--sm">{!person.canReset
+            ? "Ask the host to recover this account. Enable it first if disabled."
+            : person.disabled ? providerOnly()
+              ? "After you enable this account, issue a reset code to restore provider sign-in."
+              : person.hasPassword ? "After you enable this account, the person can sign in with their existing password and reconnect other methods."
+              : "Ask the host to recover this account after enabling it."
+            : "Resetting or disabling access signs this person out everywhere."}</p>
+          <div class="session-actions">
+            {!person.disabled && person.canReset && <button class="btn-secondary" value="reset">Issue reset code</button>}
+            <button class="btn-secondary" value={person.disabled ? "enable" : "disable"}>{person.disabled ? "Enable account" : "Disable account"}</button>
+          </div>
+          <p role="status"></p>
+        </form>}
+      </details>)}
+  </SettingsPanelCard>}
+</div>
+<style>
+  .account-settings { grid-column: 1 / -1; display: grid; min-width: 0; gap: 20px }
+  form { display: grid; gap: .75rem; max-width: 34rem }
+  form > button { justify-self: start }
+  label { min-width: 0 }
+  .provider, details, form + form { border-top: 1px solid var(--border); margin-top: 1rem; padding-top: .75rem }
+  summary { cursor: pointer; font-weight: 600; padding-block: .625rem; overflow-wrap: anywhere }
+  .session-actions { display: flex; flex-wrap: wrap; gap: .5rem }
+  [role=status] { overflow-wrap: anywhere; user-select: text }
+  [role=status]:empty { display: none }
+</style>

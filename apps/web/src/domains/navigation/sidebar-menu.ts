@@ -753,10 +753,20 @@ export function serializeSidebarConfig(config: SidebarMenuConfig): SerializedSid
   return serialized
 }
 
+/** Standalone accounts can share this browser. Never adopt an unattributed menu. */
+export function personalSidebarStorageKey(): string | null {
+  if (typeof document === "undefined" || !document.documentElement.hasAttribute("data-browser-session")) {
+    return SIDEBAR_PERSONAL_STORAGE_KEY
+  }
+  const { workspaceScope, workspaceFrozen } = document.documentElement.dataset
+  return workspaceScope && !workspaceFrozen ? SIDEBAR_PERSONAL_STORAGE_KEY + ":" + workspaceScope : null
+}
+
 export function hasPersonalSidebarConfig(): boolean {
   if (typeof window === "undefined") return false
   try {
-    return Boolean(window.localStorage.getItem(SIDEBAR_PERSONAL_STORAGE_KEY))
+    const key = personalSidebarStorageKey()
+    return Boolean(key && window.localStorage.getItem(key))
   } catch {
     return false
   }
@@ -765,7 +775,8 @@ export function hasPersonalSidebarConfig(): boolean {
 export function readPersonalSidebarConfig(availableKeys?: readonly string[]): SidebarMenuConfig | null {
   if (typeof window === "undefined") return null
   try {
-    const raw = window.localStorage.getItem(SIDEBAR_PERSONAL_STORAGE_KEY)
+    const key = personalSidebarStorageKey()
+    const raw = key && window.localStorage.getItem(key)
     if (!raw) return null
     return normalizeSidebarConfig(raw, availableKeys)
   } catch {
@@ -777,7 +788,9 @@ export function savePersonalSidebarConfig(config: SidebarMenuConfig): Serialized
   const payload = serializeSidebarConfig(config)
   if (typeof window === "undefined") return payload
   try {
-    window.localStorage.setItem(SIDEBAR_PERSONAL_STORAGE_KEY, JSON.stringify(payload))
+    const key = personalSidebarStorageKey()
+    if (!key) return null
+    window.localStorage.setItem(key, JSON.stringify(payload))
     return payload
   } catch {
     return null
@@ -787,7 +800,8 @@ export function savePersonalSidebarConfig(config: SidebarMenuConfig): Serialized
 export function clearPersonalSidebarConfig(): void {
   if (typeof window === "undefined") return
   try {
-    window.localStorage.removeItem(SIDEBAR_PERSONAL_STORAGE_KEY)
+    const key = personalSidebarStorageKey()
+    if (key) window.localStorage.removeItem(key)
   } catch {
     /* Storage may be unavailable */
   }

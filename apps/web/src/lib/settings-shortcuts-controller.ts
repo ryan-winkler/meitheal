@@ -18,7 +18,7 @@ import {
   type ShortcutActionId,
 } from "@domains/navigation/keyboard-shortcuts"
 import { pageLifecycle } from "@lib/page-lifecycle"
-import { saveSetting, showSettingsSaveError } from "@lib/settings-utils"
+import { byId, saveSetting, showSettingsSaveError } from "@lib/settings-utils"
 import { showToast } from "@lib/toast"
 
 const DEF_BY_ID = new Map(SHORTCUT_DEFINITIONS.map(def => [def.id, def]))
@@ -35,12 +35,12 @@ function displayCombo(combo: string): string {
 }
 
 export function initShortcutsSettings(): void {
-  const root = document.getElementById("shortcuts-editor-root")
+  const root = byId("shortcuts-editor-root")
   if (!root) return
 
-  const statusEl = document.getElementById("shortcuts-save-status")
-  const summaryMeta = document.getElementById("shortcuts-summary-meta")
-  const resetAllBtn = document.getElementById("shortcuts-reset-all") as HTMLButtonElement | null
+  const statusEl = byId("shortcuts-save-status")
+  const summaryMeta = byId("shortcuts-summary-meta")
+  const resetAllBtn = byId<HTMLButtonElement>("shortcuts-reset-all")
   const fields = Array.from(root.querySelectorAll<HTMLElement>("[data-shortcut-field]"))
   if (!fields.length) return
 

@@ -22,7 +22,7 @@ import {
 } from "@domains/webserver/webserver-config"
 import { pageLifecycle } from "@lib/page-lifecycle"
 import { openSettingsHelpModal } from "@lib/settings-help-controller"
-import { byId as el, whenSectionVisible } from "@lib/settings-utils"
+import { byId as el, domEl, whenSectionVisible } from "@lib/settings-utils"
 import { showToast } from "@lib/toast"
 
 interface SupervisorView {
@@ -51,7 +51,7 @@ type ProvenanceField = keyof WebserverConfigProvenance
 type WebserverHelpEntry = { title: string; paragraphs: string[]; envKey?: keyof WebserverRuntimeEnv; provKey?: ProvenanceField }
 
 function readWebserverHelpDocs(): Record<string, WebserverHelpEntry> {
-  const node = document.getElementById("ws-help-topics")
+  const node = el("ws-help-topics")
   if (!node) return {}
   try {
     return JSON.parse(node.textContent || "{}") as Record<string, WebserverHelpEntry>
@@ -69,7 +69,7 @@ function formatProvenance(p: WebserverFieldProvenance): { label: string; cls: st
 }
 
 function pill(text: string, tone?: "accent" | "ok" | "warn" | "danger"): HTMLSpanElement {
-  const s = document.createElement("span")
+  const s = domEl("span")
   s.className = tone ? `ws-pill ws-pill--${tone}` : "ws-pill"
   s.textContent = text
   return s
@@ -259,11 +259,11 @@ export function initWebserverSettings(): void {
   function renderChecks(checks: WebserverCheckItem[]): void {
     if (!verifyList) return
     verifyList.replaceChildren(...checks.map((c) => {
-      const li = document.createElement("li")
+      const li = domEl("li")
       const tone = c.status === "pass" ? "ok" : c.status === "warn" ? "warn" : "danger"
       const b = pill(c.status === "pass" ? "OK" : c.status === "warn" ? "Note" : "Fix", tone)
-      const div = document.createElement("div")
-      const strong = document.createElement("strong")
+      const div = domEl("div")
+      const strong = domEl("strong")
       strong.textContent = `${c.label}: `
       div.append(strong, document.createTextNode(c.detail))
       li.append(b, div)
@@ -314,13 +314,13 @@ export function initWebserverSettings(): void {
 
     if (bind && sup.interfaces.length > 0) {
       const opts = sup.interfaces.map((i) => {
-        const o = document.createElement("option")
+        const o = domEl("option")
         o.value = i.address
         o.textContent = i.label
         return o
       })
       if (!sup.interfaces.some((i) => i.address === c.bindAddress)) {
-        const o = document.createElement("option")
+        const o = domEl("option")
         o.value = c.bindAddress
         o.textContent = c.bindAddress
         opts.push(o)

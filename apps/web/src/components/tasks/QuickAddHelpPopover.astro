@@ -10,6 +10,7 @@
  *
  * @domain tasks
  */
+import { t } from "../../i18n/translations"
 import Icon from "../ui/Icon.astro"
 
 interface Props {
@@ -18,6 +19,9 @@ interface Props {
 }
 
 const { targetInputId, align = "right" } = Astro.props
+const locale = Astro.cookies.get("meitheal-locale")?.value === "ga" ? "ga" : "en"
+const label = (key: string) => t("quick_help." + key, locale)
+const examples = ["task", "shopping", "errand"].map(label)
 const popoverId = `qa-help-popover-${targetInputId}`
 ---
 
@@ -26,10 +30,10 @@ const popoverId = `qa-help-popover-${targetInputId}`
     type="button"
     class="btn btn-ghost btn-icon qa-help-trigger"
     data-qa-help-toggle
-    aria-label="Quick add shorthand & NLP help"
+    aria-label={label("examples")}
     aria-expanded="false"
     aria-controls={popoverId}
-    title="Quick add shortcuts & natural language tips"
+    title={label("examples")}
   >
     <Icon name="help" size={16} sprite />
   </button>
@@ -39,20 +43,21 @@ const popoverId = `qa-help-popover-${targetInputId}`
     class="qa-help-popover"
     data-qa-help-popover
     data-qa-target={targetInputId}
+    popover="manual"
     role="dialog"
-    aria-label="Quick add shorthand guide"
+    aria-label={label("examples")}
     hidden
   >
     <div class="qa-help-popover__header">
       <div class="qa-help-popover__title">
-        <Icon name="sparkles" size={15} sprite />
-        <span>Quick Add Shorthand &amp; NLP</span>
+        <Icon name="help" size={15} sprite />
+        <span>{label("examples")}</span>
       </div>
       <button
         type="button"
         class="btn btn-ghost btn-icon qa-help-popover__close"
         data-qa-help-close
-        aria-label="Close quick add guide"
+        aria-label={label("close")}
       >
         <Icon name="x" size={14} sprite />
       </button>
@@ -60,60 +65,46 @@ const popoverId = `qa-help-popover-${targetInputId}`
 
     <div class="qa-help-popover__body">
       <p class="qa-help-popover__lead">
-        Type naturally — Meitheal extracts dates, priority, labels, assignees, and instant lists automatically.
+        <span data-qa-parsing>{label("intro")}</span>
+        <span data-qa-literal hidden>{label("literal")}</span>
+        {label("list_intro")} <strong>shopping:</strong> {label("or")} <strong>errand:</strong>
       </p>
 
       <dl class="qa-help-list">
-        <div class="qa-help-row">
-          <dt><Icon name="calendar" size={13} sprite /> Dates</dt>
+        <div class="qa-help-row" data-qa-parsing>
+          <dt><Icon name="calendar" size={13} sprite /> {label("dates")}</dt>
           <dd>
-            <code>today</code>, <code>tomorrow</code>, <code>next monday</code>, <code>in 3 days</code>, <code>Jan 15</code>, <code>2026-11-30</code>
+            <code>today</code>, <code>tomorrow</code>, <code>next monday</code>, <code>in 3 days</code>, <code>Jan 15</code>
+          </dd>
+        </div>
+        <div class="qa-help-row" data-qa-parsing>
+          <dt><Icon name="flame" size={13} sprite /> {label("priority")}</dt>
+          <dd>
+            <code>!!</code> (P1), <code>!</code> (P2), {label("or")} <code>p1</code>–<code>p5</code>
+          </dd>
+        </div>
+        <div class="qa-help-row" data-qa-parsing>
+          <dt><Icon name="tag" size={13} sprite /> {label("people")}</dt>
+          <dd>
+            <code>#label</code> {label("tag")} · <code>@name</code> {label("assign")}
           </dd>
         </div>
         <div class="qa-help-row">
-          <dt><Icon name="flame" size={13} sprite /> Priority</dt>
+          <dt><Icon name="shopping-cart" size={13} sprite /> {label("lists")}</dt>
           <dd>
-            <code>!!</code> (Critical P1), <code>!</code> (High P2), or <code>p1</code>–<code>p5</code>
-          </dd>
-        </div>
-        <div class="qa-help-row">
-          <dt><Icon name="tag" size={13} sprite /> Labels &amp; People</dt>
-          <dd>
-            <code>#label</code> to tag · <code>@name</code> to assign
-          </dd>
-        </div>
-        <div class="qa-help-row">
-          <dt><Icon name="shopping-cart" size={13} sprite /> Instant Lists</dt>
-          <dd>
-            <code>shopping: 2x milk, eggs</code> · <code>errand: post office, bank</code>
+            <code>shopping:</code> · <code>errand:</code>
           </dd>
         </div>
       </dl>
 
       <div class="qa-help-examples">
-        <span class="qa-help-examples__label">Click an example to try it</span>
+        <span class="qa-help-examples__label">{label("try")}</span>
         <div class="qa-help-examples__chips">
-          <button
-            type="button"
-            class="qa-help-chip"
-            data-qa-help-example="Call dentist tomorrow !! #health @alex"
-          >
-            Call dentist tomorrow !! #health @alex
-          </button>
-          <button
-            type="button"
-            class="qa-help-chip"
-            data-qa-help-example="shopping: 2x milk, eggs, sourdough"
-          >
-            shopping: 2x milk, eggs, sourdough
-          </button>
-          <button
-            type="button"
-            class="qa-help-chip"
-            data-qa-help-example="errand: post office, dry cleaner friday p2"
-          >
-            errand: post office, dry cleaner friday p2
-          </button>
+          {examples.map((example, index) => (
+            <button type="button" class="qa-help-chip" data-qa-parsing={index === 0 || undefined} data-qa-help-example={example}>
+              {example}
+            </button>
+          ))}
         </div>
       </div>
     </div>
@@ -121,132 +112,88 @@ const popoverId = `qa-help-popover-${targetInputId}`
 </div>
 
 <script>
-  const w = window as Window & { __meithealQaHelpBound?: boolean }
-  if (!w.__meithealQaHelpBound) {
-    w.__meithealQaHelpBound = true
+  import { pageLifecycle } from "@lib/page-lifecycle"
 
-    let activePopover: HTMLElement | null = null
-    let activeTrigger: HTMLButtonElement | null = null
+  pageLifecycle.onPageLoad(signal => {
+    // The inline form and the dialog template can initialize on the same Astro page.
+    const host = window as Window & { __quickHelpSignal?: AbortSignal }
+    if (host.__quickHelpSignal && !host.__quickHelpSignal.aborted) return
+    host.__quickHelpSignal = signal
+    let trigger: HTMLButtonElement | undefined
+    let panel: HTMLElement | undefined
 
-    const positionPopover = (popover: HTMLElement, trigger: HTMLButtonElement) => {
+    function close(refocus = false) {
+      panel?.hidePopover?.()
+      if (panel) panel.hidden = true
+      trigger?.setAttribute("aria-expanded", "false")
+      if (refocus) trigger?.focus()
+      trigger = panel = undefined
+    }
+
+    function position() {
+      if (!panel || !trigger) return
+      if (!trigger.isConnected) return close()
       const rect = trigger.getBoundingClientRect()
-      const popWidth = Math.min(368, window.innerWidth - 24)
-      popover.style.width = `${popWidth}px`
-      const left = Math.max(12, Math.min(rect.right - popWidth, window.innerWidth - popWidth - 12))
-      popover.style.left = `${left}px`
-
-      const measuredHeight = Math.min(popover.scrollHeight || popover.offsetHeight || 340, window.innerHeight - 24)
-      const spaceBelow = window.innerHeight - rect.bottom - 16
-      const spaceAbove = rect.top - 16
-      if (spaceBelow >= measuredHeight) {
-        popover.style.top = `${rect.bottom + 8}px`
-        popover.style.maxHeight = `${Math.max(180, spaceBelow)}px`
-        popover.style.transformOrigin = "top right"
-      } else if (spaceAbove >= measuredHeight || spaceAbove > spaceBelow) {
-        const clampedTop = Math.max(12, rect.top - Math.min(measuredHeight, spaceAbove) - 8)
-        popover.style.top = `${clampedTop}px`
-        popover.style.maxHeight = `${Math.max(180, Math.min(spaceAbove, rect.top - 20))}px`
-        popover.style.transformOrigin = "bottom right"
-      } else {
-        const clampedTop = Math.max(12, window.innerHeight - measuredHeight - 12)
-        popover.style.top = `${clampedTop}px`
-        popover.style.maxHeight = `${window.innerHeight - 24}px`
-        popover.style.transformOrigin = "top right"
-      }
+      const { offsetWidth: width, offsetHeight: height } = panel
+      const above = rect.bottom + height + 20 > innerHeight && rect.top > innerHeight - rect.bottom
+      const top = above ? rect.top - height - 8 : rect.bottom + 8
+      panel.style.top = Math.max(12, Math.min(top, innerHeight - height - 12)) + "px"
+      panel.style.left = Math.max(12, Math.min(rect.right - width, innerWidth - width - 12)) + "px"
+      panel.style.transformOrigin = above ? "bottom right" : "top right"
     }
 
-    const closeAllPopovers = () => {
-      document.querySelectorAll<HTMLElement>("[data-qa-help-popover]").forEach((popover) => {
-        if (!popover.hidden) popover.hidden = true
-      })
-      document.querySelectorAll<HTMLButtonElement>("[data-qa-help-toggle]").forEach((toggle) => {
-        toggle.setAttribute("aria-expanded", "false")
-      })
-      activePopover = null
-      activeTrigger = null
-    }
-
-    document.addEventListener("click", (event) => {
-      const target = event.target instanceof Element ? event.target : null
-      if (!target) return
-
-      const toggle = target.closest<HTMLButtonElement>("[data-qa-help-toggle]")
-      if (toggle) {
-        const controlsId = toggle.getAttribute("aria-controls")
-        const wrap = toggle.closest<HTMLElement>("[data-qa-help-wrap]")
-        const popover =
-          wrap?.querySelector<HTMLElement>("[data-qa-help-popover]") ??
-          (controlsId ? document.getElementById(controlsId) : null) ??
-          null
-        if (!popover) return
-        const opening = popover.hidden
-        closeAllPopovers()
-        if (opening) {
-          const topLayerDialog = toggle.closest<HTMLDialogElement>("dialog[open]")
-          const portalHost = topLayerDialog ?? document.body
-          if (popover.parentElement !== portalHost) {
-            portalHost.appendChild(popover)
-          }
-          popover.hidden = false
-          positionPopover(popover, toggle)
-          toggle.setAttribute("aria-expanded", "true")
-          activePopover = popover
-          activeTrigger = toggle
+    document.addEventListener("click", event => {
+      if (!(event.target instanceof Element)) return
+      const toggle = event.target.closest<HTMLButtonElement>("[data-qa-help-toggle]")
+      if (toggle && toggle.getAttribute("aria-controls")) {
+        const opening = trigger !== toggle
+        close()
+        if (!opening) return
+        const guide = document.getElementById(toggle.getAttribute("aria-controls")!)
+        if (!guide) return
+        const literal = window.__featureFlags?.nlp_parser === false
+        for (const row of guide.querySelectorAll<HTMLElement>("[data-qa-parsing], [data-qa-literal]")) {
+          row.hidden = row.hasAttribute("data-qa-parsing") ? literal : !literal
         }
+        trigger = toggle
+        panel = guide
+        const field = document.getElementById(guide.dataset.qaTarget!) as HTMLInputElement
+        for (const example of guide.querySelectorAll<HTMLButtonElement>("[data-qa-help-example]")) {
+          example.disabled = Boolean(field.value.trim()) || field.readOnly || field.disabled
+        }
+        guide.hidden = false
+        guide.showPopover?.()
+        position()
+        trigger.setAttribute("aria-expanded", "true")
+        guide.querySelector<HTMLButtonElement>("[data-qa-help-close]")?.focus({ preventScroll: true })
         return
       }
-
-      const closeBtn = target.closest<HTMLButtonElement>("[data-qa-help-close]")
-      if (closeBtn) {
-        const trigger = activeTrigger
-        closeAllPopovers()
-        trigger?.focus()
-        return
+      if (!panel) return
+      if (!panel.contains(event.target)) return close()
+      if (event.target.closest("[data-qa-help-close]")) return close(true)
+      const sample = event.target.closest<HTMLElement>("[data-qa-help-example]")?.dataset.qaHelpExample
+      if (!sample) return
+      const input = document.getElementById(panel.dataset.qaTarget!) as HTMLInputElement
+      close()
+      if (!input.value.trim() && !input.readOnly && !input.disabled) {
+        input.value = sample
+        input.dispatchEvent(new Event("input", { bubbles: true }))
+        input.setSelectionRange(sample.length, sample.length)
       }
-
-      const exampleBtn = target.closest<HTMLButtonElement>("[data-qa-help-example]")
-      if (exampleBtn) {
-        const popover = exampleBtn.closest<HTMLElement>("[data-qa-help-popover]")
-        const targetId = popover?.dataset.qaTarget
-        const sample = exampleBtn.dataset.qaHelpExample ?? ""
-        const input = targetId ? document.getElementById(targetId) as HTMLInputElement | null : null
-        closeAllPopovers()
-        if (input) {
-          input.value = sample
-          input.dispatchEvent(new Event("input", { bubbles: true }))
-          input.focus()
-          input.setSelectionRange(sample.length, sample.length)
-        }
-        return
-      }
-
-      if (!target.closest("[data-qa-help-popover]") && !target.closest("[data-qa-help-wrap]")) {
-        closeAllPopovers()
-      }
-    })
-
-    const repositionOpen = () => {
-      if (activePopover && activeTrigger && !activePopover.hidden) {
-        if (!document.body.contains(activeTrigger)) {
-          closeAllPopovers()
-          return
-        }
-        positionPopover(activePopover, activeTrigger)
-      }
-    }
-
-    window.addEventListener("resize", repositionOpen, { passive: true })
-    window.addEventListener("scroll", repositionOpen, { passive: true, capture: true })
-
-    document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && activePopover && !activePopover.hidden) {
-        event.stopPropagation()
-        const trigger = activeTrigger
-        closeAllPopovers()
-        trigger?.focus()
-      }
-    })
-  }
+      input.focus()
+    }, { signal })
+    document.addEventListener("keydown", event => {
+      if (event.key !== "Escape" || !panel) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      close(true)
+    }, { signal, capture: true })
+    document.addEventListener("focusin", event => {
+      if (panel && event.target instanceof Node && event.target !== trigger && !panel.contains(event.target)) close()
+    }, { signal })
+    window.addEventListener("resize", position, { signal, passive: true })
+    window.addEventListener("scroll", position, { signal, passive: true, capture: true })
+  })
 </script>
 
 <style is:inline>
@@ -286,9 +233,10 @@ const popoverId = `qa-help-popover-${targetInputId}`
 
   .qa-help-popover {
     position: fixed;
-    top: 0;
-    left: 0;
-    z-index: 10150;
+    z-index: 260;
+    margin: 0;
+    padding: 0;
+    inset: auto;
     width: min(368px, calc(100vw - 24px));
     max-height: calc(100vh - 24px);
     background: var(--bg-card);
@@ -308,6 +256,7 @@ const popoverId = `qa-help-popover-${targetInputId}`
     transform-origin: top left;
   }
 
+  .qa-help-popover [hidden],
   .qa-help-popover[hidden] {
     display: none !important;
   }
@@ -347,8 +296,8 @@ const popoverId = `qa-help-popover-${targetInputId}`
   }
 
   .qa-help-popover__close {
-    width: 26px;
-    height: 26px;
+    width: 36px;
+    height: 36px;
     padding: 0;
     color: var(--text-muted);
   }
@@ -389,7 +338,7 @@ const popoverId = `qa-help-popover-${targetInputId}`
     gap: 5px;
     font-weight: 600;
     color: var(--text-primary);
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
 
   .qa-help-row dd {
@@ -444,16 +393,35 @@ const popoverId = `qa-help-popover-${targetInputId}`
       transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
   }
 
-  .qa-help-chip:hover {
+  .qa-help-chip:disabled {
+    cursor: default;
+    border-color: transparent;
+  }
+
+  .qa-help-chip:enabled:hover {
     border-color: var(--accent);
     background: color-mix(in srgb, var(--accent) 8%, var(--bg-secondary));
   }
 
-  .qa-help-chip:active {
+  .qa-help-chip:enabled:active {
     transform: scale(0.985);
   }
 
+  @media (max-width: 420px) {
+    .qa-help-row {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 2px;
+    }
+    .qa-help-trigger {
+      width: 40px;
+      height: 40px;
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
+    .qa-help-trigger:active, .qa-help-chip:enabled:active {
+      transform: none;
+    }
     .qa-help-popover {
       animation: none;
     }

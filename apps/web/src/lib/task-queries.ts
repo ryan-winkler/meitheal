@@ -1,4 +1,7 @@
-import { projectPublicTaskFields } from "@domains/tasks"
+import {
+  eligibleWorkBlockTask, parseTaskWorkBlock, projectPublicTaskFields, taskWorkBlockCandidates,
+  taskWorkBlockColumns, taskWorkBlockInRanges, type TaskWorkBlock,
+} from "@domains/tasks"
 import { tagTodayRead } from "../../scripts/database-client.mjs"
 import type { BoardScope } from "../domains/tasks/board-scope"
 import { boardOperationClient } from "../domains/tasks/persistence/board-operation-client"
@@ -18,7 +21,7 @@ import {
   getPersistenceClient,
 } from "@domains/tasks/persistence/store";
 import { taskTimestampMs } from "@domains/tasks/persistence/task-timestamp";
-import type { InValue, Row } from "@libsql/client";
+import type { Client, InValue, Row } from "@libsql/client";
 import { deriveEisenhowerQuadrant } from "@meitheal/domain-tasks";
 import { boardCustomFieldsSettingKey, normalizeCustomFieldDefs } from "./custom-field-defs"
 import { parseCalendarDay } from "./calendar-day"
@@ -88,6 +91,8 @@ export interface TaskViewOptions {
   timezone?: string | undefined;
 }
 
+export type TodayTaskViewItem = TaskViewItem & { workBlock?: TaskWorkBlock, plannedToday?: true }
+
 export interface TaskViewResult {
   tasks: TaskViewItem[];
   counts: {
@@ -145,7 +150,7 @@ const TODAY_OPEN_ROW_COLUMNS = `
   scoped_tasks.ticket_number, scoped_tasks.ticket_ref, scoped_tasks.assigned_to, scoped_tasks.checklists,
   scoped_tasks.created_at, scoped_tasks.updated_at, scoped_tasks.deferred_at, scoped_tasks.urgency,
   scoped_tasks.importance, scoped_tasks.eisenhower_override, scoped_tasks.effort_minutes, scoped_tasks.effort_type,
-  scoped_tasks.blocked_by
+  scoped_tasks.blocked_by, scoped_tasks.time_block_start, scoped_tasks.time_block_end
 `;
 
 /**
@@ -507,6 +512,7 @@ export async function getTodayTaskRows(
   const client = boardOperationClient(getPersistenceClient(), scope, { resource: "task", action: "read" })
   const context = taskReadPlacement(placement)
   const completionFilter = todayCompletionFilter(today, resolvedTimezone)
+  const ranges = householdDayRanges(today, resolvedTimezone)
   const tasksQuery = {
     sql: `
       classified AS MATERIALIZED (
@@ -516,6 +522,7 @@ export async function getTodayTaskRows(
                     WHEN status = 'archived' OR deferred_at IS NOT NULL THEN -1
                     WHEN ${SCHEDULED_DATE_SQL} IS NOT NULL AND ${SCHEDULED_DATE_SQL} <> '' THEN 2
                     WHEN ? = 1 OR is_promoted NOT IN (0, '') OR framework_payload NOT IN ('{}', '') THEN 1
+                    WHEN time_block_start IS NOT NULL AND time_block_end IS NOT NULL AND ${eligibleWorkBlockTask} THEN 3
                     ELSE 0 END AS open_state,
                CASE WHEN status = 'complete' AND (${completionFilter.sql}) THEN 1 ELSE 0 END AS is_completed_today
         FROM scoped_task_records AS tasks
@@ -523,7 +530,7 @@ export async function getTodayTaskRows(
       ),
       totals AS MATERIALIZED (
         SELECT COUNT(*) FILTER (WHERE is_completed_today = 1) AS completed_today,
-               COUNT(*) FILTER (WHERE open_state IN (0, 1)) AS open_unscheduled,
+               COUNT(*) FILTER (WHERE open_state IN (0, 1, 3)) AS open_unscheduled,
                (
                  SELECT COALESCE(
                    json_group_array(json_object('id', id, 'title', title, 'ticket_key', ticket_key)),
@@ -542,17 +549,17 @@ export async function getTodayTaskRows(
         FROM classified
       ),
       open_candidates AS (
-        SELECT id
+        SELECT id, open_state
         FROM classified
         WHERE open_state >= 1
       ),
       open_rows AS MATERIALIZED (
-        SELECT ${TODAY_OPEN_ROW_COLUMNS}
+        SELECT ${TODAY_OPEN_ROW_COLUMNS}, open_candidates.open_state
         FROM open_candidates
         CROSS JOIN scoped_tasks ON scoped_tasks.id = open_candidates.id
         ORDER BY scoped_tasks.created_at DESC, scoped_tasks.rowid DESC
       )
-      SELECT ${TASK_VIEW_COLUMNS}, completed_today, open_unscheduled,
+      SELECT ${TASK_VIEW_COLUMNS}, ${taskWorkBlockColumns}, open_state, completed_today, open_unscheduled,
              CASE WHEN tasks.id IS (SELECT id FROM open_rows LIMIT 1) THEN completed_today_json ELSE NULL END AS completed_today_json
       FROM totals
       LEFT JOIN open_rows AS tasks ON 1 = 1
@@ -574,17 +581,32 @@ export async function getTodayTaskRows(
     }
   }
 
+  // Validate stored pairs before excluding undated plans from Unscheduled.
+  // State 3 is an otherwise hidden row that might overlap the current day.
+  let openUnscheduledCount = Number(rows[0]?.open_unscheduled ?? 0)
+  const tasks: TodayTaskViewItem[] = []
+  for (const row of rows) {
+    if (row.id === null) continue
+    const block = row.work_block_eligible ? parseTaskWorkBlock(row.time_block_start, row.time_block_end) : null
+    if (block && !row.due_date) openUnscheduledCount--
+    const plannedToday = block && taskWorkBlockInRanges(block.start, block.end, ranges)
+    if (row.open_state === 3 && !plannedToday) continue
+    const task: TodayTaskViewItem = toTaskViewItem(row as Record<string, unknown>, false, resolvedTimezone, now)
+    if (block) task.workBlock = block
+    if (plannedToday) task.plannedToday = true
+    tasks.push(task)
+  }
   return {
     completedTasks: completedRows.length ? completedTodaySummaries(completedRows as Row[]) : [],
     completedTodayCount,
-    openUnscheduledCount: Number(rows[0]?.open_unscheduled ?? 0),
-    tasks: rows.filter(row => row.id !== null).map(row => toTaskViewItem(row as Record<string, unknown>, false, resolvedTimezone, now)),
+    openUnscheduledCount,
+    tasks,
   }
 }
 
-export async function readStoredHouseholdTimezone(): Promise<string> {
+export async function readStoredHouseholdTimezone(reader?: Pick<Client, "execute">): Promise<string> {
   try {
-    const res = await getPersistenceClient().execute({
+    const res = await (reader ?? getPersistenceClient()).execute({
       sql: "SELECT value FROM settings WHERE key = 'timezone' LIMIT 1",
       args: [],
     })
@@ -614,21 +636,23 @@ export async function getTodayTaskCounts(now = new Date(), timezone: string | un
   const client = boardOperationClient(getPersistenceClient(), scope, { resource: "task", action: "read" })
   const completionFilter = todayCompletionFilter(today, resolvedTimezone)
   const context = taskReadPlacement(placement)
+  const ranges = householdDayRanges(today, resolvedTimezone)
+  const blocks = taskWorkBlockCandidates(ranges)
   const countsQuery = {
     sql: `
       SELECT NULL AS due_date, NULL AS task_kind, NULL AS start_date, NULL AS end_date, NULL AS calendar_sync_state,
              COUNT(*) FILTER (WHERE ${completionFilter.sql}) AS completed_today,
              COUNT(*) FILTER (WHERE status IS NOT 'complete' AND status IS NOT 'archived' AND deferred_at IS NULL AND is_promoted NOT IN (0, '')) AS pinned_count,
-             0 AS dated_count
+             0 AS dated_count, NULL AS time_block_start, NULL AS time_block_end, 0 AS work_block_eligible
       FROM scoped_tasks AS tasks WHERE ${context.sql}
       UNION ALL
-      SELECT due_date, task_kind, start_date, end_date, calendar_sync_state, 0, 0, COUNT(*)
+      SELECT due_date, task_kind, start_date, end_date, calendar_sync_state, 0, 0, COUNT(*), ${taskWorkBlockColumns}
       FROM scoped_tasks AS tasks
       WHERE ${context.sql} AND status IS NOT 'complete' AND status IS NOT 'archived' AND deferred_at IS NULL AND COALESCE(is_promoted, 0) IN (0, '')
-        AND ${SCHEDULED_DATE_SQL} IS NOT NULL AND ${SCHEDULED_DATE_SQL} <> ''
-      GROUP BY due_date, task_kind, start_date, end_date, calendar_sync_state
+        AND ((${SCHEDULED_DATE_SQL} IS NOT NULL AND ${SCHEDULED_DATE_SQL} <> '') OR ${blocks.sql})
+      GROUP BY due_date, task_kind, start_date, end_date, calendar_sync_state, time_block_start, time_block_end, work_block_eligible
     `,
-    args: [...completionFilter.args, ...context.args, ...context.args],
+    args: [...completionFilter.args, ...context.args, ...context.args, ...blocks.args],
   }
   const [countResult, completed] = includeCompleted
     ? await client.batch([scopedTaskRead(scope, sourceSql(countsQuery.sql, countsQuery.args)), completedTodayQuery(scope, completionFilter, placement)], "read")
@@ -639,8 +663,9 @@ export async function getTodayTaskCounts(now = new Date(), timezone: string | un
   let carriedForward = 0
   let completedToday = 0
   let pinned = 0
+  let planned = 0
   for (const row of rows) {
-    if (row.due_date === null && row.start_date === null && row.end_date === null) {
+    if (!row.dated_count) {
       completedToday = Number(row.completed_today)
       pinned = Number(row.pinned_count)
       continue
@@ -653,15 +678,16 @@ export async function getTodayTaskCounts(now = new Date(), timezone: string | un
       end_date: row.end_date ? String(row.end_date) : null,
       calendar_sync_state: row.calendar_sync_state ? String(row.calendar_sync_state) : null,
     }, resolvedTimezone)
-    if (!rowSpan) continue
-    if (rowSpan.startDay === today || (rowSpan.startDay < today && rowSpan.endDay >= today)) {
+    if (rowSpan && rowSpan.startDay <= today && rowSpan.endDay >= today) {
       dueToday += Number(row.dated_count)
-    } else if (rowSpan.endDay < today) {
+    } else if (rowSpan && rowSpan.endDay < today) {
       carriedForward += Number(row.dated_count)
+    } else if (row.work_block_eligible && taskWorkBlockInRanges(row.time_block_start, row.time_block_end, ranges)) {
+      planned += Number(row.dated_count)
     }
   }
 
-  const remaining = dueToday + carriedForward + pinned
+  const remaining = dueToday + carriedForward + pinned + planned
   return {
     dueToday, completedToday, carriedForward, remaining,
     completionPercent: todayCompletionPercent(completedToday, remaining),

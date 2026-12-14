@@ -40,10 +40,14 @@ const tasks = queue?.tasks ?? []
 const first = (page - 1) * 25 + 1
 const last = first + tasks.length - 1
 const total = queue?.total ?? 0
-const namedBoardId = workScope.boardId !== "household" ? workScope.boardId : undefined
-const boardHref = namedBoardId
-  ? boardWorkspaceHref(namedBoardId, { area }, "kanban")
-  : `/tasks?${new URLSearchParams({ area })}#kanban`
+const { boardId } = workScope
+// A removed Area cannot be resolved as a Board bookmark. Keep the
+// unavailable filter visible until the user chooses an available Area or All Areas.
+const boardHref = area && !areas.some(item => item.id === area)
+  ? `/tasks?${new URLSearchParams({ board_id: boardId, area })}#kanban`
+  : `${boardWorkspaceHref(boardId)}?${new URLSearchParams({ area })}#kanban`
+const queueParams = new URLSearchParams({ board_id: boardId })
+if (area) queueParams.set("area", area)
 const dateOptions = { dateStyle: "medium", timeStyle: "short" } as const
 let dateFormat: Intl.DateTimeFormat
 try {
@@ -53,12 +57,10 @@ try {
 }
 
 function pageHref(target: number, open?: string) {
-  const params = new URLSearchParams()
-  if (namedBoardId) params.set("board_id", namedBoardId)
-  if (area) params.set("area", area)
+  const params = new URLSearchParams(queueParams)
   if (target > 1) params.set("page", String(target))
   if (open) params.set("open", open)
-  return params.size ? `/deferred?${params}` : "/deferred"
+  return `/deferred?${params}`
 }
 ---
 
@@ -82,7 +84,7 @@ function pageHref(target: number, open?: string) {
         <>
           <div class="work-queue-panel work-queue-scope">
             <form method="get" action="/deferred" class="work-queue-controls">
-              {namedBoardId && <input type="hidden" name="board_id" value={namedBoardId} />}
+              <input type="hidden" name="board_id" value={boardId} />
               <label>
                 <span class="form-label">{t("inactivity.area", locale)}</span>
                 <select class="form-select" name="area">
@@ -106,7 +108,7 @@ function pageHref(target: number, open?: string) {
                   <li class="work-queue-row" data-deferred-card={task.id} data-version={task.updated_at}
                     data-revision={task.deferral_revision ?? ""} data-project={task.project_id ?? ""}>
                     <div>
-                      <p class="work-queue-subtle">{formatTicketKey(task.ticket_number)}</p>
+                      <p class="work-queue-subtle">{task.ticket_key ?? formatTicketKey(task.ticket_number)}</p>
                       <h2>{task.title}</h2>
                       <p class="work-queue-subtle">
                         {definition ? t(definition.i18nKey, locale) : task.status}
@@ -139,7 +141,7 @@ function pageHref(target: number, open?: string) {
                   <a href={boardHref} class="btn btn-primary btn-sm" data-astro-prefetch="false">
                     <Icon name="layout-kanban" size={16} sprite /> {t("deferral.back", locale)}
                   </a>
-                  <a href={`/inactivity${namedBoardId || area ? `?${new URLSearchParams({ ...(namedBoardId ? { board_id: namedBoardId } : {}), ...(area ? { area } : {}) })}` : ""}`} class="btn btn-outline btn-sm" data-astro-prefetch="false">
+                  <a href={`/inactivity?${queueParams}`} class="btn btn-outline btn-sm" data-astro-prefetch="false">
                     <Icon name="alert-triangle" size={16} sprite /> {t("inactivity.title", locale)}
                   </a>
                 </div>

@@ -152,6 +152,8 @@ export const CANONICAL_TABLER_ICONS = [
   "wash",
   "apple",
   "snowflake",
+  "cloud",
+  "printer",
   // Shopping, forms & notification controls
   "minus",
   "upload",

@@ -30,21 +30,21 @@ import { readWorkspacePreferences, saveWorkspacePreferences } from "@lib/workspa
 import { attachShortcutTooltips } from "@lib/shortcut-tooltip"
 import { SINGLE_KEY_SHORTCUTS_STORAGE_KEY, setSingleKeyShortcuts, singleKeyShortcutsEnabled } from "@lib/single-key-shortcuts"
 import { settingsStore } from "@lib/settings-store"
-import { downloadBlob, saveSetting, showSettingsSaveError, sanitizeCSS, MAX_THEME_SIZE, log } from "@lib/settings-utils"
+import { byId, domEl, downloadBlob, saveSetting, showSettingsSaveError, sanitizeCSS, MAX_THEME_SIZE, log } from "@lib/settings-utils"
 
 const ACCENT_KEY = "meitheal-accent-color"
 
 let syncCommittedTheme: ((mode: string) => void) | null = null
 
 function showCustomThemeSection(show: boolean): void {
-  const section = document.getElementById("custom-theme-section")
+  const section = byId("custom-theme-section")
   if (section) section.style.display = show ? "block" : "none"
 }
 
 function updateCustomThemeDisplay(filename: string | null): void {
-  const emptyEl = document.getElementById("custom-theme-empty")
-  const loadedEl = document.getElementById("custom-theme-loaded")
-  const nameEl = document.getElementById("custom-theme-filename")
+  const emptyEl = byId("custom-theme-empty")
+  const loadedEl = byId("custom-theme-loaded")
+  const nameEl = byId("custom-theme-filename")
   if (!emptyEl || !loadedEl || !nameEl) return
   if (filename) {
     emptyEl.style.display = "none"
@@ -194,7 +194,7 @@ function bindAppearanceForm(form: HTMLFormElement): void {
     const isNavbar = navMode === "navbar"
     sidebarFieldGroup?.classList.toggle("is-inactive", isNavbar)
     if (sidebarNavbarNote) sidebarNavbarNote.hidden = !isNavbar
-    const navSummary = document.getElementById("nav-layout-active-summary")
+    const navSummary = byId("nav-layout-active-summary")
     if (navSummary) {
       const layoutLabel = isNavbar ? "Top navigation" : "Sidebar"
       const toneMap: Record<string, string> = { match: "Match theme", dark: "Dark nav", accent: "Colored nav" }
@@ -543,7 +543,7 @@ function bindAppearanceForm(form: HTMLFormElement): void {
 
 function initAppearanceSettings(): void {
   const forms = new Set<HTMLFormElement>()
-  const primary = document.querySelector<HTMLFormElement>("#appearance-preferences-form")
+  const primary = byId<HTMLFormElement>("appearance-preferences-form")
   if (primary) forms.add(primary)
   document.querySelectorAll<HTMLFormElement>("[data-appearance-form]").forEach((form) => forms.add(form))
   forms.forEach((form) => bindAppearanceForm(form))
@@ -552,7 +552,7 @@ function initAppearanceSettings(): void {
 const APPEARANCE_SAVED_EVENT = "meitheal:appearance-saved-elsewhere"
 
 export function initThemeSettings(): void {
-  const singleKeys = document.querySelector<HTMLInputElement>("#single-key-shortcuts")
+  const singleKeys = byId<HTMLInputElement>("single-key-shortcuts")
   if (singleKeys) {
     singleKeys.checked = singleKeyShortcutsEnabled()
     pageLifecycle.on(singleKeys, "change", () => {
@@ -575,7 +575,7 @@ export function initThemeSettings(): void {
   initAppearanceSettings()
 
   function bindPreference(id: string, key: string, apply: (value: string) => void | Promise<void>): void {
-    const select = document.getElementById(id) as HTMLSelectElement | null
+    const select = byId<HTMLSelectElement>(id)
     if (!select) return
 
     pageLifecycle.on(select, "change", async () => {
@@ -604,8 +604,8 @@ export function initThemeSettings(): void {
     window.location.reload()
   })
   bindPreference("timezone-select", "timezone", (value) => localStorage.setItem("meitheal-timezone", value))
-  const tzSearch = document.getElementById("timezone-search") as HTMLInputElement | null
-  const tzSelect = document.getElementById("timezone-select") as HTMLSelectElement | null
+  const tzSearch = byId<HTMLInputElement>("timezone-search")
+  const tzSelect = byId<HTMLSelectElement>("timezone-select")
   if (tzSearch && tzSelect) {
     const allTzOptions = Array.from(tzSelect.options).map((option) => ({
       value: option.value,
@@ -621,7 +621,7 @@ export function initThemeSettings(): void {
       tzSelect.replaceChildren()
       const toRender = matches.length > 0 ? matches : allTzOptions.filter((opt) => opt.value === currentValue)
       for (const opt of toRender) {
-        const el = document.createElement("option")
+        const el = domEl("option")
         el.value = opt.value
         el.textContent = opt.label
         el.dataset.search = opt.search
@@ -643,10 +643,10 @@ export function initThemeSettings(): void {
     window.dispatchEvent(new CustomEvent("meitheal:date-settings-changed", { detail: { dateFormat: value } }))
   })
 
-  const themeSelect = document.getElementById("theme-select") as HTMLSelectElement | null
-  const input = document.querySelector<HTMLInputElement>("#custom-theme-input")
-  const remove = document.querySelector<HTMLButtonElement>("#custom-theme-delete")
-  const filename = document.getElementById("custom-theme-filename")
+  const themeSelect = byId<HTMLSelectElement>("theme-select")
+  const input = byId<HTMLInputElement>("custom-theme-input")
+  const remove = byId<HTMLButtonElement>("custom-theme-delete")
+  const filename = byId("custom-theme-filename")
   if (!input || !remove || !filename || !themeSelect) return
 
   const saveFile = async (css: string, name: string) => {
@@ -707,7 +707,7 @@ export function initThemeSettings(): void {
 function restoreTheme(settings: Record<string, unknown>): boolean {
   try {
     const savedTheme = settings.theme ?? readStoredThemeMode()
-    const css = document.getElementById("custom-theme-input") && typeof settings.custom_theme_css === "string"
+    const css = byId("custom-theme-input") && typeof settings.custom_theme_css === "string"
       ? sanitizeCSS(settings.custom_theme_css) : ""
     const hasCSS = Boolean(css.trim())
     if (hasCSS) localStorage.setItem("meitheal-custom-theme-css", css)
@@ -730,7 +730,7 @@ export function restoreThemeSettings(settings: Record<string, unknown>): void {
   restoreTheme(settings)
 
   try {
-    const localeSelect = document.getElementById("locale-select") as HTMLSelectElement | null
+    const localeSelect = byId<HTMLSelectElement>("locale-select")
     if (localeSelect) {
       localeSelect.value = settings.locale
         ? String(settings.locale)
@@ -741,13 +741,13 @@ export function restoreThemeSettings(settings: Record<string, unknown>): void {
   }
 
   try {
-    const tzEl = document.getElementById("timezone-select") as HTMLSelectElement | null
+    const tzEl = byId<HTMLSelectElement>("timezone-select")
     if (tzEl) tzEl.value = (settings.timezone as string) || localStorage.getItem("meitheal-timezone") || "Europe/Dublin"
 
-    const wsEl = document.getElementById("week-start-select") as HTMLSelectElement | null
+    const wsEl = byId<HTMLSelectElement>("week-start-select")
     if (wsEl) wsEl.value = (settings.week_start as string) || localStorage.getItem("meitheal-week-start") || "monday"
 
-    const dfEl = document.getElementById("date-format-select") as HTMLSelectElement | null
+    const dfEl = byId<HTMLSelectElement>("date-format-select")
     if (dfEl) dfEl.value = (settings.date_format as string) || localStorage.getItem("meitheal-date-format") || "relative"
   } catch (e) {
     log.error("UI settings error", e)

@@ -1,0 +1,12 @@
+{
+  "domain": "meitheal_sign_in",
+  "name": "Meitheal Sign-in",
+  "codeowners": ["@ryan-winkler"],
+  "dependencies": ["websocket_api"],
+  "documentation": "https://github.com/ryan-winkler/meitheal/tree/dev/integrations/home-assistant/custom_components/meitheal_sign_in",
+  "integration_type": "service",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/ryan-winkler/meitheal/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

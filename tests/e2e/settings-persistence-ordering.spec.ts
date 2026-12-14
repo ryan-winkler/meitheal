@@ -133,6 +133,35 @@ for (const failure of [403, 500, "network", "application"] as const) {
   })
 }
 
+test("framework wizard keeps draft fields and badges when rows change", async ({ page }) => {
+  await page.goto("/settings#rules-lenses-settings")
+  await page.locator("#fw-create-btn").click()
+  const wizard = page.locator("#framework-wizard-dialog")
+  const next = wizard.locator("#fw-next-btn")
+  await wizard.locator("#fw-name").fill("Workshop")
+  await wizard.locator('input[name="fw-archetype"][value="taxonomy"]').locator("..").click()
+  await next.click()
+  await wizard.locator("#fw-add-field").click()
+  await wizard.locator(".fw-field-label").first().fill("Cost")
+  await wizard.locator(".fw-field-weight").first().fill("0")
+  await wizard.locator("#fw-add-field").click()
+  await expect(wizard.locator(".fw-field-label").first()).toHaveValue("Cost")
+  await wizard.locator(".fw-field-help").first().fill("Include delivery")
+  await wizard.locator(".fw-field-remove").last().click()
+  await expect(wizard.locator(".fw-field-help").first()).toHaveValue("Include delivery")
+  await next.click()
+  await wizard.locator(".fw-badge-label").first().fill("Expensive")
+  await wizard.locator("#fw-add-badge").click()
+  await expect(wizard.locator(".fw-badge-label").first()).toHaveValue("Expensive")
+  await wizard.locator(".fw-badge-min").first().fill("90")
+  await wizard.locator(".fw-badge-remove").last().click()
+  await next.click()
+  await expect(wizard.locator("#fw-preview-card")).toContainText("Cost")
+  await expect(wizard.locator("#fw-preview-card")).toContainText("Expensive (≥90)")
+  await expect(wizard.locator("#fw-yaml-output")).toContainText("Include delivery")
+  await expect(wizard.locator("#fw-yaml-output")).toContainText("weight: 0")
+})
+
 for (const failure of ["http", "application", "network"] as const) {
   test(`framework wizard preserves its form and retry button after ${failure} failure`, async ({ page }) => {
     await page.goto("/settings#rules-lenses-settings")

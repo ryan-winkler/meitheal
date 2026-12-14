@@ -414,11 +414,14 @@
         // Establishes event bus pattern. Future phases can intercept for targeted DOM updates.
         // Moved inside layout init to use global lifecycle — these are permanent per session.
         pageLifecycle.onPageLoad((signal) => {
-          const reloadOnEvent = () => window.location.reload()
+          const reloadOnEvent = () => {
+            if (!document.body.dataset.workPaused) window.location.reload()
+          }
           document.addEventListener("meitheal:tasks-changed", event => {
             // Calendar already refreshes its month and open day on this event.
             if (document.querySelector("#calendar-shell[data-calendar-ready='true']")) return
-            if (!(event as CustomEvent<{ dataOnly?: boolean }>).detail?.dataOnly) reloadOnEvent()
+            if ((event as CustomEvent<{ dataOnly?: boolean }>).detail?.dataOnly) return
+            if (document.dispatchEvent(new Event("meitheal:before-task-refresh", { cancelable: true }))) reloadOnEvent()
           }, { signal })
           document.addEventListener("meitheal:navigation-changed", reloadOnEvent, { signal })
         })

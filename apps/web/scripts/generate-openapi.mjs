@@ -61,6 +61,10 @@ const pinState = { id: { type: "string" }, pinned: { type: "boolean" }, pinned_a
 const pinContextParameter = { name: "X-Meitheal-Pin-Context", in: "header", required: true, schema: pinContext }
 
 const schemas = {
+  WorkBlockMatch: {
+    type: "object", required: ["kind", "start", "end"],
+    properties: { kind: { type: "string", enum: ["task", "calendar"] }, start: { type: "string" }, end: { type: "string" } },
+  },
   WorkBinding: {
     type: "object", additionalProperties: false,
     required: ["id", "generation", "integration", "sourceId", "purpose", "enabled", "destination", "allowedOperations"],
@@ -300,8 +304,8 @@ const schemas = {
       is_promoted: { type: "boolean", description: "Shared Kanban promotion — pins card to top of lane with Tabler ribbon sash." },
       actions: { type: "array", items: { type: "string", enum: ["edit", "complete", "delete"] }, description: "Detail-only hints for the current caller. Each write verifies current permission separately." },
       due_date: { type: "string", nullable: true, description: "Due date as YYYY-MM-DD calendar day or ISO timestamp" },
-      start_date: { type: "string", nullable: true },
-      end_date: { type: "string", nullable: true },
+      start_date: { type: ["string", "null"], description: "Start date or ISO timestamp (primary schedule timestamp for calendar_event)" },
+      end_date: { type: ["string", "null"], description: "End date or ISO timestamp" },
       progress: { type: "integer", minimum: 0, maximum: 100 },
       color: { type: "string", nullable: true },
       assigned_to: { type: "string", nullable: true, description: "User ID prefixed with 'ha_' or 'custom_'" },
@@ -316,7 +320,11 @@ const schemas = {
       blocked_by: { type: "string", nullable: true },
       time_tracked: { type: "integer", minimum: 0 },
       calendar_sync_state: { type: "string", nullable: true },
+      calendar_export: { type: "string", enum: ["created", "partial", "uncertain", "reminder"], readOnly: true, description: "Local Home Assistant delivery receipt on editable task details. No provider link." },
+      calendar_push: { type: "string", enum: ["minimal", "details"], readOnly: true, description: "Manual export field preview for an eligible Board." },
       recurrence_rule: { type: "string", nullable: true },
+      recurrence_anchor: { type: "string", enum: ["due_date", "completion_date"] },
+      recurrence_owner: { type: "string", enum: ["routine", "calendar"], readOnly: true },
       board_id: { type: "string", nullable: true },
       area_id: { type: "string", nullable: true },
       goal_id: { type: "string", nullable: true },
@@ -329,11 +337,8 @@ const schemas = {
       task_kind: { type: "string", enum: ["standard_action", "shopping_item", "checklist", "routine_instance", "calendar_event", "quick_capture"], description: "Behavioral kind — determines UI rendering and lifecycle rules" },
       labels: { type: "string", nullable: true, description: "JSON-encoded array of label names" },
       framework_payload: { type: "string", nullable: true, description: "JSON-encoded strategic framework payload (RICE / dRICE)" },
-      custom_fields: { type: "string", nullable: true, description: "JSON-encoded custom field values keyed by field name" },
-      checklists: { type: ["string", "null"], description: "A JSON-encoded array of checklist items with text, done, and an optional id. Historical tasks may have null." },
-      start_date: { type: ["string", "null"], description: "Start date or ISO timestamp (primary schedule timestamp for calendar_event)" },
-      end_date: { type: ["string", "null"], description: "End date or ISO timestamp" },
       custom_fields: { type: "string", description: "JSON-encoded custom fields object; shopping_item tasks store structured ShoppingListItem entries under items." },
+      checklists: { type: ["string", "null"], description: "A JSON-encoded array of checklist items with text, done, and an optional id. Historical tasks may have null." },
       ticket_key: { type: "string", nullable: true, description: "Human-readable key like MTH-42" },
       created_at: { type: "integer", description: "Unix timestamp (ms)" },
       updated_at: { oneOf: [{ type: "integer" }, { type: "string" }], description: "Stored Unix milliseconds or legacy ISO timestamp" },
@@ -587,6 +592,7 @@ const schemas = {
       meta: { type: "object", properties: {
         scope: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 12 },
         sort: { type: "string" }, include_completed: { type: "boolean" }, include_archived: { type: "boolean" },
+        board_id: { type: "string", description: "Resolved Board for a board_tasks lookup." },
         task_fields: { type: "array", items: { type: "string" } },
       } },
     },
@@ -675,6 +681,11 @@ const problemContent = (desc) => ({
   description: desc,
   content: { "application/problem+json": { schema: ref("ProblemDetail") } },
 })
+
+const workBlockConflict = {
+  type: "object", required: ["code", "timezone"],
+  properties: { code: { const: "TASK_WORK_BLOCK_CONTEXT_CHANGED" }, timezone: { type: "string" } },
+}
 
 const err400 = problemContent("Validation error (RFC 9457 — read invalidParams to self-correct)")
 const err500 = problemContent("Internal server error (RFC 9457)")
@@ -800,7 +811,62 @@ const boardKanbanParams = [
   ...["pending", "active", "complete"].map(key => ({ name: `kp.${key}`, in: "query", schema: { type: "integer", minimum: 1 } })),
 ]
 
+const calendarResponse = (description, properties) => ({
+  200: jsonContent({ type: "object", properties }, description),
+  400: err400, 403: problemContent("Browser or Board access required"),
+  404: problemContent("Unavailable task"), 409: problemContent("Refresh to see the latest saved version"),
+  413: problemContent("Request too large"), 415: problemContent("JSON required"),
+  502: problemContent("Check the original calendar before retrying"), 503: problemContent("Calendar unavailable"),
+})
+const calendarRequest = (required, properties) => ({
+  required: true, content: { "application/json": { schema: { type: "object", additionalProperties: false, required, properties } } },
+})
+const calendarText = { type: "string" }
+const calendarHeaders = [boardSessionParam, { ...boardSessionParam, name: "X-Meitheal-Board-Id" }]
+const appointment = { type: "object", required: ["title", "start", "end"],
+  properties: { title: calendarText, start: calendarText, end: calendarText } }
+const calendarFlag = { type: "boolean" }
+const calendarItems = { type: "array", items: { type: "object" } }
+const calendarDates = { type: "array", items: calendarText }
+const repeatResponse = calendarResponse("Upcoming fixed schedule", {
+  dates: calendarDates, skipped: { type: ["string", "null"] }, finite: calendarFlag,
+  version: { type: "integer" }, consumed: calendarFlag, canUndo: calendarFlag,
+})
 const paths = {
+  "/api/tasks/{id}/repeat": {
+    get: { operationId: "previewTaskRepeat", tags: ["Tasks"], security: ingressSession, parameters: [boardIdParam, ...calendarHeaders],
+      summary: "Preview the next dates of a local task", responses: repeatResponse },
+    post: { operationId: "changeTaskRepeat", tags: ["Tasks"], security: ingressSession, parameters: [boardIdParam, ...calendarHeaders],
+      summary: "Skip or restore one future task date", responses: repeatResponse,
+      requestBody: calendarRequest(["action", "day", "version"], {
+        action: { type: "string", enum: ["skip", "undo"] }, day: { type: "string", format: "date" }, version: { type: "integer" },
+      }) },
+  },
+  "/api/calendar/planner": {
+    post: { operationId: "saveCalendarPlanner", parameters: calendarHeaders, tags: ["Tasks"], security: ingressSession,
+      summary: "Save Board calendar rules or local assignments",
+      requestBody: calendarRequest(["version"], { version: calendarText, settings: calendarText, task: calendarText, also: calendarDates }),
+      responses: calendarResponse("Saved calendar choices", { ok: calendarFlag }) },
+  },
+  "/api/calendar/right-now": {
+    get: { operationId: "readCalendarNow", tags: ["Tasks"], security: ingressSession,
+      summary: "Read the current and next permitted calendar entries",
+      parameters: [...calendarHeaders, ...["details", "presence"].map(name => ({ name, in: "query", schema: { type: "string", enum: ["1"] } }))],
+      responses: calendarResponse("Current and next events", { rows: calendarItems, truncated: calendarFlag }) },
+  },
+  "/api/calendar/review": {
+    post: { operationId: "reviewCalendarLink", parameters: calendarHeaders, tags: ["Tasks"], security: ingressSession,
+      summary: "Review saved task and calendar changes",
+      description: "Send the task ID to list destinations. Choose a target to compare versions. Include its review version and an offered action to confirm a change.",
+      requestBody: calendarRequest(["task"], { task: calendarText, target: calendarText, date: calendarText, version: calendarText,
+        action: { type: "string", enum: ["create", "merge", "push", "pull", "unlink", "delete", "retire", "restore", "omit", "future", "separate"] } }),
+      responses: calendarResponse("Calendar review or receipt", { choices: calendarItems, version: calendarText, message: calendarText,
+        local: appointment, base: appointment, remote: appointment, merged: appointment, proposed: appointment,
+        detachVersion: calendarText, rule: calendarText, conflicts: calendarDates, canSeparate: calendarFlag, uncertain: calendarFlag,
+        moved: { type: "object", additionalProperties: calendarText },
+        decision: { type: "object", properties: { retired: calendarFlag, separate: calendarFlag, omitted: calendarDates, from: calendarText } },
+        actions: calendarDates, dates: calendarDates, changed: calendarFlag, unavailable: calendarFlag }) },
+  },
   "/api/agent-context": {
     get: { operationId: "getAgentContext", tags: ["Agents"], summary: "Read the current credential's Board enrollment metadata",
       security: [{ bearerAuth: [] }], description: "Requires tasks:read. Genuine Supervisor ingress also intersects the current HA caller. No task fields or capture default are returned. A verified human ingress response can provide the existing Board session header.",
@@ -1017,6 +1083,21 @@ const paths = {
     },
   },
   // ── Health ──
+  "/api/auth/session": {
+    get: {
+      operationId: "checkBrowserSession",
+      tags: ["System"],
+      summary: "Check the current standalone browser session",
+      responses: { 200: { description: "Current browser session" }, 401: { description: "Sign in again" } },
+    },
+    post: {
+      operationId: "manageBrowserSession",
+      tags: ["System"],
+      summary: "Sign in or manage this standalone browser and local accounts",
+      description: "Same-origin browser requests only. The session accepts browser, 1, 7, 30, 90, 365 or unlimited. Use the active browser proof for signed-in requests. A configured provider verifies enrolment, session changes and account administration by default. Local passwords are available without a provider or by explicit host choice. Linking or removing a sign-in method requires proof of both identities. A paired Home Assistant installation can verify the person for a linked profile. Board membership is separate. Never use automation credentials.",
+      responses: { 200: { description: "Action accepted" }, 400: { description: "Invalid request" }, 401: { description: "Sign in again" }, 403: { description: "Permission required" }, 409: { description: "Account or confirmation changed" }, 429: { description: "Try later" }, 503: { description: "Provider unavailable" } },
+    },
+  },
   "/api/health": {
     get: {
       operationId: "getHealth",
@@ -1152,6 +1233,7 @@ const paths = {
               type: "object", required: ["id", "title", "start", "entity", "uid", "providerSummary"],
               properties: {
                 id: { type: "string" }, title: { type: "string" }, start: { type: "string" },
+                originalStart: { type: "string", description: "Original start of a moved CalDAV occurrence. Use start for the current schedule." },
                 entity: { type: ["string", "null"] }, uid: { type: ["string", "null"] }, providerSummary: { type: ["string", "null"] },
               },
             } },
@@ -1197,26 +1279,9 @@ const paths = {
                 parent_id: { type: "string", nullable: true },
                 area_id: { type: "string", nullable: true },
                 project_id: { type: "string", nullable: true },
-                labels: { oneOf: [{ type: "array", items: { type: "string" } }, { type: "string" }] },
-                custom_fields: { type: "string", description: "JSON-encoded object of custom field values" },
-                checklists: { type: "string", description: "JSON-encoded array of checklist items" },
-                recurrence_rule: { type: "string", nullable: true },
-                urgency: { type: "integer", minimum: 0, maximum: 5 },
-                importance: { type: "integer", minimum: 0, maximum: 5 },
-                effort_minutes: { type: "integer", nullable: true, minimum: 1, maximum: 480 },
-                effort_type: { type: "string", enum: ["deep", "shallow", "admin"], nullable: true },
-                blocked_by: { type: "string", nullable: true },
-                is_promoted: { type: "boolean", description: "Pin the new task to the top of its Kanban lane with a promoted ribbon sash." },
-                assigned_to: { type: "string", maxLength: 255, nullable: true, description: "Must start with 'ha_' or 'custom_'" },
                 labels: {
                   oneOf: [{ type: "array", items: { type: "string" } }, { type: "string", description: "JSON-encoded array of label names" }],
                   description: "Label names, as an array or as a JSON-encoded array.",
-                },
-                checklists: {
-                  oneOf: [
-                    { type: "array", items: { type: "object", required: ["text"], properties: { id: { type: "string" }, text: { type: "string" }, done: { type: "boolean" } } } },
-                    { type: "string", description: "JSON-encoded checklist array" },
-                  ],
                 },
                 custom_fields: {
                   oneOf: [
@@ -1224,6 +1289,21 @@ const paths = {
                     { type: "string", description: "JSON-encoded custom fields object" },
                   ],
                 },
+                checklists: {
+                  oneOf: [
+                    { type: "array", items: { type: "object", required: ["text"], properties: { id: { type: "string" }, text: { type: "string" }, done: { type: "boolean" } } } },
+                    { type: "string", description: "JSON-encoded checklist array" },
+                  ],
+                },
+                recurrence_rule: { type: "string", nullable: true },
+                recurrence_anchor: { type: "string", enum: ["due_date", "completion_date"] },
+                urgency: { type: "integer", minimum: 0, maximum: 5 },
+                importance: { type: "integer", minimum: 0, maximum: 5 },
+                effort_minutes: { type: "integer", nullable: true, minimum: 1, maximum: 480 },
+                effort_type: { type: "string", enum: ["deep", "shallow", "admin"], nullable: true },
+                blocked_by: { type: "string", nullable: true },
+                is_promoted: { type: "boolean", description: "Pin the new task to the top of its Kanban lane with a promoted ribbon sash." },
+                assigned_to: { type: "string", maxLength: 255, nullable: true, description: "Must start with 'ha_' or 'custom_'" },
                 frameworkPayload: { type: "object" },
                 calendar: {
                   type: "object",
@@ -1350,7 +1430,7 @@ const paths = {
           status: { type: "string", description: "Canonical task status, a supported alias, or a custom status. Backlog decisions require exactly pending or active." },
           priority: { type: "number", description: "The server rounds and clamps this to 1 through 5." },
           is_promoted: { type: "boolean", description: "Show the task above regular cards in its Kanban lane." },
-          task_kind: { type: "string", enum: ["standard_action", "shopping_item", "checklist", "routine_instance", "calendar_event", "quick_capture"], description: "Behavioral kind — routine_instance cannot be assigned to non-routine tasks." },
+          task_kind: { type: "string", enum: ["standard_action", "shopping_item", "checklist", "routine_instance", "calendar_event", "quick_capture"] },
           due_date: { type: ["string", "null"] },
           start_date: { type: ["string", "null"] },
           end_date: { type: ["string", "null"] },
@@ -1360,19 +1440,21 @@ const paths = {
           area_id: { type: ["string", "null"] },
           goal_id: { type: ["string", "null"] },
           task_type: { type: "string", enum: ["epic", "story", "task"] },
-          task_kind: { type: "string", enum: ["standard_action", "shopping_item", "checklist", "routine_instance", "calendar_event", "quick_capture"] },
           framework_payload: { type: "string", description: "JSON-encoded object string" },
-          custom_fields: { type: "string", description: "JSON-encoded object string" },
-          start_date: { type: ["string", "null"] },
-          end_date: { type: ["string", "null"] },
+          custom_fields: {
+            oneOf: [
+              { type: "object", additionalProperties: true, properties: { items: { type: "array", items: ref("ShoppingListItem"), description: "Structured shopping items for shopping_item tasks" } } },
+              { type: "string", description: "JSON-encoded custom fields object" },
+            ],
+          },
           progress: { type: "number", minimum: 0, maximum: 100 },
           color: { type: ["string", "null"] },
           time_tracked: { type: "number", minimum: 0 },
           nfc_tag_id: { type: ["string", "null"] },
           recurrence_rule: { type: ["string", "null"] },
           recurrence_anchor: { type: "string", enum: ["due_date", "completion_date"] },
-          time_block_start: { type: ["string", "null"] },
-          time_block_end: { type: ["string", "null"] },
+          time_block_start: { type: ["string", "null"], description: "Send both work block times as UTC ISO strings with milliseconds and the current task_version as updated_at. Set both to null to clear." },
+          time_block_end: { type: ["string", "null"], description: "Exclusive end, one minute to 24 hours after the start." },
           urgency: { type: "number", minimum: 0, maximum: 5 },
           importance: { type: "number", minimum: 0, maximum: 5 },
           eisenhower_override: { type: "boolean" },
@@ -1386,12 +1468,6 @@ const paths = {
           },
           checklists: { type: "string", description: "Replacement JSON-encoded checklist array" },
           expected_checklists: { type: ["string", "null"], description: "Exact previous checklist value returned by GET" },
-          custom_fields: {
-            oneOf: [
-              { type: "object", additionalProperties: true, properties: { items: { type: "array", items: ref("ShoppingListItem"), description: "Structured shopping items for shopping_item tasks" } } },
-              { type: "string", description: "JSON-encoded custom fields object" },
-            ],
-          },
           updated_at: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER, description: "Observed task version as epoch milliseconds. Send the exact observed value with expected_status backlog." },
           expected_status: { type: "string", const: "backlog", description: "Requires exact updated_at and status pending or active. The task must still be in Backlog." },
         },
@@ -1408,6 +1484,7 @@ const paths = {
           description: "Task version, intake state or checklist changed, dependencies remain open, or the destination is unavailable",
           content: {
             "application/json": { schema: { oneOf: [
+              workBlockConflict,
               {
                 type: "object",
                 required: ["error", "code", "checklists"],
@@ -1766,6 +1843,43 @@ const paths = {
       },
     },
   },
+  "/api/tasks/{id}/work-block-conflicts": {
+    post: {
+      operationId: "checkTaskWorkBlock",
+      security: ingressSession,
+      tags: ["Tasks"],
+      summary: "Check planned hours against visible tasks and authorized calendars",
+      description: "Requires a signed-in Board editor. Returns times without titles. Incomplete coverage does not indicate free time.",
+      parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+      requestBody: {
+        required: true,
+        content: { "application/json": { schema: {
+          type: "object", required: ["start", "end"], additionalProperties: false,
+          properties: { start: { type: "string", format: "date-time" }, end: { type: "string", format: "date-time" } },
+        } } },
+      },
+      responses: {
+        200: jsonContent({ type: "object", properties: {
+          timezone: { type: "string" }, context: { type: "string" },
+          overlaps: { type: "array", items: ref("WorkBlockMatch") },
+          allDay: { type: "array", items: ref("WorkBlockMatch") },
+          coverage: { type: "object", properties: {
+            complete: { type: "boolean" }, localChecked: { type: "boolean" }, configured: { type: ["integer", "null"] },
+            checked: { type: "integer" }, failed: { type: "integer" }, skipped: { type: "integer" },
+          } },
+        } }, "Visible conflicts and calendar coverage"),
+        400: problemContent("Invalid interval"), 403: problemContent("Board editor required"),
+        404: problemContent("Task unavailable"),
+        409: {
+          description: "Task, schedule or calendar access changed. Check again before saving.",
+          content: {
+            "application/json": { schema: workBlockConflict },
+            "application/problem+json": { schema: ref("ProblemDetail") },
+          },
+        },
+      },
+    },
+  },
   "/api/tasks/{id}/deferral": {
     patch: {
       operationId: "setTaskDeferral",
@@ -1968,7 +2082,7 @@ const paths = {
       description: "The primary search endpoint for all Meitheal content. Supports scoped search (tasks, views, settings, actions), field selection, and sorting. Use scope=tasks for task-specific searches, or scope=all for universal discovery.",
       parameters: [
         { name: "q", in: "query", schema: { type: "string" }, description: "Search text. Omit for recent tasks." },
-        { name: "scope", in: "query", schema: { type: "string", enum: ["all", "tasks", "views", "settings", "actions"], default: "all" } },
+        { name: "scope", in: "query", schema: { type: "string", enum: ["all", "tasks", "board_tasks", "views", "settings", "actions"], default: "all" }, description: "board_tasks searches open task titles and identifiers on the current Board only. It uses relevance and ignores other filters except limit." },
         { name: "limit", in: "query", schema: { type: "integer", default: 8, minimum: 1, maximum: Number.MAX_SAFE_INTEGER }, description: "Positive decimal integer. The effective per-section limit is capped at 12." },
         { name: "sort", in: "query", schema: { type: "string", enum: ["relevance", "updated"], default: "relevance" } },
         { name: "include_completed", in: "query", schema: { type: "boolean" } },
@@ -2911,8 +3025,25 @@ const paths = {
 
   // ── Home Assistant ──
   "/api/ha/connection": { get: { operationId: "getHAConnection", tags: ["HomeAssistant"], summary: "Get HA WebSocket connection status", responses: { 200: { description: "Connection status" } } } },
-  "/api/ha/calendars": { get: { operationId: "getHACalendars", tags: ["HomeAssistant"], summary: "List HA calendar entities", parameters: [{ name: "configured", in: "query", schema: { type: "integer", enum: [1] }, description: "Return only configured calendar entity IDs in the entities array." }], responses: { 200: { description: "Calendars" } } } },
-  "/api/ha/events": { get: { operationId: "getHAEvents", tags: ["HomeAssistant"], summary: "List recent HA events", responses: { 200: { description: "Events" } } } },
+  "/api/ha/calendars": { get: {
+    operationId: "getHACalendars", security: ingressSession, tags: ["HomeAssistant"], summary: "List HA calendar entities",
+    description: "Administrators can discover calendars for setup. Board members see only approved inbound sources. Include entity_id, start and end together for an administrator preview.",
+    parameters: [
+      { name: "configured", in: "query", schema: { type: "integer", enum: [1] }, description: "Return only readable calendar IDs for the current Board." },
+      ...["entity_id", "start", "end"].map(name => ({ name, in: "query", schema: { type: "string" } })),
+    ],
+    responses: { 200: { description: "Calendars or a preview" }, 403: { description: "Access denied" }, 404: { description: "Source unavailable" } },
+  } },
+  "/api/ha/events": { get: {
+    operationId: "getHAEvents", security: ingressSession, tags: ["HomeAssistant"], summary: "List events from an approved HA calendar",
+    description: "Requires a household user or local operator with full visibility of the selected Board. Use an enabled inbound source and ISO dates or timestamps.",
+    parameters: ["entity_id", "start", "end"].map(name => ({ name, in: "query", required: true, schema: { type: "string" } })),
+    responses: {
+      200: { description: "Calendar events and supported features" }, 400: { description: "Missing or duplicate parameters" },
+      403: { description: "Access denied" }, 404: { description: "Source unavailable" },
+      409: { description: "Access changed" }, 502: { description: "Provider unavailable" },
+    },
+  } },
   "/api/ha/services": { get: { operationId: "getHAServices", tags: ["HomeAssistant"], summary: "List HA services, Supervisor services, and webserver options", description: "Returns Home Assistant Core services, Supervisor Services registry entries, and (for administrators) Meitheal webserver add-on options.", responses: { 200: { description: "Services and webserver options" } } } },
   "/api/ha/addons": { get: { operationId: "getHAAddons", tags: ["HomeAssistant"], summary: "List HA add-ons", responses: { 200: { description: "Add-ons" } } } },
   "/api/ha/agents": { get: { operationId: "getHAAgents", tags: ["HomeAssistant"], summary: "List HA Assist agents", responses: { 200: { description: "Agents" } } } },
@@ -2926,12 +3057,24 @@ const paths = {
     get: { operationId: "listRoutines", tags: ["Routines"], summary: "List routine templates and streaks", responses: { 200: { description: "Routines list" } } },
     post: { operationId: "manageRoutine", tags: ["Routines"], summary: "Create, complete, update, or delete a routine", responses: { 200: { description: "Routine operation result" } } },
   },
-  "/api/integrations/calendar/sync": { post: { operationId: "syncCalendar", tags: ["Integrations"], summary: "Trigger calendar sync", responses: { 200: { description: "Sync result" } } } },
+  "/api/integrations/calendar/sync": { post: { operationId: "syncCalendar", tags: ["Integrations"], summary: "Sync approved calendars on the current Board",
+    description: "Manual sync requires Board management access. Administrator settings can configure Home Assistant sources or discover, enable and pause a CalDAV selection on an approved Board destination. Up to ten Home Assistant destinations can be active across Boards. Discovery omits unsupported CalDAV paths and returns their count in unsupportedCollections. Enabling CalDAV requires the current binding, generation, distinct discovered collection IDs and interval. Zero selects manual imports.",
+    requestBody: { content: { "application/json": { schema: { type: "object", properties: {
+      action: { type: "string", enum: ["sync", "configure", "discover", "enable", "disable"], default: "sync" },
+      binding_id: { type: "string" }, generation: { type: "integer", minimum: 1 },
+      entities: { type: "array", items: { type: "string" } }, entity_id: { type: "string" },
+      interval_ms: { type: "integer", oneOf: [{ const: 0 }, { minimum: 60000, maximum: 2147483647 }] },
+      collections: { type: "array", minItems: 1, maxItems: 100, uniqueItems: true, items: { type: "string" } },
+      sync_mode: { type: "string", enum: ["import", "export", "bidirectional"] },
+      sync_modes: { type: "object", additionalProperties: { type: "string" } },
+      manual_push: { type: "boolean" }, write_back: { type: "boolean" }, write_ticket_details: { type: "boolean" },
+    } } } } },
+    responses: { 200: { description: "Registration, discovery or sync result" }, 400: { description: "Invalid selection, interval or calendar limit" }, 409: { description: "Approval changed or capacity reached" }, 502: { description: "Provider unavailable or partial import" } } } },
   "/api/integrations/calendar/push": {
     post: {
       operationId: "pushTaskToCalendar",
       tags: ["Integrations"],
-      summary: "Manually push a scheduled task to the Board's connected Home Assistant calendar",
+      summary: "Create one event per approved Home Assistant export calendar for a scheduled task",
       requestBody: {
         required: true,
         content: {
@@ -2941,21 +3084,30 @@ const paths = {
               required: ["task_id"],
               properties: {
                 task_id: { type: "string" },
-                entity_id: { type: "string" },
+                task_version: { type: "integer", minimum: 0, description: "Send only if the task still has this saved version." },
+                entity_id: { type: "string", description: "Limit the request to this approved calendar." },
+                include_details: { type: "boolean", description: "False limits this export to title, dates and attribution. True cannot override the saved privacy setting." },
               },
             },
           },
         },
       },
       responses: {
-        200: { description: "Task pushed to calendar" },
+        200: { description: "One or more events created. Inspect status for skipped or uncertain destinations. Events do not have a provider link.",
+          content: { "application/json": { schema: { type: "object", properties: {
+            ok: { type: "boolean" }, status: { type: "string", enum: ["created", "partial", "uncertain"] },
+            linked: { type: "boolean", const: false }, pushed: { type: "integer" }, existing: { type: "integer" },
+            uncertain: { type: "integer" }, skipped: { type: "integer" }, message: { type: "string" },
+            entityIds: { type: "array", items: { type: "string" } },
+          } } } } },
         400: { description: "Task missing due date or invalid input" },
         404: { description: "Task or enabled calendar binding not found" },
-        409: { description: "Imported calendar task or reminder artifact cannot be pushed back" },
+        409: { description: "Export blocked, existing, covered by an acknowledged due reminder (status reminder) or uncertain. Check the original calendar before creating an event there." },
+        502: { description: "Home Assistant or calendar creation unavailable" },
       },
     },
   },
-  "/api/integrations/calendar/status": { get: { operationId: "getCalendarSyncStatus", tags: ["Integrations"], summary: "Get calendar sync status", responses: { 200: { description: "Status" } } } },
+  "/api/integrations/calendar/status": { get: { operationId: "getCalendarSyncStatus", security: ingressSession, tags: ["Integrations"], summary: "Get calendar sync status", responses: { 200: { description: "Current Board registrations. sync.capacityReached indicates that this Board has an approved destination waiting for a Home Assistant sync slot." }, 403: { description: "Administrator access required" } } } },
   "/api/integrations/n8n/health": { get: { operationId: "getN8nHealth", tags: ["Integrations"], summary: "Check n8n connectivity", responses: { 200: { description: "Health" } } } },
   "/api/integrations/n8n/workflows": { get: { operationId: "listN8nWorkflows", tags: ["Integrations"], summary: "List n8n workflows", responses: { 200: { description: "Workflows" } } } },
   "/api/integrations/nodered/status": { get: { operationId: "getNodeRedStatus", tags: ["Integrations"], summary: "Check Node-RED connectivity", responses: { 200: { description: "Status" } } } },

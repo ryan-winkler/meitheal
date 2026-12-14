@@ -1,0 +1,71 @@
+---
+import { getPersistenceClient, scopePermits, TemplateRepository, type BoardScope, type RoutinePreview } from "@domains/tasks"
+import { t } from "../../i18n/translations"
+import { normalizeTaskLocatorKey } from "../../lib/board-request-context"
+import { formatCalendarDay } from "../../lib/calendar-day"
+import { readCalendarTaskFilters } from "../../lib/calendar-task-filter"
+import { isFeatureEnabled } from "../../lib/feature-flags"
+import Icon from "../ui/Icon.astro"
+
+interface Props {
+  scope: BoardScope
+  today: string
+}
+
+const { scope, today } = Astro.props
+const locale = Astro.cookies.get("meitheal-locale")?.value === "ga" ? "ga" : "en"
+const params = Astro.url.searchParams
+const filters = readCalendarTaskFilters(params)
+let routines: RoutinePreview[] | null = []
+if (scopePermits(scope, { resource: "routine", action: "read" }) &&
+    (!filters.types?.length || filters.types.includes("routine_instance")) &&
+    await isFeatureEnabled("habits").catch(() => false)) {
+  routines = await new TemplateRepository(getPersistenceClient(), scope).calendarPreview(today, {
+    area: filters.area,
+    project: params.get("project") || params.get("project_id") || undefined,
+    search: filters.search,
+    user: filters.user,
+  }, Astro.locals.timezone || "Europe/Dublin").catch(() => null)
+}
+function formatPeriod(period: string) {
+  const day = formatCalendarDay(period, locale, period.slice(0, 4) !== today.slice(0, 4))
+  return (day ?? period.slice(0, 10)) + (period.includes("T") ? " · " + period.slice(11) : "")
+}
+---
+
+{routines === null ? <p role="status">{t("routine_preview.unavailable", locale)}</p> :
+  routines.length > 0 && (
+    <details class="routine-preview">
+      <summary>
+        <Icon name="repeat" size={17} />
+        {t("routine_preview.heading", locale)}
+        <span>{routines.length}</span>
+        <Icon name="chevron-down" size={16} />
+      </summary>
+      <ul>
+        {routines.map(routine => {
+          const ticket = routine.ticket && normalizeTaskLocatorKey(routine.ticket)
+          return (
+            <li>
+              <strong>{routine.name}</strong>
+              <div>
+                <span>{t("routine_preview.next", locale)}</span>
+                {routine.nextDue ? <time datetime={routine.nextDue}>{formatPeriod(routine.nextDue)}</time> :
+                  t("routine_preview.end", locale)}
+              </div>
+              <div>
+                <span>{t("routine_preview.current", locale)}</span>
+                {t(`routine_preview.${routine.checkIn}`, locale)}
+                {" · "}<time datetime={routine.period}>{formatPeriod(routine.period)}</time>
+              </div>
+              <div>
+                <span>{t("routine_preview.task", locale)}</span>
+                {ticket ? <a data-routine-ticket={ticket} href={`/tickets/${ticket}?view=calendar`}>{ticket}</a> : t("routine_preview.none", locale)}
+              </div>
+            </li>
+          )
+        })}
+      </ul>
+    </details>
+  )
+}

@@ -12,6 +12,27 @@ test.describe("Calendar Shell", () => {
     await expect(page.locator("#calendar-shell")).toHaveAttribute("data-calendar-ready", "true")
   })
 
+  test("sharing a calendar keeps the date but excludes private filters and the ingress session", async ({ page }) => {
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "share", { configurable: true, value: async (data: ShareData) => {
+        document.documentElement.dataset.sharedDate = data.url
+      } })
+      history.replaceState(null, "", "/tasks?view=calendar&date=2031-06-08&calView=%20DAY%20&search=private#calendar")
+    })
+    const share = page.locator("[data-calendar-share-day]")
+    await share.click()
+    const root = page.locator("html")
+    await expect(root).toHaveAttribute("data-shared-date", new URL("/calendar?calView=day&date=2031-06-08", page.url()).href)
+    await page.evaluate(() => {
+      delete document.documentElement.dataset.sharedDate
+      Object.assign(window, { __ingress_path: "/api/hassio_ingress/disposable" })
+      history.replaceState(null, "", "/api/hassio_ingress/disposable/tasks?view=calendar")
+    })
+    await share.click()
+    await expect(page.getByText("Open the calendar in the Home Assistant panel to share it.")).toBeVisible()
+    await expect(root).not.toHaveAttribute("data-shared-date")
+  })
+
   test("legacy route opens Calendar and a keyboard user can inspect a day", async ({ page }) => {
     await expect(page).toHaveURL(/\/tasks\?view=calendar#calendar$/)
     await expect(page.getByRole("region", { name: /[A-Za-z]+ \d{4}/ })).toBeVisible()

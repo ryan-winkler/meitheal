@@ -272,7 +272,20 @@ export const POST: APIRoute = withBoardScope({ resource: "task", action: "create
       )) return apiError("Provide the new labels selected for this task.", 400)
       newLabels = [...new Set<string>(labels)]
     }
+    let checklistStep: { expected: string, index: number } | undefined
+    if (body.checklist_step !== undefined) {
+      if (locals.agentToken || !scopePermits(scope, { resource: "task", action: "edit" })) {
+        return apiError("Converting a step requires an editor on this Board.", 403)
+      }
+      const step = body.checklist_step as { expected?: unknown, index?: unknown } | null
+      if (!clientKey || !prepared.task.parent_id || typeof step?.expected !== "string" ||
+          typeof step.index !== "number" || !Number.isSafeInteger(step.index) || step.index < 0) {
+        return apiError("Use the saved checklist, step position, parent and request key.", 400)
+      }
+      checklistStep = { expected: step.expected, index: step.index }
+    }
     const result = await repo.createWorkCommand(prepared.task, {
+      ...(checklistStep ? { checklistStep } : {}),
       ...(attempt.digest ? { captureAttemptDigest: attempt.digest } : {}),
       ...(clientKey ? { clientIdempotencyKey: clientKey } : {}),
       activityActor: resolveRecentActivityActor(locals, request),

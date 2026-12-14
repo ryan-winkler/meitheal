@@ -3,9 +3,10 @@ import { isOrganizationFeatureAvailable as available } from "@lib/organization-r
 import HomeAssistantAreaField from "./HomeAssistantAreaField.astro"
 import { organizationLabelsFor } from "@lib/organization-labels"
 import { mentionInboxContext } from "@lib/mention-inbox-context"
-import { verifiedIngressUser } from "@lib/verified-ingress-user"
+import { verifiedWorkspaceUser } from "@lib/verified-ingress-user"
 // Task Detail Modal Component
 import TaskDetailSection from "./TaskDetailSection.astro"
+import WorkBlockDialog from "./WorkBlockDialog.astro"
 import TaskDetailLayoutEditor from "./TaskDetailLayoutEditor.astro"
 import StrategicEvaluator from "./StrategicEvaluator.astro";
 import Icon from "../ui/Icon.astro";
@@ -18,7 +19,12 @@ const { suppressUrlOpen = false, namedBoard = false } = Astro.props
 
 const organization = await organizationLabelsFor(Astro)
 const locale = Astro.cookies.get("meitheal-locale")?.value === "ga" ? "ga" : "en"
-const mentionUser = verifiedIngressUser(Astro.locals)
+const commentEmoji = [
+  ["👍", "thumbs_up"], ["❤️", "heart"], ["🎉", "celebrate"], ["✅", "check_mark"],
+  ["👀", "eyes"], ["😊", "smile"], ["🙏", "thanks"], ["😂", "laugh"],
+  ["🙌", "raised_hands"], ["🛒", "shopping"], ["🏠", "home"], ["⏰", "alarm"],
+] as const
+const mentionUser = verifiedWorkspaceUser(Astro.locals)
 let serverLayoutJson: string | null = null
 try {
   const client = getPersistenceClient()
@@ -60,7 +66,7 @@ try {
         <!-- Sticky Header Bar -->
         <div class="td-toolbar flex-none bg-bg-card z-20">
           <div class="td-toolbar__top">
-          <div id="td-task-heading" class="invisible flex min-w-0 items-center gap-3">
+          <div id="td-task-heading" class="invisible flex flex-1 min-w-0 items-center gap-3">
             <span id="td-priority-dot" class="td-priority-dot text-lg" title="Priority">●</span>
             <div class="flex flex-col flex-1 min-w-0">
               <a href="#" id="td-parent" class="text-xs text-text-secondary hidden hover:text-accent hover:underline mb-0.5 truncate"></a>
@@ -68,9 +74,12 @@ try {
                 <span id="td-type-icon" class="flex items-center justify-center shrink-0" style="width:16px;height:16px"></span>
                 <span id="td-id" class="text-xs font-mono bg-bg-input text-[color:var(--accent-text)] border border-border px-2 py-0.5 rounded cursor-help"></span>
                 <span id="td-task-kind-badge" class="hidden text-xs font-medium px-2 py-0.5 rounded bg-bg-input text-text-secondary border border-border"></span>
-                <span id="td-created" class="text-[10px] hidden @md/task-inspector:inline"></span>
-                <span class="text-border hidden @md/task-inspector:inline">•</span>
-                <span id="td-updated" class="text-[10px] hidden @md/task-inspector:inline"></span>
+                <span class="td-heading-context flex min-w-0 flex-1 items-center gap-2">
+                  <span id="td-toolbar-title" class="truncate text-sm font-medium text-text-primary" aria-hidden="true" dir="auto"></span>
+                  <span id="td-created" class="text-[10px]"></span>
+                  <span class="text-border">•</span>
+                  <span id="td-updated" class="text-[10px]"></span>
+                </span>
               </div>
             </div>
           </div>
@@ -91,7 +100,7 @@ try {
               <button id="td-delete" type="button" class="p-1.5 hover:bg-bg-hover hover:text-red-400 text-text-secondary rounded transition-colors" title="Delete Task" aria-label="Delete Task">
                 <Icon name="trash" size={18} sprite={true} />
               </button>
-              <div class="w-px h-5 bg-border mx-1"></div>
+              <div class="td-action-divider w-px h-5 bg-border mx-1"></div>
             </div>
             <button id="td-close" type="button" class="p-1.5 hover:bg-bg-hover hover:text-text-primary text-text-secondary rounded transition-colors" aria-label="Close detail" title="Close">
               <Icon name="x" size={18} sprite={true} />
@@ -326,17 +335,17 @@ try {
                     </select>
                   </div>}
 
-                </div>
-                <div class="grid grid-cols-[100px_minmax(0,1fr)] items-center gap-2 min-w-0 mt-2">
-                  <label for="td-task-kind" class="text-xs text-text-secondary font-medium truncate">Kind</label>
-                  <select id="td-task-kind" class="form-select py-1.5 px-2 bg-bg-card hover:bg-bg-hover border border-border cursor-pointer transition-colors focus:ring-1 focus:ring-accent font-medium text-text-primary w-full min-w-0">
-                    <option value="standard_action">Task</option>
-                    <option value="calendar_event">Event</option>
-                    <option value="shopping_item">Shopping List</option>
-                    <option value="checklist">Checklist</option>
-                    <option value="quick_capture">Quick Capture</option>
-                    <option value="routine_instance" disabled hidden>Routine</option>
-                  </select>
+                  <div class="grid grid-cols-[100px_minmax(0,1fr)] items-center gap-2 min-w-0">
+                    <label for="td-task-kind" class="text-xs text-text-secondary font-medium truncate">Kind</label>
+                    <select id="td-task-kind" class="form-select py-1.5 px-2 bg-bg-card hover:bg-bg-hover border border-border cursor-pointer transition-colors focus:ring-1 focus:ring-accent font-medium text-text-primary w-full min-w-0">
+                      <option value="standard_action">Task</option>
+                      <option value="calendar_event">Event</option>
+                      <option value="shopping_item">Shopping List</option>
+                      <option value="checklist">Checklist</option>
+                      <option value="quick_capture">Quick Capture</option>
+                      <option value="routine_instance" disabled hidden>Routine</option>
+                    </select>
+                  </div>
                 </div>
               </TaskDetailSection>
 
@@ -345,9 +354,9 @@ try {
 
                     <div class="grid grid-cols-[100px_minmax(0,1fr)] items-center gap-2 min-w-0" data-layout-item="due">
                       <label for="td-due-date" class="text-xs text-text-secondary">Due</label>
-                      <input id="td-due-date" aria-describedby="td-routine-date-hint" type="date" class="form-input text-xs py-1.5 bg-bg-card hover:bg-bg-hover border border-border transition-colors w-full min-w-0 cursor-pointer" />
+                      <input id="td-due-date" aria-describedby="td-routine-date-hint td-due-note" type="date" data-enable-time="true" step="any" class="form-input text-xs py-1.5 bg-bg-card hover:bg-bg-hover border border-border transition-colors w-full min-w-0 cursor-pointer" />
+                      <span id="td-due-note" class="col-span-full text-xs text-text-secondary" hidden></span>
                     </div>
-
 
                     <div class="grid grid-cols-[100px_minmax(0,1fr)] items-center gap-2 min-w-0" data-layout-item="progress">
                       <label for="td-progress" class="text-xs text-text-secondary">Progress</label>
@@ -371,7 +380,29 @@ try {
                       <option value="FREQ=MONTHLY">Monthly</option>
                       <option value="FREQ=YEARLY">Annually</option>
                     </select>
-                    <span id="td-recurrence-desc" class="col-start-2 text-xs text-text-secondary hidden"></span>
+                    <span id="td-recurrence-desc" hidden class="text-xs text-text-secondary col-span-full"
+                      data-calendar={t("task_detail.repeat_calendar", locale)} data-routine={t("task_detail.repeat_routine", locale)}></span>
+                    <div class="td-repeat-from" id="td-repeat-from" hidden>
+                      <label for="td-recurrence-anchor" class="text-xs text-text-secondary font-medium">{t("task_detail.repeat_from", locale)}</label>
+                      <select id="td-recurrence-anchor" class="form-select text-xs" aria-describedby="td-repeat-hint">
+                        <option value="due_date">{t("task_detail.repeat_scheduled", locale)}</option>
+                        <option value="completion_date">{t("task_detail.repeat_completed", locale)}</option>
+                      </select>
+                      <small id="td-repeat-hint" class="text-xs text-text-secondary">{t("task_detail.repeat_fallback", locale)}</small>
+                      <details id="td-repeat-dates" hidden class="col-span-full min-w-0 text-xs"
+                        data-skip={t("task_detail.repeat_skip", locale)} data-undo={t("task_detail.repeat_undo", locale)}
+                        data-busy={t("task_detail.repeat_busy", locale)} data-empty={t("task_detail.repeat_empty", locale)}
+                        data-error={t("task_detail.repeat_error", locale)} data-consumed={t("task_detail.repeat_consumed", locale)}
+                        data-finite={t("task_detail.repeat_finite", locale)} data-hint={t("task_detail.repeat_hint", locale)}
+                        data-skipped={t("task_detail.repeat_skipped", locale)} data-restored={t("task_detail.repeat_restored", locale)}>
+                        <summary class="cursor-pointer font-medium py-2">{t("task_detail.repeat_dates", locale)}</summary>
+                        <div class="flex flex-wrap gap-2 items-center">
+                          <select hidden class="form-select flex-1 text-xs min-w-0" id="td-skip-date" aria-label={t("task_detail.repeat_choose", locale)} aria-describedby="td-skip-hint"></select>
+                          <button hidden type="button" class="btn btn-secondary btn-sm" id="td-skip-button">{t("task_detail.repeat_skip", locale)}</button>
+                        </div>
+                        <p id="td-skip-hint" role="status" class="mt-1 text-text-secondary"></p>
+                      </details>
+                    </div>
                   </div>
 
                   <div class="grid grid-cols-[100px_minmax(0,1fr)] items-center gap-2 min-w-0" data-layout-item="reminder">
@@ -379,49 +410,68 @@ try {
                     <input id="td-reminder" type="datetime-local" class="form-input text-xs py-1.5 bg-bg-card hover:border-border-focus border border-border transition-colors w-full min-w-0 cursor-pointer" />
                   </div>
 
-                  <div class="grid grid-cols-[100px_minmax(0,1fr)] items-center gap-2 min-w-0" data-layout-item="calendar-push">
-                    <span class="text-xs text-text-secondary font-medium">Calendar Sync</span>
+                  <div class="grid grid-cols-[100px_minmax(0,1fr)] items-center gap-2 min-w-0" data-layout-item="calendar-push" hidden>
+                    <span class="text-xs text-text-secondary font-medium">{t("calendar_export.label", locale)}</span>
                     <button
                       id="td-push-calendar-btn"
                       type="button"
                       class="btn btn-sm btn-secondary justify-center gap-1.5 w-full"
-                      title="Manually push this ticket's due date or event schedule to the Board's connected Home Assistant calendar"
+                      data-unsaved={t("calendar_export.unsaved", locale)}
+                      aria-describedby="td-calendar-status" data-sending={t("calendar_export.sending", locale)} data-label={t("calendar_export.push", locale)}
                     >
                       <Icon name="calendar-event" size={14} sprite={true} />
-                      <span>Push to Calendar</span>
+                      <span>{t("calendar_export.push", locale)}</span>
                     </button>
+                    <span id="td-calendar-status" class="col-span-full text-xs text-text-secondary" role="status"
+                      data-created={t("calendar_export.created", locale)} data-uncertain={t("calendar_export.uncertain", locale)}
+                      data-minimal={t("calendar_export.minimal", locale)} data-details={t("calendar_export.details", locale)}
+                      data-reminder={t("calendar_export.reminder", locale)} data-partial={t("calendar_export.partial", locale)}></span>
                   </div>
                 </div>
 
+                <div class="mt-2 flex flex-wrap items-center gap-2">
+                  <button type="button" class="btn btn-secondary min-h-11" id="td-work-block" aria-haspopup="dialog" hidden>
+                    <Icon name="clock" size={15} sprite={true} />
+                    <span>{t("work_block.open", locale)}</span>
+                  </button>
+                  <a id="td-work-block-status" class="text-sm text-text-secondary underline" hidden></a>
+                </div>
+
                     <p id="td-routine-date-hint" class="text-xs text-text-secondary" hidden>A generated Routine task keeps its original date.</p>
-                    <div id="td-event-schedule" class="td-event-schedule hidden">
-                      <div class="flex items-center justify-between gap-2">
-                        <span class="text-xs font-medium text-text-secondary flex items-center gap-1.5">
-                          <Icon name="calendar-event" size={13} sprite={true} />
-                          Event Schedule
-                        </span>
-                        <label class="inline-flex items-center gap-1.5 text-xs text-text-secondary cursor-pointer">
-                          <input type="checkbox" id="td-event-all-day" class="form-checkbox h-4 w-4 rounded border-border" />
-                          <span>All day</span>
-                        </label>
-                      </div>
-                      <div class="td-event-row">
-                        <label for="td-start-date" class="text-xs text-text-secondary">Start</label>
-                        <input id="td-start-date" type="datetime-local" step="any" class="form-input text-xs py-1.5" />
-                      </div>
-                      <div class="td-event-row">
-                        <label for="td-end-date" class="text-xs text-text-secondary">End</label>
-                        <input id="td-end-date" type="datetime-local" step="any" class="form-input text-xs py-1.5" />
-                      </div>
-                      <div class="td-event-row">
-                        <label for="td-event-location" class="text-xs text-text-secondary flex items-center gap-1">
-                          <Icon name="map-pin" size={13} sprite={true} />
-                          <span>Location</span>
-                        </label>
-                        <input id="td-event-location" type="text" placeholder="Add location..." maxlength="240" class="form-input text-xs py-1.5" />
-                      </div>
-                      <p id="td-event-date-error" class="text-xs text-danger" role="alert" hidden>End time must be after start time.</p>
-                    </div>
+                <details id="td-calendar-review" class="td-event-schedule">
+                  <summary><Icon name="calendar-event" size={16} sprite /> Calendar links and changes</summary>
+                  <div data-review class="grid gap-2 p-2 text-sm break-words" aria-live="polite"></div>
+                </details>
+                <details id="td-event-schedule" class="td-event-schedule">
+                  <summary>
+                    <Icon name="calendar-event" size={16} sprite />
+                    {t("task_modal.event_details", locale)}
+                    <Icon name="chevron-down" size={16} sprite />
+                  </summary>
+                  <label class="inline-flex items-center gap-1.5 text-xs text-text-secondary cursor-pointer">
+                    <input type="checkbox" id="td-event-all-day" class="form-checkbox h-4 w-4 rounded border-border" />
+                    <span>{t("task_modal.event_day", locale)}</span>
+                  </label>
+                  <div class="td-event-row">
+                    <label for="td-start-date" class="text-xs text-text-secondary">{t("task_modal.detail_event_start", locale)}</label>
+                    <input id="td-start-date" type="datetime-local" step="any" class="form-input text-xs py-1.5" />
+                  </div>
+                  <div class="td-event-row">
+                    <label for="td-end-date" class="text-xs text-text-secondary">{t("task_modal.detail_event_end", locale)}</label>
+                    <input id="td-end-date" type="datetime-local" step="any" class="form-input text-xs py-1.5" />
+                  </div>
+                  <div class="td-event-row">
+                    <label for="td-event-location" class="text-xs text-text-secondary flex items-center gap-1">
+                      <Icon name="map-pin" size={13} sprite={true} />
+                      <span>{t("task_modal.detail_event_location", locale)}</span>
+                    </label>
+                    <input id="td-event-location" type="text" placeholder={t("task_modal.add_location", locale)} maxlength="240" class="form-input text-xs py-1.5" />
+                  </div>
+                  <p id="td-event-date-note" class="text-xs text-text-secondary"
+                    data-day={t("task_detail.event_day", locale)} data-time={t("task_detail.event_time", locale)}
+                    data-floating={t("task_detail.event_floating", locale)}></p>
+                  <p id="td-event-date-error" class="text-xs text-danger" role="alert" hidden>{t("task_modal.event_order", locale)}</p>
+                </details>
               </TaskDetailSection>
 
             <TaskDetailSection name="metadata">
@@ -431,7 +481,7 @@ try {
                     <div class="flex items-center justify-between mb-2">
                       <label for="td-label-input" class="text-xs text-text-secondary font-medium">Labels</label>
                     </div>
-                    <div id="td-labels" class="flex flex-wrap gap-1.5 mb-2 min-h-[24px]"></div>
+                    <div id="td-labels" class="flex flex-wrap gap-1.5 mb-2 empty:hidden"></div>
                     <input id="td-label-input" class="form-input text-xs py-1.5 bg-bg-card border border-border hover:border-border-focus w-full transition-colors" placeholder="Add label (press enter)..." autocomplete="off" />
                   </div>
 
@@ -584,6 +634,7 @@ try {
                     class="text-sm text-text-primary [&:not(:empty)]:mb-3 focus:outline-2 focus:outline-accent"
                     data-unavailable={t("task_modal.comment_link_unavailable", locale)}
                     data-load-failed={t("task_modal.comment_link_load_failed", locale)}></p>
+                  <button type="button" class="btn btn-secondary" hidden id="td-retry-comments">{t("task_modal.retry_comments", locale)}</button>
                   <div class="chat">
                     <div id="td-comments" data-link-label={t("task_modal.comment_link", locale)} data-task-label={t("task_modal.kind_task", locale)}
                       class="chat-bubbles"></div>
@@ -656,26 +707,33 @@ try {
                     <div class="input-group input-group-flat td-chat-input-group">
                       <textarea id="td-comment-input" rows="1" class="form-control td-chat-textarea" aria-label={t("task_modal.comment_label", locale)} aria-describedby="td-comment-error td-comment-reference-hint" aria-autocomplete="list" data-task-reference data-comment-mention={mentionUser ? "" : undefined} maxlength="5000" placeholder={t("task_modal.comment_placeholder", locale)}></textarea>
                       <span class="input-group-text td-chat-input-addons">
-                        <button type="button" id="td-chat-emoji-btn" class="td-chat-tool-btn" title="React or insert emoji" aria-label="Toggle task reactions">
+                        <button type="button" id="td-chat-emoji-btn" class="td-chat-tool-btn" disabled aria-expanded="false" aria-controls="td-comment-emoji"
+                          title={t("task_modal.insert_emoji", locale)} aria-label={t("task_modal.insert_emoji", locale)}>
                           <Icon name="mood-smile" size={17} sprite={true} />
                         </button>
-                        <button type="button" id="td-chat-attach-btn" class="td-chat-tool-btn" title="Attach image" aria-label="Attach image">
+                        <button type="button" id="td-chat-attach-btn" class="td-chat-tool-btn" title={t("task_modal.attach_image_label", locale)} aria-label={t("task_modal.attach_image_label", locale)}>
                           <Icon name="paperclip" size={18} sprite={true} />
                         </button>
                       </span>
                     </div>
-                    <button type="button" id="td-comment-submit" class="btn btn-primary td-chat-send-btn" title="Post comment (Ctrl/Cmd+Enter)">
+                    <button type="button" id="td-comment-submit" class="btn btn-primary td-chat-send-btn" disabled aria-label={t("task_modal.send_comment", locale)}>
                       <Icon name="send" size={16} sprite={true} />
-                      <span>Send</span>
+                      <span>{t("task_modal.send_comment", locale)}</span>
                     </button>
+                    <div id="td-comment-emoji" role="group" aria-label={t("task_modal.insert_emoji", locale)}
+                      data-too-long={t("task_modal.emoji_full", locale)} hidden>
+                      {commentEmoji.map(([emoji, name]) => (
+                        <button type="button" aria-label={t(`task_modal.emoji_${name}`, locale)}>{emoji}</button>
+                      ))}
+                    </div>
                   </div>
                   <div class="td-chat-composer-meta">
                     <p id="td-comment-reference-hint" class="text-xs text-text-muted m-0">{t(mentionUser ? "mention_inbox.editor_hint" : "task_modal.reference_hint", locale)}</p>
-                    <span class="text-[10px] text-text-muted hidden @md/task-inspector:flex items-center gap-1"><kbd class="px-1 py-0.5 rounded bg-bg-input border border-border text-[10px] font-mono">⌘</kbd><kbd class="px-1 py-0.5 rounded bg-bg-input border border-border text-[10px] font-mono">↵</kbd></span>
                   </div>
                   <p id="td-comment-error" class="text-xs text-danger mt-2 mb-0" role="alert" hidden
                     data-mention-failed={t("mention_inbox.write_error", locale)}
                     data-mention-context-changed={t("mention_inbox.context_changed", locale)}
+                    data-interrupted={t("task_modal.comment_interrupted", locale)}
                     data-failed={t("task_modal.comment_failed", locale)}
                     data-participant-required={t("task_modal.participant_required", locale)}></p>
                 </div>
@@ -717,20 +775,32 @@ try {
       </div>
     </div>
 
+<WorkBlockDialog locale={locale} />
+
 <script>
   import "@lib/task-detail-lazy-loader"
 </script>
 
 <style is:inline>
   .td-event-schedule {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    margin-top: 8px;
-    padding-top: 8px;
+    margin-top: 12px;
     border-top: 1px solid var(--border);
   }
+  .td-event-schedule > summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    cursor: pointer;
+    font-size: .875rem;
+    font-weight: 600;
+    list-style: none;
+  }
+  .td-event-schedule > summary::-webkit-details-marker { display: none; }
+  .td-event-schedule > summary svg:last-child { margin-inline-start: auto; }
+  .td-event-schedule[open] > summary svg:last-child { transform: rotate(180deg); }
   .td-event-row {
+    margin-top: 8px;
     display: grid;
     grid-template-columns: 100px minmax(0, 1fr);
     align-items: center;

@@ -1,4 +1,5 @@
-import { currentTaskApiContext } from "@lib/task-api"
+import { currentTaskApiContext, type TaskApiContext } from "@lib/task-api"
+import { sameTaskApiContext } from "@lib/task-api-client"
 import { createFocusTrap } from "@lib/focus-trap"
 import { safeIngressHref, syncIngressDestination } from "@lib/ingress-navigation"
 import { hasPriorityOverlay } from "@lib/layout-shortcuts-controller"
@@ -245,6 +246,13 @@ pageLifecycle.onPageLoad((signal) => {
   let searchTrigger: HTMLElement | null = null
   let detailReturn: SearchReturn | undefined
   let returnSelection: string | undefined
+  let picker: { context: TaskApiContext; finish(id?: string): void } | undefined
+  const copy = panelEl.dataset
+  const placeholder = inputEl.placeholder
+  const inputLabel = inputEl.getAttribute("aria-label")!
+  const boardLabel = panelEl.querySelector<HTMLElement>("[data-search-board]")!
+  const canPick = () => !document.body.dataset.workPaused &&
+    sameTaskApiContext(picker?.context ?? null, currentTaskApiContext())
 
   function updateScopeUI(): void {
     scopeButtons.forEach((button) => {
@@ -302,7 +310,7 @@ pageLifecycle.onPageLoad((signal) => {
     setSelectedIndex(-1)
   }
 
-  function closeHub(restoreFocus = true): void {
+  function closeHub(restoreFocus = true, taskId?: string): void {
     if (!isOpen) return
     isOpen = false
     overlayEl.classList.add("hidden")
@@ -312,6 +320,14 @@ pageLifecycle.onPageLoad((signal) => {
     if (launcherEl) launcherEl.value = ""
     returnSelection = undefined
     focusTrap.deactivate(false)
+    if (picker) {
+      delete copy.picker
+      boardLabel.textContent = ""
+      inputEl.placeholder = placeholder
+      inputEl.setAttribute("aria-label", inputLabel)
+      picker.finish(taskId)
+      picker = undefined
+    }
     if (restoreFocus) focusSearchTrigger(searchTrigger)
     searchTrigger = null
   }
@@ -335,6 +351,10 @@ pageLifecycle.onPageLoad((signal) => {
   }
 
   function selectItem(item: SearchResultItem): void {
+    if (picker) {
+      if (renderedItems.includes(item) && item.kind === "task" && canPick()) closeHub(false, item.taskId)
+      return
+    }
     if (item.kind === "task" && item.taskId) {
       const snapshot = { taskId: item.taskId, prefill: inputEl.value, scope: activeScope, trigger: searchTrigger }
       detailReturn = snapshot
@@ -382,7 +402,7 @@ pageLifecycle.onPageLoad((signal) => {
 
     if (sections.length === 0 || sections.every((section) => section.items.length === 0)) {
       setSelectedIndex(-1)
-      statusEl.textContent = "No matching results yet"
+      statusEl.textContent = picker ? copy.empty! : "No matching results yet"
       return
     }
 
@@ -459,13 +479,14 @@ pageLifecycle.onPageLoad((signal) => {
 
   async function refreshResults(): Promise<void> {
     if (!isOpen) return
+    if (recoveryEl.contains(document.activeElement)) inputEl.focus()
     invalidateResults()
 
     const query = inputEl.value.trim()
-    const staticSections = buildStaticSections(query)
-    const sort = sortSelect?.value ?? "relevance"
+    const staticSections = picker ? [] : buildStaticSections(query)
+    const sort = picker ? "relevance" : sortSelect?.value ?? "relevance"
 
-    if (activeScope === "actions") {
+    if (!picker && activeScope === "actions") {
       renderSections(staticSections)
       return
     }
@@ -476,7 +497,7 @@ pageLifecycle.onPageLoad((signal) => {
     const worker = navigator.serviceWorker?.controller ?? null
     const isCurrent = () => isOpen && searchRequest === request && !signal.aborted && !request.signal.aborted &&
       (navigator.serviceWorker?.controller ?? null) === worker && searchWorkerScope().href === scope.href
-    showSearchStatus("Searching…")
+    showSearchStatus(picker ? copy.busy! : "Searching…")
 
     try {
       if (worker) {
@@ -517,29 +538,37 @@ pageLifecycle.onPageLoad((signal) => {
         }
       }
       if (!isCurrent()) return
+      if (picker && !canPick()) return closeHub(false)
       const response = await searchCatalog(
         query,
-        activeScope,
-        getTaskFields(),
-        includeCompleted?.checked ?? false,
-        includeArchived?.checked ?? false,
+        picker ? "board_tasks" : activeScope,
+        picker ? ["id", "title"] : getTaskFields(),
+        !picker && Boolean(includeCompleted?.checked),
+        !picker && Boolean(includeArchived?.checked),
         sort,
         scope,
         request.signal,
       )
       if (isCurrent()) {
+        if (picker) {
+          if (!canPick()) return closeHub(false)
+          // An older server may interpret the new scope as a global search.
+          if (response.meta.scope !== "board_tasks" || response.meta.board_id !== picker.context.boardId) {
+            throw new Error("Board search unavailable")
+          }
+        }
         renderSections([...staticSections, ...response.sections], sort === "relevance", returnSelection)
         returnSelection = undefined
       }
     } catch {
       if (!isCurrent()) return
       renderSections(staticSections)
-      showSearchStatus("Search is unavailable right now.", "Retry", () => void refreshResults())
+      showSearchStatus(picker ? copy.offline! : "Search is unavailable right now.", picker ? copy.retry : "Retry", () => void refreshResults())
     }
   }
 
   function openHub(options?: string | { prefill?: string; scope?: string }, restored?: SearchReturn): void {
-    if (detailReturn) return
+    if (detailReturn || (picker && isOpen)) return
     const prefill = typeof options === "string" ? options : options?.prefill ?? ""
     const scope = typeof options === "object" ? options?.scope : undefined
 
@@ -572,6 +601,23 @@ pageLifecycle.onPageLoad((signal) => {
   }
 
   window.openSearchHub = openHub
+  const findBoardTask: NonNullable<Window["findBoardTask"]> = async (prefill, context, lifetime) => {
+    if (isOpen || detailReturn || lifetime.aborted || !sameTaskApiContext(context, currentTaskApiContext())) return
+    return new Promise(resolve => {
+      const cancel = () => closeHub(false)
+      lifetime.addEventListener("abort", cancel, { once: true })
+      picker = { context, finish(id) {
+        lifetime.removeEventListener("abort", cancel)
+        resolve(id)
+      } }
+      copy.picker = ""
+      boardLabel.textContent = context.boardName ?? ""
+      inputEl.placeholder = copy.hint!
+      inputEl.setAttribute("aria-label", copy.hint!)
+      openHub(prefill)
+    })
+  }
+  window.findBoardTask = findBoardTask
 
   document.addEventListener("keydown", event => {
     if (event.defaultPrevented || document.documentElement.hasAttribute("data-shortcut-recording")) return
@@ -614,20 +660,22 @@ pageLifecycle.onPageLoad((signal) => {
   }
 
   closeButtonEl.addEventListener("click", () => closeHub(), { signal })
+  panelEl.querySelector(".search-draft-back")?.addEventListener("click", () => closeHub(), { signal })
   overlayEl.addEventListener("click", (event) => {
-    if (event.target === overlayEl) closeHub()
+    if (event.target === overlayEl || event.target === panelEl.parentElement) closeHub()
   }, { signal })
 
   inputEl.addEventListener("input", () => {
     returnSelection = undefined
     invalidateResults()
-    showSearchStatus("Searching…")
+    showSearchStatus(picker ? copy.busy! : "Searching…")
     searchTimer = setTimeout(() => {
       void refreshResults()
     }, 120)
   }, { signal })
 
   inputEl.addEventListener("keydown", (event) => {
+    if (event.isComposing) return
     if (event.key === "ArrowDown") {
       event.preventDefault()
       setSelectedIndex(selectedIndex + 1)
@@ -665,6 +713,8 @@ pageLifecycle.onPageLoad((signal) => {
   signal.addEventListener("abort", () => {
     delete overlayEl.dataset.searchController
     if (window.openSearchHub === openHub) delete window.openSearchHub
+    if (window.findBoardTask === findBoardTask) delete window.findBoardTask
+    if (picker) closeHub(false)
     detailReturn = undefined
     focusTrap.deactivate(false)
     invalidateResults()

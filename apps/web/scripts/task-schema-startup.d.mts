@@ -4,7 +4,7 @@ export function applyStartupTaskSchema(
   tx: Transaction,
   prepareRuntime?: (tx: Transaction) => Promise<void>,
 ): Promise<string[]>
-export function validateStartupTaskSchema(tx: Pick<import("@libsql/client").Client, "execute">, options?: { allowPending?: boolean }): Promise<void>
+export function validateStartupTaskSchema(tx: Pick<import("@libsql/client").Client, "execute">, options?: { allowPending?: boolean }): Promise<{ ordinaryReady: boolean }>
 export function applyStartupBoardSchema(
   client: import("@libsql/client").Client,
   tx: Transaction,

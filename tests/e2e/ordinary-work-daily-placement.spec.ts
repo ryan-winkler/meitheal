@@ -89,3 +89,75 @@ for (const encoding of ["legacy", "scoped"] as const) {
     expect((await getTodayTaskRows(today, true, "UTC", new Date(), current, { areaId: areaA })).completedTodayCount).toBe(0)
   })
 }
+
+for (const kind of ["household", "named"] as const) {
+  test(`Today counts planned work once in its visible Board and placement: ${kind}`, async () => {
+    const db = getPersistenceClient()
+    const owner = fixturePrincipal()
+    const created = await new NamedBoardRepository(db).create(owner, "Renovation")
+    if (created.status !== "committed") throw new Error("Board creation failed")
+    const board = kind === "household" ? "household" : created.result.id
+    const scope = await currentBoardScope(db, board, owner)
+    const hierarchy = new HierarchyRepository(db, scope)
+    const repo = new TaskRepository(db, scope)
+    const area = crypto.randomUUID()
+    const project = crypto.randomUUID()
+    await hierarchy.createArea({ id: area, name: "Study" })
+    expect(await hierarchy.createProject({ id: project, area_id: area, title: "Shelves" })).toBe(true)
+    const date = "2031-07-01"
+    const now = new Date(date + "T12:00:00Z")
+    const zone = "Europe/Dublin"
+    const block = { start: "2031-06-30T22:45:00.000Z", end: "2031-06-30T23:15:00.000Z" }
+    const add = async (title: string, options: {
+      due?: string, promoted?: boolean, outside?: boolean, end?: string, start?: string,
+    } = {}) => {
+      const prepared = await prepareTaskCreation(repo, {
+        title, project_id: options.outside ? null : project, due_date: options.due ?? null,
+      }, { useDefaultAssignee: false })
+      if (!prepared.ok) throw new Error(prepared.error)
+      const createdTask = await repo.createWorkCommand(prepared.task)
+      if (!createdTask.ok) throw new Error(createdTask.errorCode)
+      // Seed historical values directly so malformed pairs exercise the reader too.
+      await db.execute({
+        sql: "UPDATE tasks SET time_block_start = ?, time_block_end = ?, is_promoted = ? WHERE id = ?",
+        args: [options.start ?? block.start, options.end ?? block.end, Number(Boolean(options.promoted)), createdTask.task.id],
+      })
+    }
+    await add("No deadline")
+    await add("Due later", { due: "2031-07-04" })
+    await add("Due today", { due: date })
+    await add("Overdue", { due: "2031-06-29" })
+    await add("Promoted", { promoted: true, due: date })
+    await add("Outside Project", { outside: true })
+    await add("Ends at midnight", { end: "2031-06-30T23:00:00.000Z" })
+    await add("Tomorrow", { start: "2031-07-02T09:00:00.000Z", end: "2031-07-02T10:00:00.000Z" })
+    await add("Invalid interval", { end: "not a time" })
+
+    for (const placement of [{ areaId: area }, { projectId: project }]) {
+      const daily = await getTodayTaskRows(date, false, zone, now, scope, placement)
+      expect(daily.tasks.map(task => task.title).sort()).toEqual(["Due later", "Due today", "No deadline", "Overdue", "Promoted"])
+      expect(daily.tasks.every(task => task.plannedToday)).toBe(true)
+      expect(daily.tasks.find(task => task.title === "Due later")).toMatchObject({ workBlock: block, due_date: "2031-07-04" })
+      expect(daily.openUnscheduledCount).toBe(1)
+      const expanded = await getTodayTaskRows(date, true, zone, now, scope, placement)
+      expect(expanded.openUnscheduledCount).toBe(1)
+      expect(expanded.tasks.filter(task => !task.workBlock).map(task => task.title)).toEqual(["Invalid interval"])
+      expect(await getTodayTaskCounts(now, zone, true, scope, placement)).toMatchObject({ dueToday: 1, carriedForward: 1, remaining: 5 })
+    }
+    expect((await getTodayTaskCounts(now, zone, false, scope)).remaining).toBe(6)
+    const other = await currentBoardScope(db, kind === "household" ? created.result.id : "household", owner)
+    expect((await getTodayTaskCounts(now, zone, false, other)).remaining).toBe(0)
+    await changeBoardGrants(db, owner, async tx => {
+      await tx.execute({
+        sql: "INSERT INTO organization_access_policies(scope,scope_id,board_id,audience,selected_users,revision) VALUES('project',?,?,'nobody','[]',1)",
+        args: [project, board],
+      })
+      return { next: true }
+    })
+    const restricted = await currentBoardScope(db, board, owner)
+    expect((await getTodayTaskCounts(now, zone, false, restricted)).remaining).toBe(1)
+    const visible = await getTodayTaskRows(date, true, zone, now, restricted)
+    expect(visible.openUnscheduledCount).toBe(0)
+    expect(visible.tasks.map(task => task.title)).toEqual(["Outside Project"])
+  })
+}

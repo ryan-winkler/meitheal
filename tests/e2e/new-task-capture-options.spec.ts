@@ -31,6 +31,27 @@ async function loadToday(page: Page) {
   await page.waitForLoadState("networkidle")
 }
 
+test("Escape closes only the open date picker and keeps the new task", async ({ page }) => {
+  await loadToday(page)
+  await page.locator("#today-bar-new-task").click()
+  const modal = page.locator("#new-task-overlay")
+  const title = modal.locator("#new-task-title-input")
+  const input = modal.locator("#nt-due-date-picker .idp-text-input")
+  const button = modal.locator("#nt-due-date-picker .idp-cal-toggle")
+  await title.fill("Collect the bike")
+  for (const action of ["toggle", "outside", "keyboard", "toggle"]) {
+    if (action === "keyboard") await input.press("ArrowDown")
+    else await button.press("Enter")
+    await expect(button).toHaveAttribute("aria-expanded", "true")
+    if (action === "outside") await title.click()
+    else await page.keyboard.press("Escape")
+    await expect(button).toHaveAttribute("aria-expanded", "false")
+    await expect(modal.locator(".nt-due-date-panel")).toHaveCount(0)
+    await expect(action === "outside" ? title : input).toBeFocused()
+    await expect(title).toHaveValue("Collect the bike")
+  }
+})
+
 test("Today loads capture options once, when New Task opens", async ({ page, request, baseURL }) => {
   const goalId = await seedGoal(request, new URL(baseURL!).origin, "Capture options fixture")
   const reads = watchOptions(page)

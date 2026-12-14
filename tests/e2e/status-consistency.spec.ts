@@ -67,6 +67,9 @@ function isTodoIntegrationReference(relativePath: string, sourceLine: string): b
     return line === 'const table = kind === "calendar" ? "calendar_confirmations" : kind === "todo" ? "todo_sync_confirmations" : "grocy_sync_confirmations"' ||
       line === 'const column = kind === "calendar" ? "provider_event_id" : kind === "todo" ? "ha_todo_uid" : "grocy_entity_id"'
   }
+  if (relativePath === "lib/settings-integrations-sync-controller.ts") {
+    return line === 'for (const kind of ["cal", "todo"] as const) {'
+  }
   return relativePath === "domains/tasks/work-integration-settings.ts" && line === 'const homeAssistantTodo = "todo"'
 }
 

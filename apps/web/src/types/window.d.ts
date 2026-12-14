@@ -12,7 +12,7 @@
 interface MeithealWindowExtensions {
   // === Task UI ===
   /** Opens task detail panel/modal for the given task ID */
-  openTaskDetail?: (taskId: string, commentTarget?: string | null, search?: import("../lib/task-detail-handoff").SearchDetailHandoff, updateLocation?: boolean) => void;
+  openTaskDetail?: (taskId: string, commentTarget?: string | null, search?: import("../lib/task-detail-handoff").SearchDetailHandoff, updateLocation?: boolean, opener?: HTMLAnchorElement) => void;
   openPinnedTaskDetail?: (taskId: string, reconcile: () => void) => void;
   /** Opens the new task creation modal */
   openNewTaskModal?: (kind?: import("@meitheal/domain-tasks").TaskKind, options?: import("../lib/task-editor-draft-stack").OpenNewTaskOptions) => void;
@@ -67,6 +67,7 @@ interface MeithealWindowExtensions {
 
   // === Search Hub & Helpers ===
   /** Opens the search hub modal, optionally pre-filling and/or pre-scoping */
+  findBoardTask?: (query: string, context: import("../lib/task-api").TaskApiContext, signal: AbortSignal) => Promise<string | undefined>
   openSearchHub?: (options?: string | { prefill?: string; scope?: string }) => void;
   /** Closes the search hub modal */
   /** Guard to prevent duplicate keyboard listeners for search hub */
@@ -91,7 +92,6 @@ interface MeithealWindowExtensions {
 
   // === Cached Data ===
   /** Cached users list from API (used by NewTaskModal assignee dropdown) */
-  __meitheal_users?: Array<{ id: string; display_name?: string; name?: string }>;
   /** Backlog mode setting (visible | hidden | disabled) */
   __backlog_mode?: string;
   /** Feature flags from settings */

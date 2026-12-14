@@ -94,7 +94,7 @@ const FEATURE_CACHE_TTL_MS = 300_000; // 5 minutes
  * Get supported calendar features for an entity from the scoped cache or singleflight REST lookup.
  * Returns bitmask of CalendarFeature values.
  */
-export async function getCalendarEntityFeatures(entityId: string): Promise<number> {
+export async function getCalendarEntityFeatures(entityId: string, options?: HAServiceOperationOptions): Promise<number> {
   const cachedEntity = getEntity(entityId);
   if (cachedEntity?.attributes?.supported_features !== undefined) {
     return Number(cachedEntity.attributes.supported_features) || 0;
@@ -117,6 +117,7 @@ export async function getCalendarEntityFeatures(entityId: string): Promise<numbe
     }
   }
 
+  if (options && !await permitsServiceOperation(options)) return 0
   const existingFlight = _featureInFlight.get(entityId);
   if (existingFlight) return existingFlight;
 
@@ -204,135 +205,55 @@ export async function listCalendarEvents(
   }
 }
 
+/** Only a current HA entity that advertises creation can receive an export. */
+export function calendarCreationAvailable(entityId: string): boolean {
+  const entity = getEntity(entityId)
+  return Boolean(entity && entity.state !== "unavailable" && entity.state !== "unknown" &&
+    (Number(entity.attributes.supported_features) & CalendarFeature.CREATE_EVENT))
+}
+
 export async function createCalendarEvent(
   entityId: string, event: Omit<CalendarEvent, "uid">, options?: HAServiceOperationOptions,
 ): Promise<boolean> {
-  const conn = await getHAConnection();
-  if (!conn) return false;
+  return await dispatchCalendarEvent(entityId, event, options) === "created"
+}
+
+export async function dispatchCalendarEvent(
+  entityId: string, event: Omit<CalendarEvent, "uid">, options?: HAServiceOperationOptions,
+): Promise<"created" | "not_sent" | "uncertain"> {
+  let dispatched = false
   try {
+    const conn = await getHAConnection()
+    if (!conn) return "not_sent"
+    await waitForInitialEntityHydration(2_500)
+    if (!calendarCreationAvailable(entityId)) return "not_sent"
     const serviceData: Record<string, unknown> = {
       summary: event.summary,
       ...buildDateFields(event.start, event.end),
       description: event.description,
       location: event.location,
     };
-    if (!await permitsServiceOperation(options)) return false
+    if (!await permitsServiceOperation(options)) return "not_sent"
+    if (!conn.connected) return "not_sent"
+    dispatched = true
     await callService(conn, "calendar", "create_event", serviceData, { entity_id: entityId });
     logger.log("info", {
       event: "ha.calendar.event_created", domain: "ha", component: "ha-services",
       request_id: SYS_REQ,
       message: "Created calendar event",
     });
-    return true;
-  } catch (err) {
+    return "created"
+  } catch (error) {
+    // Core reports the exact missing top-level action separately from a missing
+    // child service. Other failures can follow an actual calendar write.
+    const unavailable = !dispatched || (error && typeof error === "object" &&
+      "code" in error && error.code === "not_found" &&
+      "message" in error && error.message === "Service calendar.create_event not found.")
     logger.log("error", {
       event: "ha.calendar.create_event.failed", domain: "ha", component: "ha-services",
-      request_id: SYS_REQ, message: `Failed to create calendar event: ${err}`,
+      request_id: SYS_REQ, message: "Calendar creation was not confirmed. Check the destination in Home Assistant.",
     });
-    return false;
-  }
-}
-
-/**
- * Update an existing calendar event by uid.
- * Uses HA's calendar.update_event service (requires UPDATE_EVENT feature).
- * Falls back to delete + create if update service is not supported.
- * @see https://developers.home-assistant.io/docs/core/entity/calendar#update-events
- */
-export async function updateCalendarEvent(
-  entityId: string, event: CalendarEvent,
-  options?: { recurrence_id?: string; recurrence_range?: string } & HAServiceOperationOptions,
-): Promise<boolean> {
-  const conn = await getHAConnection();
-  if (!conn) return false;
-
-  const serviceData: Record<string, unknown> = {
-    uid: event.uid,
-    summary: event.summary,
-    ...buildDateFields(event.start, event.end),
-    description: event.description,
-    location: event.location,
-  };
-  if (options?.recurrence_id) serviceData.recurrence_id = options.recurrence_id;
-  if (options?.recurrence_range) serviceData.recurrence_range = options.recurrence_range;
-
-  try {
-    // Try HA's native calendar.update_event service first
-    if (!await permitsServiceOperation(options)) return false
-    await callService(conn, "calendar", "update_event", serviceData, { entity_id: entityId });
-    logger.log("info", {
-      event: "ha.calendar.event_updated", domain: "ha", component: "ha-services",
-      request_id: SYS_REQ,
-      message: "Updated calendar event",
-    });
-    return true;
-  } catch (updateErr) {
-    if (!await permitsServiceOperation(options)) return false
-    // Fallback: calendar may not support update_event — try delete + create
-    logger.log("warn", {
-      event: "ha.calendar.update_event.fallback", domain: "ha", component: "ha-services",
-      request_id: SYS_REQ,
-      message: `update_event failed for ${entityId}, falling back to delete+create: ${updateErr}`,
-    });
-    try {
-      if (event.uid) {
-        await callService(conn, "calendar", "delete_event", { uid: event.uid }, { entity_id: entityId });
-      }
-      const createData: Record<string, unknown> = {
-        summary: event.summary,
-        ...buildDateFields(event.start, event.end),
-        description: event.description,
-        location: event.location,
-      };
-      if (!await permitsServiceOperation(options)) return false
-      await callService(conn, "calendar", "create_event", createData, { entity_id: entityId });
-      logger.log("info", {
-        event: "ha.calendar.event_updated_via_recreate", domain: "ha", component: "ha-services",
-        request_id: SYS_REQ, message: "Updated calendar event via replacement",
-      });
-      return true;
-    } catch (fallbackErr) {
-      logger.log("error", {
-        event: "ha.calendar.update_event.failed", domain: "ha", component: "ha-services",
-        request_id: SYS_REQ, message: `Failed to update calendar event (all methods): ${fallbackErr}`,
-      });
-      return false;
-    }
-  }
-}
-
-/**
- * Delete a calendar event by uid.
- * Uses HA's calendar.delete_event service (requires DELETE_EVENT feature).
- * Supports recurring event deletion via recurrence_id and recurrence_range.
- * @see https://developers.home-assistant.io/docs/core/entity/calendar#delete-events
- */
-export async function deleteCalendarEvent(
-  entityId: string, uid: string,
-  options?: { recurrence_id?: string; recurrence_range?: "THISANDFUTURE" } & HAServiceOperationOptions,
-): Promise<boolean> {
-  const conn = await getHAConnection();
-  if (!conn) return false;
-  try {
-    const serviceData: Record<string, unknown> = { uid };
-    if (options?.recurrence_id) serviceData.recurrence_id = options.recurrence_id;
-    if (options?.recurrence_range) serviceData.recurrence_range = options.recurrence_range;
-
-    if (!await permitsServiceOperation(options)) return false
-    await callService(conn, "calendar", "delete_event", serviceData, { entity_id: entityId });
-    logger.log("info", {
-      event: "ha.calendar.event_deleted", domain: "ha", component: "ha-services",
-      request_id: SYS_REQ,
-      message: `Deleted calendar event: uid=${uid} from ${entityId}${options?.recurrence_id ? ` (recurrence: ${options.recurrence_id})` : ""}`,
-    });
-    return true;
-  } catch (err) {
-    logger.log("warn", {
-      event: "ha.calendar.delete_event.failed", domain: "ha", component: "ha-services",
-      request_id: SYS_REQ,
-      message: `Failed to delete calendar event uid=${uid}: ${err} (may not be supported by calendar integration)`,
-    });
-    return false;
+    return unavailable ? "not_sent" : "uncertain"
   }
 }
 

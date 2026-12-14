@@ -17,6 +17,11 @@ export interface FixtureStateEntry {
   last_updated: string
 }
 
+export function fixtureCalendar(entity_id: string, supported_features = 1): FixtureStateEntry {
+  return { entity_id, state: "off", attributes: { supported_features },
+    last_changed: "2031-07-08T00:00:00Z", last_updated: "2031-07-08T00:00:00Z" }
+}
+
 /** Actual loopback HA protocol (WebSocket + `/api/states/<id>` REST), with optional held auth and mutable registry/states. */
 export async function startHAWebSocketFixture(options: {
   holdTokens?: string[]
@@ -32,7 +37,7 @@ export async function startHAWebSocketFixture(options: {
   const tokens: string[] = []
   const firedEvents: Array<{ event_type: string; event_data: Record<string, unknown> }> = []
   const serviceCalls: Array<{ domain: string; service: string; service_data: Record<string, unknown> }> = []
-  const heldServices: Array<{ domain: string; service: string; release(success: boolean): void }> = []
+  const heldServices: Array<{ domain: string; service: string; release(success: boolean, failure?: { code: string, message: string }): void }> = []
   const subscribeEntitiesCalls: Array<{ token: string; id: number; entity_ids?: string[] | undefined }> = []
   const eventTypesSubscribed: string[] = []
   let getStatesCount = 0
@@ -43,6 +48,7 @@ export async function startHAWebSocketFixture(options: {
   const eventSubIds = new Map<string, Map<string, number>>()
   const entitySubIds = new Map<string, number>()
   const pings: Array<{ token: string; id: number }> = []
+  const calendarWrites: Array<{ type: string, uid?: string, event?: { summary: string, dtstart: string, dtend: string, description?: string } }> = []
   let events: unknown[] = []
   let registryEntries: FixtureRegistryEntry[] | null = options.entityRegistry ?? null
   let customStates: FixtureStateEntry[] | undefined = options.states
@@ -99,13 +105,20 @@ export async function startHAWebSocketFixture(options: {
       } else {
         if (message.type === "call_service") {
           serviceCalls.push({ domain: message.domain, service: message.service, service_data: message.service_data })
+          if (message.domain === "calendar" && !["get_events", "create_event"].includes(message.service)) {
+            send({ id: message.id, type: "result", success: false,
+              error: { code: "service_not_found", message: "Unsupported calendar service" } })
+            return
+          }
           if (options.holdServices?.some(rule => rule.domain === message.domain && rule.service === message.service)) {
             heldServices.push({
               domain: message.domain,
               service: message.service,
-              release(success) {
-                send({ id: message.id, type: "result", success, result: null,
-                  ...(!success ? { error: { code: "not_supported", message: "Fixture update unsupported" } } : {}) })
+              release(success, failure) {
+                const result = success && message.domain === "calendar" && message.service === "get_events"
+                  ? { response: { [message.target.entity_id]: { events } } } : null
+                send({ id: message.id, type: "result", success, result,
+                  ...(!success ? { error: failure ?? { code: "not_supported", message: "Fixture update unsupported" } } : {}) })
               },
             })
             return
@@ -129,6 +142,9 @@ export async function startHAWebSocketFixture(options: {
           })
           entitySubIds.set(token, message.id)
         }
+        if (["calendar/event/create", "calendar/event/delete", "calendar/event/update"].includes(message.type)) {
+          calendarWrites.push(message)
+        }
         if (message.type === "get_states") getStatesCount++
 
         const result = message.type === "get_states"
@@ -142,6 +158,9 @@ export async function startHAWebSocketFixture(options: {
                 : null
 
         send({ id: message.id, type: "result", success: true, result })
+        if (message.type === "calendar/event/subscribe") {
+          send({ id: message.id, type: "event", event: { events } })
+        }
         if (message.type === "subscribe_entities") {
           const allInitial: Record<string, unknown> = {}
           if (customStates) {
@@ -174,11 +193,12 @@ export async function startHAWebSocketFixture(options: {
     url: `http://127.0.0.1:${addr.port}`,
     tokens,
     firedEvents,
+    calendarWrites,
     serviceCalls,
-    releaseService(domain: string, service: string, success = true) {
+    releaseService(domain: string, service: string, success = true, failure?: { code: string, message: string }) {
       const index = heldServices.findIndex(call => call.domain === domain && call.service === service)
       if (index < 0) throw new Error("No held fixture service call")
-      heldServices.splice(index, 1)[0]!.release(success)
+      heldServices.splice(index, 1)[0]!.release(success, failure)
     },
     pings,
     subscribeEntitiesCalls,

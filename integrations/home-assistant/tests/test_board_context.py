@@ -147,7 +147,8 @@ async def test_mutation_ack_never_authorizes_private_fallback(hass, aioclient_mo
             remove_log()
 
 
-async def test_genuine_human_scope_uses_official_supervisor_session_and_fixed_credentials(hass, aioclient_mock, hass_owner_user):
+@pytest.mark.parametrize("suffix", ["", "/", "//"])
+async def test_genuine_human_scope_uses_official_supervisor_session_and_fixed_credentials(hass, aioclient_mock, hass_owner_user, suffix):
     from types import SimpleNamespace
     from homeassistant.core import Context
     from custom_components.meitheal.api import human_request_scope
@@ -157,7 +158,7 @@ async def test_genuine_human_scope_uses_official_supervisor_session_and_fixed_cr
     hass.config.internal_url = "https://core.example.test"
     prefix = "/api/hassio_ingress/official-app-path"
     supervisor = SimpleNamespace(
-        addons=SimpleNamespace(addon_info=AsyncMock(return_value=SimpleNamespace(hostname="local-meitheal", ingress_url=prefix))),
+        addons=SimpleNamespace(addon_info=AsyncMock(return_value=SimpleNamespace(hostname="local-meitheal", ingress_url=prefix + suffix))),
         ingress=SimpleNamespace(panels=AsyncMock(return_value={"local_meitheal": SimpleNamespace(admin=False)}), create_session=AsyncMock(return_value="c" * 128)),
     )
     aioclient_mock.get("https://core.example.test" + prefix + "/api/agent-context", json=META, headers={"X-Meitheal-Board-Session": "d" * 64})
@@ -178,6 +179,28 @@ async def test_genuine_human_scope_uses_official_supervisor_session_and_fixed_cr
     assert headers["X-Meitheal-Board-Id"] == BOARD
     assert headers["X-Meitheal-Board-Session"] == "d" * 64
     assert not any(key.lower().startswith("x-remote-") or key.lower() == "x-ingress-path" for key in headers)
+
+
+@pytest.mark.parametrize("suffix", ["///", "/other", "//other", "?entry=1", "#home", "%2F"])
+async def test_unexpected_ingress_suffix_stops_before_session_creation(hass, aioclient_mock, hass_owner_user, suffix):
+    from types import SimpleNamespace
+    from homeassistant.core import Context
+    from custom_components.meitheal.api import human_request_scope, MeithealConnectionError
+
+    hass.config.components.add("hassio")
+    addon = SimpleNamespace(hostname="local-meitheal", ingress_url="/api/hassio_ingress/official-app-path" + suffix)
+    supervisor = SimpleNamespace(
+        addons=SimpleNamespace(addon_info=AsyncMock(return_value=addon)),
+        ingress=SimpleNamespace(create_session=AsyncMock()),
+    )
+    async with aioclient_mock.create_session(asyncio.get_running_loop()) as session:
+        client = MeithealApi(session, URL("http://local-meitheal:3000"), TOKEN, BOARD)
+        with patch("homeassistant.components.hassio.get_supervisor_client", return_value=supervisor):
+            with pytest.raises(MeithealConnectionError, match="ingress route"):
+                async with human_request_scope(hass, client, Context(user_id=hass_owner_user.id)):
+                    pytest.fail("Unexpected path reached the request")
+    supervisor.ingress.create_session.assert_not_awaited()
+    assert not aioclient_mock.mock_calls
 
 
 async def test_missing_human_browser_proof_or_manual_origin_cannot_fall_back_to_agent(hass, aioclient_mock):

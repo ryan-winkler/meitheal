@@ -199,6 +199,16 @@ function enc(id: string): string {
   return encodeURIComponent(id)
 }
 
+/** Both card views also need the HTTP outcome when the saved copy has no readable body. */
+export function requestTaskDuplicate(id: string, signal?: AbortSignal, context?: TaskApiContext) {
+  if (!id || id === "." || id === "..") throw new Error("Missing task ID")
+  return safeFetch(`/api/tasks/${enc(id)}/duplicate`, {
+    method: "POST",
+    headers: context ? taskApiHeaders(context) : undefined,
+    signal,
+  })
+}
+
 // ── Client ─────────────────────────────────────────────────────────────────
 
 /**
@@ -221,11 +231,13 @@ export const taskApi = {
   },
 
   /** POST /api/tasks — create a task */
-  async createTask(payload: TaskCreatePayload, signal?: AbortSignal, context?: TaskApiContext): Promise<any> {
+  async createTask(payload: TaskCreatePayload, signal?: AbortSignal, context?: TaskApiContext, idempotencyKey?: string): Promise<any> {
     if (context && !sameTaskApiContext(context, currentTaskApiContext())) throw new Error("The selected Board changed. Your input is kept.")
+    const headers = context ? taskApiHeaders(context, JSON_HEADERS) : new Headers(JSON_HEADERS)
+    if (idempotencyKey) headers.set("Idempotency-Key", idempotencyKey)
     const res = await safeFetch("/api/tasks", {
       method: "POST",
-      headers: context ? taskApiHeaders(context, JSON_HEADERS) : JSON_HEADERS,
+      headers,
       body: JSON.stringify(payload),
       ...(signal ? { signal } : {}),
     })
@@ -256,10 +268,7 @@ export const taskApi = {
 
   /** POST /api/tasks/:id/duplicate — clone a task */
   async duplicateTask(id: string): Promise<any> {
-    const res = await safeFetch(`/api/tasks/${enc(id)}/duplicate`, {
-      method: "POST",
-    })
-    return parseResponse<any>(res)
+    return parseResponse<any>(await requestTaskDuplicate(id))
   },
 
   /** GET /api/users — list users */

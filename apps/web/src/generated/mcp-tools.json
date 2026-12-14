@@ -334,6 +334,13 @@
             "type": "string",
             "nullable": true
           },
+          "recurrence_anchor": {
+            "type": "string",
+            "enum": [
+              "due_date",
+              "completion_date"
+            ]
+          },
           "urgency": {
             "type": "integer",
             "minimum": 0,
@@ -695,13 +702,15 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "Send both work block times as UTC ISO strings with milliseconds and the current task_version as updated_at. Set both to null to clear."
           },
           "time_block_end": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "Exclusive end, one minute to 24 hours after the start."
           },
           "urgency": {
             "type": "number",
@@ -2845,30 +2854,6 @@
       }
     },
     {
-      "name": "getHACalendars",
-      "description": "List HA calendar entities",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "configured": {
-            "type": "integer",
-            "enum": [
-              1
-            ],
-            "description": "Return only configured calendar entity IDs in the entities array."
-          }
-        }
-      }
-    },
-    {
-      "name": "getHAEvents",
-      "description": "List recent HA events",
-      "inputSchema": {
-        "type": "object",
-        "properties": {}
-      }
-    },
-    {
       "name": "getHAServices",
       "description": "Returns Home Assistant Core services, Supervisor Services registry entries, and (for administrators) Meitheal webserver add-on options.",
       "inputSchema": {
@@ -2934,36 +2919,110 @@
     },
     {
       "name": "syncCalendar",
-      "description": "Trigger calendar sync",
+      "description": "Manual sync requires Board management access. Administrator settings can configure Home Assistant sources or discover, enable and pause a CalDAV selection on an approved Board destination. Up to ten Home Assistant destinations can be active across Boards. Discovery omits unsupported CalDAV paths and returns their count in unsupportedCollections. Enabling CalDAV requires the current binding, generation, distinct discovered collection IDs and interval. Zero selects manual imports.",
       "inputSchema": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "sync",
+              "configure",
+              "discover",
+              "enable",
+              "disable"
+            ],
+            "default": "sync"
+          },
+          "binding_id": {
+            "type": "string"
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "entity_id": {
+            "type": "string"
+          },
+          "interval_ms": {
+            "type": "integer",
+            "oneOf": [
+              {
+                "const": 0
+              },
+              {
+                "minimum": 60000,
+                "maximum": 2147483647
+              }
+            ]
+          },
+          "collections": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "uniqueItems": true,
+            "items": {
+              "type": "string"
+            }
+          },
+          "sync_mode": {
+            "type": "string",
+            "enum": [
+              "import",
+              "export",
+              "bidirectional"
+            ]
+          },
+          "sync_modes": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "manual_push": {
+            "type": "boolean"
+          },
+          "write_back": {
+            "type": "boolean"
+          },
+          "write_ticket_details": {
+            "type": "boolean"
+          }
+        }
       }
     },
     {
       "name": "pushTaskToCalendar",
-      "description": "Manually push a scheduled task to the Board's connected Home Assistant calendar",
+      "description": "Create one event per approved Home Assistant export calendar for a scheduled task",
       "inputSchema": {
         "type": "object",
         "properties": {
           "task_id": {
             "type": "string"
           },
+          "task_version": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Send only if the task still has this saved version."
+          },
           "entity_id": {
-            "type": "string"
+            "type": "string",
+            "description": "Limit the request to this approved calendar."
+          },
+          "include_details": {
+            "type": "boolean",
+            "description": "False limits this export to title, dates and attribution. True cannot override the saved privacy setting."
           }
         },
         "required": [
           "task_id"
         ]
-      }
-    },
-    {
-      "name": "getCalendarSyncStatus",
-      "description": "Get calendar sync status",
-      "inputSchema": {
-        "type": "object",
-        "properties": {}
       }
     },
     {
@@ -4128,22 +4187,6 @@
       "pathParams": [],
       "queryParams": []
     },
-    "getHACalendars": {
-      "method": "GET",
-      "path": "/api/ha/calendars",
-      "hasBody": false,
-      "pathParams": [],
-      "queryParams": [
-        "configured"
-      ]
-    },
-    "getHAEvents": {
-      "method": "GET",
-      "path": "/api/ha/events",
-      "hasBody": false,
-      "pathParams": [],
-      "queryParams": []
-    },
     "getHAServices": {
       "method": "GET",
       "path": "/api/ha/services",
@@ -4211,13 +4254,6 @@
       "method": "POST",
       "path": "/api/integrations/calendar/push",
       "hasBody": true,
-      "pathParams": [],
-      "queryParams": []
-    },
-    "getCalendarSyncStatus": {
-      "method": "GET",
-      "path": "/api/integrations/calendar/status",
-      "hasBody": false,
       "pathParams": [],
       "queryParams": []
     },

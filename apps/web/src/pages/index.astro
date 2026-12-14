@@ -6,6 +6,7 @@ import { readBoardPagePlacement } from "@lib/board-page-placement"
 import { resolveBoardPageScope, boardScopeResponse } from "@lib/board-http"
 
 import DashboardLayoutEditor from "../components/dashboard/DashboardLayoutEditor.astro"
+import DashboardTaskRow from "../components/dashboard/DashboardTaskRow.astro"
 import DashboardWidget from "../components/dashboard/DashboardWidget.astro"
 import GamificationWidget from "../components/gamification/GamificationWidget.astro"
 import StreakBadge from "../components/gamification/StreakBadge.astro"
@@ -13,7 +14,6 @@ import UnifiedBar from "../components/layout/UnifiedBar.astro"
 import EmptyState from "../components/ui/EmptyState.astro"
 import Icon from "../components/ui/Icon.astro"
 import InlineHelper from "../components/ui/InlineHelper.astro"
-import TaskTypeIcon from "../components/ui/TaskTypeIcon.astro"
 import KanbanTaskCard from "../components/tasks/KanbanTaskCard.astro"
 import QuickAddHelpPopover from "../components/tasks/QuickAddHelpPopover.astro"
 import Layout from "../layouts/Layout.astro"
@@ -31,11 +31,9 @@ import {
 } from "@domains/tasks/persistence/store"
 import { t } from "../i18n/translations"
 import type { Locale } from "../lib/locale"
-import { PRIORITY_CSS_CLASSES as priorityClasses, getPriorityColor } from "../lib/priority-config"
-import { taskSurface } from "../lib/task-surface"
+import { PRIORITY_CSS_CLASSES as priorityClasses } from "../lib/priority-config"
 import { taskDescriptionPreview } from "../lib/task-description-preview"
 import { frameworkPayloadObject, readRiceInputs, riceLensScore } from "../lib/rice-lens"
-import { STATUS_LABELS as statusLabels } from "../lib/status-config"
 import { DASHBOARD_SECTIONS } from "../lib/dashboard-registry"
 import { calendarDaysFromToday, calendarToday, isDueOverdue as isDueTimeOverdue } from "../lib/date"
 import dashboardStyles from "../styles/dashboard.css?url"
@@ -186,6 +184,7 @@ function relativeTime(dueDate: string): string {
 <Layout title={`Meitheal — ${t("nav.dashboard", locale)}`}>
   <Fragment slot="head"><link rel="stylesheet" href={dashboardStyles} /></Fragment>
   <UnifiedBar
+    showNewTask={canCreate}
     title={t("nav.dashboard", locale)}
     titleIcon="dashboard"
     tabs={DASHBOARD_SECTIONS.map((section) => ({
@@ -339,54 +338,16 @@ function relativeTime(dueDate: string): string {
               </div>
 
               <div class="task-list">
-                {favorites.map((favorite) => {
-                  const priority = Number(favorite.priority ?? 3)
-                  const priorityColor = getPriorityColor(priority)
-                  const ticketNumber = typeof favorite.ticket_key === "string" && favorite.ticket_key
-                    ? favorite.ticket_key
-                    : typeof favorite.ticket_ref === "string" && favorite.ticket_ref
-                      ? favorite.ticket_ref
-                      : favorite.ticket_number
-                        ? `MTH-${String(favorite.ticket_number).padStart(3, "0")}`
-                        : null
-                  const statusLabel =
-                    statusLabels[String(favorite.status)] ?? String(favorite.status)
-
-                  const isDueOverdue = favorite.due_date ? relativeTime(String(favorite.due_date)).startsWith("Overdue") : false
-                  return (
-                    <div class="task-item cursor-pointer" data-id={String(favorite.id)} data-promoted="true" {...taskSurface(String(favorite.status), favorite.color)}>
-                      <div class="task-title">
-                        <span
-                          class="priority-dot"
-                          style={`background: ${priorityColor}`}
-                        />
-                        {ticketNumber && (
-                          <span class="dashboard-ticket-key">{ticketNumber}</span>
-                        )}
-                        <TaskTypeIcon
-                          type={String(favorite.task_type ?? "task")}
-                          kind={typeof favorite.task_kind === "string" ? favorite.task_kind : null}
-                          size={14}
-                        />
-                        <span class="truncate">{String(favorite.title)}</span>
-                      </div>
-                      <div class="dashboard-task-meta">
-                        <span class="task-promoted-pill" title={t("kanban.promoted", locale)}>
-                          <Icon name="star" size={11} sprite />
-                          <span>{t("kanban.promoted", locale)}</span>
-                        </span>
-                        <span class={`task-badge badge-${String(favorite.status)}`}>
-                          {statusLabel}
-                        </span>
-                        {favorite.due_date && (
-                          <span class={`dashboard-task-due text-xs ${isDueOverdue ? "text-danger font-medium" : "text-text-muted"}`}>
-                            {relativeTime(String(favorite.due_date))}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  )
-                })}
+                {favorites.map((task, position) => (
+                  <DashboardTaskRow
+                    task={task}
+                    widget="favorites"
+                    position={position}
+                    boardId={workScope.boardId}
+                    locale={locale}
+                    due={task.due_date ? relativeTime(String(task.due_date)) : null}
+                  />
+                ))}
               </div>
             </div>
       </div>
@@ -397,11 +358,11 @@ function relativeTime(dueDate: string): string {
         <div class="card-header dashboard-card__header">
           <div>
             <h2 class="card-title">{t("dashboard.quick_add", locale)}</h2>
-            <div class="card-subtitle">{t("dashboard.quick_add_subtitle", locale)}</div>
+            <div class="card-subtitle">{t(canCreate ? "dashboard.quick_add_subtitle" : "setup.permissions_help", locale)}</div>
           </div>
         </div>
 
-        <form id="quick-add-form" class="dashboard-quick-add-form">
+        {canCreate && <form id="quick-add-form" class="dashboard-quick-add-form">
           <input
             type="text"
             class="form-input dashboard-quick-add-input"
@@ -417,7 +378,8 @@ function relativeTime(dueDate: string): string {
           <button type="submit" class="btn btn-primary">
             {t("dashboard.add", locale)}
           </button>
-        </form>
+        </form>}
+        <div id="dashboard-capture-result" class="text-break" role="status" aria-atomic="true"></div>
       </div>
     </DashboardWidget>
 
@@ -448,63 +410,15 @@ function relativeTime(dueDate: string): string {
         </div>
 
         <div class="task-list" id="my-open-list" data-available={String(openLoaded)}>
-          {
-            openTasks.map((task) => {
-              const priority = Number(task.priority ?? 3)
-              const priorityColor = getPriorityColor(priority)
-              const ticketNumber = typeof task.ticket_key === "string" && task.ticket_key
-                ? task.ticket_key
-                : typeof task.ticket_ref === "string" && task.ticket_ref
-                  ? task.ticket_ref
-                  : task.ticket_number
-                    ? `MTH-${String(task.ticket_number).padStart(3, "0")}`
-                    : null
-              const statusLabel =
-                statusLabels[String(task.status)] ?? String(task.status)
-
-              const isPromoted = Boolean(task.is_promoted)
-              const isDueOverdue = task.due_date ? relativeTime(String(task.due_date)).startsWith("Overdue") : false
-              return (
-                <div
-                  class="task-item cursor-pointer"
-                  {...taskSurface(String(task.status), task.color)}
-                  data-id={String(task.id)}
-                  data-assigned={String(task.assigned_to ?? "")}
-                  data-status={String(task.status)}
-                  data-promoted={isPromoted ? "true" : "false"}
-                >
-                  <div class="task-title">
-                    <span class="priority-dot" style={`background: ${priorityColor}`} />
-                    {ticketNumber && (
-                      <span class="dashboard-ticket-key">{ticketNumber}</span>
-                    )}
-                    <TaskTypeIcon
-                      type={String(task.task_type ?? "task")}
-                      kind={typeof task.task_kind === "string" ? task.task_kind : null}
-                      size={14}
-                    />
-                    <span class="truncate">{String(task.title)}</span>
-                  </div>
-                  <div class="dashboard-task-meta">
-                    {isPromoted && (
-                      <span class="task-promoted-pill" title={t("kanban.promoted", locale)}>
-                        <Icon name="star" size={11} sprite />
-                        <span>{t("kanban.promoted", locale)}</span>
-                      </span>
-                    )}
-                    <span class={`task-badge badge-${String(task.status)}`}>
-                      {statusLabel}
-                    </span>
-                    {task.due_date && (
-                      <span class={`dashboard-task-due text-xs ${isDueOverdue ? "text-danger font-medium" : "text-text-muted"}`}>
-                        {relativeTime(String(task.due_date))}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              )
-            })
-          }
+          {openTasks.map(task => (
+            <DashboardTaskRow
+              task={task}
+              widget="queue"
+              boardId={workScope.boardId}
+              locale={locale}
+              due={task.due_date ? relativeTime(String(task.due_date)) : null}
+            />
+          ))}
         </div>
         <div class="dashboard-empty-note" id="my-open-empty" role="status" hidden={openLoaded && openTasks.length > 0}>
           {openLoaded ? "No open tasks for this selection." : "Couldn’t refresh open work. Reload to try again."}
@@ -533,7 +447,7 @@ function relativeTime(dueDate: string): string {
               <div class="bento-empty-state">
                 <EmptyState
                   title={t("dashboard.no_tasks_yet", locale)}
-                  description={t("dashboard.create_first_task", locale)}
+                  description={canCreate ? t("dashboard.create_first_task", locale) : ""}
                 />
               </div>
             ) : (

@@ -6,11 +6,90 @@ description: "Diagnose and recover from operating problems."
 
 # Operations Runbook
 
+## Check repeated task updates and search
+
+On a disposable Board, give two tasks the same title and add the title as a label on one of them. Search for the title with Labels selected. Check that the labelled task ranks first and that the other result shows only a title match. Complete each task separately and verify both records. A second update with a stale task version must return a conflict. Read the current task before retrying.
+
+## Check a Routine preview
+
+Use a disposable Board with daily, weekly, selected-day and monthly Routines. In standalone and Home Assistant ingress, open **Calendar → Routine preview** before visiting Today. Refresh and restart the app. Check that the task count, ticket numbers, check-ins, reminders and connected calendars stay unchanged. Compare the dates with the household timezone, including a clock change and a short month.
+
+Open Today to generate a due task. Return to Calendar and open its ticket. Close the inspector and check keyboard focus. Complete the Routine twice. Only one task should show the completed check-in. Edit the cadence, check the last allowed occurrence and close the Project. Check that an account outside the Routine audience sees no preview. Run `tests/e2e/calendar-routine-preview.spec.ts` with the built app and `MEITHEAL_TEST_BROWSER=1` for the local fixture checks.
+
+## Check Event dates between calendars
+
+On a test Board, import a three-day all-day event from CalDAV or Home Assistant. For 28 through 30 March the provider end is 31 March. Check that the ticket and Plan time show 30 March and that Today includes the final day. Create a separate local Event for those same dates. Check that manual and automatic exports each send 31 March as the end on separate test calendars. See the [Home Assistant event contract](https://contributors.home-assistant.io/core/entities/calendar/) and [iCalendar event definition](https://www.rfc-editor.org/rfc/rfc5545#section-3.6.1).
+
+Set the household to Europe/Dublin and use a browser in another time zone. Edit only the end of a timed Event with an explicit offset. Confirm the saved start still has that offset and its seconds. Check a floating time during each clock change. A missing or ambiguous time should block export before delivery. Check the provider payload for an Event location only when task details are explicitly enabled.
+
+On a task with a timed deadline, delay the date update and select **Create event**. The calendar request must wait for the save and use the returned task version. A failed save or invalid date must stop the request. A manual export with a stale `task_version` must return HTTP 409 without a calendar write.
+
+Run the calendar event dates, bridge delivery, calendar bridge, calendar export guard and `tests/e2e/calendar-save-before-export.spec.ts` checks. Set `MEITHEAL_TEST_BROWSER=1` for the browser checks. Run the event dates spec again with `TZ=Asia/Kolkata` to check a different server offset.
+
+## Check a planned task
+
+Use an editable test task with a deadline. Set a block for the preceding day. Verify the planned hours in Calendar, move the block onto the deadline day, then clear the block. The task should appear once on the deadline day and keep its due date. A planning-only edit does not write to a connected calendar or to-do list.
+
+If availability is incomplete, check the selected Board, administrator status, Calendar binding and Core connection. Retry after an access or timezone change. A changed task requires a fresh read before another save. Check the original task after a lost response.
+
+Check the same free slot for two different tasks. Save both. The second save should return 409 and require a new check. Repeat with a new event on an approved calendar between check and save. Verify that the event stays unchanged and the user can review the overlap.
+
+For API updates, send `time_block_start` and `time_block_end` together as UTC timestamps with milliseconds. Set `updated_at` to the current `task_version`. Send two nulls to clear the block. A partial interval or missing version returns 400. A stale version returns 409. The browser uses `POST /api/tasks/{id}/work-block-conflicts` to check a proposal before saving.
+
+## Check an overdue notification
+
+Compare the test task deadline with `due_date` in the delivered event. The overdue record and the webhook omit planned work hours. If a new delivery includes either time block field, check the installed build and stop forwarding that payload until the sender is updated.
+
 ## Local build inputs and sign-in support
 
 Working-tree image builds exclude local `.keys` signing material, `.data` directories, `.db` databases and sidecars, and Python caches through `.dockerignore`. Keep these files outside the build inputs even when preparing a build from a working checkout. These exclusions do not replace backups or remove files from the checkout.
 
-Passkey sign-in is unavailable. The checked-in auth configuration leaves it disabled; there is no registration or authentication verifier to enable. Use the existing Home Assistant ingress or scoped API credential paths. The offline license signature verifier remains separate from sign-in.
+For passkeys, use a qualified [OpenID Connect provider](browser-sessions.md) on the standalone HTTPS service. The provider handles registration and authentication. The App uses Home Assistant ingress. Scoped API credentials cannot sign a person in. The offline license signature verifier remains separate from sign-in.
+
+### Check recovery during Home Assistant sign-in
+
+Start a network trace before opening the App. Use disposable data in the Home Assistant devcontainer. Repeat in a panel and an installed shortcut on approved hardware. Keep credentials, session paths, proofs and task text out of diagnostic reports.
+
+1. Open a Board task form, then repeat with Quick add and a Project checklist shortcut. Change focus, hide and show the page, reconnect and leave it visible for 15 minutes. Check that Meitheal sends no Supervisor `validate_session` requests. A health response does not establish access.
+2. Compare an App permission denial with an unmarked ingress 401 or 403. The action should report its own permission error. An unmarked denial should hide the editor and show one recovery prompt. Check the response markers on real ingress HEAD requests.
+3. Open Home Assistant separately and return to the original page. Repeat **Retry verification** while the first check is pending. Expect one uncached Board HEAD and matching authority for the original account and Board. Where personal labels were rendered with a proof, also require a matching `/api/organization-labels` HEAD. Withhold either proof, time out or return HTTP 429 and verify that the input stays hidden. Restore access and check text, checklist steps, placement and the last save result.
+4. Confirm there is no automatic page replacement or task submission. Drop a save reply and check its receipt where available. Repeat with a stale access reply after a successful write. Verify that **Check save** still reads the original receipt. Run `offline-resume.spec.ts` with one saved offline task and a second unfinished title. Only the saved entry should sync after verification. Retry an unchanged shortcut entry deliberately. Confirm a single task. Trigger worker sync while access is uncertain and verify the outbox stays pending. Change accounts or remove Board access during verification and confirm the old fields never return.
+
+Run the built App browser cases in `planning-ingress.spec.ts`, `named-board-verification.spec.ts`, `pwa-board-capture.spec.ts`, `organization-labels.spec.ts` and `task-draft-browser.spec.ts`. After an update, save work before reopening old tabs to load the new behavior. Rolling back to a build with session probes restores those requests.
+
+Check `board-workspace-navigation.spec.ts` and `ordinary-sidebar-hierarchy-actions.spec.ts` for interrupted task entry. Save a second task while the first form is open. The first title and Project should return before a page refresh. A shared link with an unavailable parent must request a decision. A sidebar title on the current Board should return only to the same account, Board, Area and Project after verification. Check that the retry uses the original key and that revocation removes the form.
+
+### Launch the correct installation
+
+| Deployment | Entry point | Who may connect |
+| --- | --- | --- |
+| Home Assistant App | Default Supervisor service | Verified ingress users and authorized integrations |
+| Isolated operator | `/run-local.sh` with `MEITHEAL_MODE=local` | One trusted operator on loopback. Keep this port off shared hosts, tunnels and reverse proxies. |
+| Independent sign-in | `/run-local.sh` with `MEITHEAL_MODE=standalone` and `MEITHEAL_ORIGIN=https://tasks.example` | Local accounts on the exact configured origin. Use HTTPS at a dedicated reverse proxy and preserve the original Host. Only a loopback origin can use HTTP for testing. |
+
+Use a separate data volume per installation. On Linux, run an isolated local container with host networking, `MEITHEAL_HOST=127.0.0.1` and a free `PORT`. The packaged local launcher runs as user 10001. A new empty volume is prepared automatically. Existing data must already be writable by this account. Source development also defaults to loopback.
+
+If an older installation needs the stopped Board recovery procedure for migration 0016, expect it to finish at schema 29. Restart with the original installation settings. The verified writer applies migration 0020 and binds the installation in one transaction. If ownership is still unresolved, use the recovery diagnostics before retrying.
+
+For a local database from before schema 30, stop its previous writer and verify the volume, original operator and Board grants. Set `MEITHEAL_CONFIRM_LOCAL_OWNER=true` on the first local upgrade only. A change from local operator to independent sign-in requires the same confirmation. Remove this variable on the next launch. Run the host account setup before sharing the address. The App checks its installation identity on restart. A changed sign-in address, App slug, or attempt to reopen a standalone database as the local operator fails. Restore the original deployment settings. Never clear the identity row to force a migration.
+
+Check that `/api/health` reports both `status=ok` and `db_integrity=ok`. If the default service starts without verified Supervisor access it returns degraded liveness, denies private routes and skips migration and discovery. After a successful image check the locked service retries Supervisor access at increasing intervals up to one minute. When access returns, the service restarts and checks the installation again. If it stays locked, check the installed App version and Supervisor access, then restart through Home Assistant. Losing Supervisor authority during service stops the web process. A change to a standalone HA integration does not grant browser access. Run `tests/e2e/installation.spec.ts` against disposable data before a rollout.
+
+### Verify browser sign-in
+
+Before reopening a standalone restore, compare the [retired login checksum](local-accounts.md) with the latest owner-approved value. On a disposable installation, take a snapshot, retire a lost sign-in and check that the earlier snapshot fails the new checksum. Keep that copy offline.
+
+Check [local setup and recovery](local-accounts.md) and [browser sessions](browser-sessions.md) on a disposable volume. Use an owner and an invited person in separate browsers. Verify that only an explicit grant reveals a private Board. Select 365 days, then change to unlimited and sign out everywhere. Verify stale writes fail, including in another tab. Restart with the same volume and origin. Renew a revoked session only through a new sign-in. If the origin or installation does not match, correct the service configuration before retrying.
+
+On an HTTPS test installation, configure the issuer before setup. Verify that enrolment, invitation and session changes use the provider and show no local password fields. Check the same issuer and subject after callback. Test a different account and a cancelled attempt. Confirm neither can change duration. Remove the provider configuration and check that access stays closed. Restore it. Use explicit mixed mode to stage an upgrade from passwords. Switch back and verify the previous cookies and invitation codes stay invalid.
+
+For [paired Home Assistant sign-in](browser-sessions.md#link-home-assistant-to-a-standalone-profile), test two different people on a disposable household. Link one. Confirm the second cannot use the link. Verify the first sees the same Boards as with independent sign-in. Check the HA security page for leftover client sessions. Cancel a link, unlink, restart and verify the link stays unavailable. Repeat after rotating the pairing key. During a failure, keep independent access available. Check both HTTPS hostnames, clocks, Core support, file permissions and proxy WebSocket upgrades before retrying. Remove outstanding temporary sessions in Home Assistant if cleanup failed. Never log codes, query strings, cookies, keys or tokens.
+
+In local operator mode and HA ingress, change **Pause Meitheal after**. Check Cancel, confirmation, reload and Continue with an unsaved draft. Verify that the warning explains who controls access.
+
+In the HA App, verify the existing ingress URL, Board membership and Companion entry. Share a calendar date from a day view opened with `calView=DAY`. Confirm that the panel link preserves the day view and excludes the ingress path, credentials and private filters. Direct sign-in routes must stay unavailable there. Check the no-credential startup separately from the isolated operator smoke test.
+
+Use the direct scoped agent connection for MCP tool calls. The HA ingress session includes a human principal that the internal tool transport cannot carry. Meitheal refuses execution there. Keep browser cookies off direct agent requests.
 
 ### Standalone Home Assistant startup
 
@@ -82,6 +161,11 @@ Use this after changing dashboard shell, search-launcher, or top-level navigatio
 4. Confirm the shell `New Task` button still opens the shared task modal and not a page-local implementation.
 5. Check the Dashboard heading and workload tiles at 320 px and on desktop. Active and Overdue show keyboard focus and open their corresponding task filters inside ingress.
 6. Follow a Dashboard achievement badge and the Best streak link. Confirm each retains its Board query and achievement fragment, opens the Achievements section, and moves focus to the gallery or streaks. Reload the destination and check that the bookmark still restores the target.
+7. In a disposable Board, submit a Project task from Capture. Start a new draft while it saves. Check that the draft stays in the field and the link opens the saved task on that Board through ingress. Check Recent tasks for one copy. Repeat with Recent tasks hidden. A failed save must leave the draft and counts unchanged.
+
+### Check Dashboard task links
+
+On a named Board, promote an open task. Tab to it in Promoted and in Focus Queue. Check the focus outline on desktop and at 375 px. Press Enter, change the title, then close Details. Confirm focus stays in the list you used. In a fresh tab, open the Dashboard with `#dashboard-open`. Open a queue task, press Escape, then check focus after the browser returns to the bookmarked section. Open the link in a new tab through Home Assistant ingress and check the Board and title. Complete the task from Focus Queue. Close Details and confirm the person filter has focus.
 
 ## Habits Shell Verification
 
@@ -104,6 +188,8 @@ Through Home Assistant, also verify **Routines on your Boards** in the library a
 ## Today Shell Verification
 
 Use this after changing the Today shell, Today controller, or task-detail handoff logic.
+
+Run `MEITHEAL_TEST_BROWSER=1 pnpm --filter @meitheal/tests test e2e/today-read-recovery.spec.ts` after the web build. The test interrupts a read in its own temporary database. Keep household storage intact. A failed initial task read returns private, uncached HTML with status 503. Check the App log for `api.today.error`. Verify that **Retry** keeps the Board, Area, filters and Work bookmark. Confirm a denied account cannot recover another account’s tasks.
 
 1. Run `E2E_BASE_URL=http://127.0.0.1:4321 pnpm --filter @meitheal/tests test tests/e2e/today-shell.spec.ts`.
 2. Confirm the Today URL can move between:
@@ -147,14 +233,26 @@ In the Board sidebar, a screen reader must distinguish an Area link from its **P
 
 Run `e2e/navigation-overflow-recovery.spec.ts`, `e2e/nav-overflow-hidden-links.spec.ts`, `e2e/navbar-hierarchy-actions.spec.ts`, `e2e/sidebar-popup-layouts.spec.ts`, `e2e/sidebar-appearance-edit.spec.ts` and `e2e/appearance-preferences.spec.ts` for these journeys.
 
+## Verify task creation
+
+Use a disposable Board with an Area and Project. Check both a renamed Household Board and a new Board. Choose a Project manually, create two tasks in sequence, then confirm both appear once in the chosen Project. Include an email address and a weekday in the title. Check that the full form saves both literally. Repeat with a private draft through Home Assistant.
+
+Run the repeat capture cases in `board-workspace-navigation.spec.ts` against the built App. They check interrupted replies, connection recovery, a nested editor, and a copied template in an App frame. For an unknown result, use **Check save** before any retry. Verify the original receipt on the same Board as the same user. Do not copy session paths or template contents into support tickets.
+
+To check **Find existing** in [Quick Add](quick-add.md), open a named Board with two open tasks of the same name. Search for the title. Confirm distinct ticket numbers. Search for a ticket on another Board and confirm it stays out of the results. Close a matching task and check the draft selection and placement. If search is unavailable, verify that `GET /api/search?scope=board_tasks` returns the current Board in `meta.board_id` and uses `private, no-store`. Use the same build for the page and server. Check the service worker update if search remains unavailable. Do not copy private queries into logs.
+
+For [Quick Add](quick-add.md), Today and Dashboard, drop the first reply in a disposable signed-in session. Confirm one creation request and an automatic receipt check. Change the Board or account before the check returns. Verify that no link appears for the original task. See `tests/e2e/today-capture.spec.ts`.
+
 ## Task Link Verification
 
 Open a task and select **Copy task link**. If the browser cannot access the clipboard, copy the selected link from the text field. Links use the ticket key, such as `/tickets/MTH-4`. Card, list, Today, Upcoming, Activity, Review, pin and comment links use the same path, and opening the ordinary task drawer shows it in the address bar and in the Home Assistant panel route. Comment links append `?comment={id}`. Recipients use their existing installation access.
 
-A ticket keeps its Board and its number, but its key follows the Board's ticket prefix. When a Board owner changes the prefix, every key on that Board changes with it, and links that use the old prefix stop opening the ticket. Links that use the task ID, such as `/tickets/3f2a…`, keep working after a prefix change, and lower-case keys work too. The address bar then shows the current key. A link uses the task ID only when the key is not known yet. If a key link shows the unavailable message but the ID link works, compare the key with the one in the task panel header; the Board's prefix may have changed.
+Schema 29 records previous keys when the owner changes a Board key. The update reserves the prior key and records each existing ticket with its Board and task ID in the same transaction. The first upgrade has no historical mappings. A restore only includes the mappings present when the snapshot was made. Keep later keys out of circulation if restoring an older installation. Do not start a previous App version against a schema 29 database.
+
+On a disposable installation, create HOME-1. Change HOME to HOUSE, then create HOUSE-2. Verify that /boards/HOME, the Board ID and /boards/HOUSE open the same Board. Open /tickets/HOME-1 and /t/home-001 to verify the current task. Confirm that /tickets/HOME-2 is unavailable and that a second Board cannot claim HOME. Repeat after a restart. Remove the recipient’s access and check that neither bookmark reveals the current destination.
 
 1. Open the copied link in a fresh authorized browser tab. Reload and confirm the same title and ticket number. Open the task's older ID link and confirm the address bar changes to the key without reopening the drawer.
-2. Repeat through Home Assistant. Confirm the URL keeps its ingress prefix and that the destination still requires Home Assistant access. Use Back and Forward to close and reopen the ordinary drawer. Modified clicks on task links open the ticket in another tab.
+2. Repeat through Home Assistant. Confirm the copied address uses the installed App panel and a single `meitheal` parameter without an ingress session path. The destination still requires Home Assistant access. Use Back and Forward to close and reopen the ordinary drawer. Modified clicks on task links open the ticket in another tab.
 3. Open old `/tasks?open=…` and `/tasks#task-MTH-…` links. Confirm they open the task at its ticket URL and restore the original view when closed. Pin and search drawers keep their existing return flow.
 4. Delete a disposable task and reopen its link. Confirm the unavailable message appears and **Close detail** returns to the Tasks view.
 5. Run `MEITHEAL_TEST_BROWSER=1 pnpm --filter @meitheal/tests test e2e/task-permalink.spec.ts` after building the web app. Check the linked comment and focus in a fresh authorized tab while the App worker starts. The inspector requests independent lists and settings together after the task loads. Closing the inspector cancels those reads.
@@ -195,14 +293,95 @@ Use this after changing the Calendar shell, `calendar-controller.ts`, or route-s
 4. Confirm clicking a month cell opens the day drawer.
 5. Confirm `Add Task` from the day drawer opens the shared task modal.
 
+### Check a missing calendar appointment
+
+Use a disposable calendar and Board. Import an appointment. Record its task ID, status and date. Move it outside the sync window and sync with no other events. Repeat with another event in the window. The original task and its last confirmed dates must survive both reads. Repeat after restarting sync. Return the appointment to the window with the same provider ID and check the original task moves. Another ID with the same title must get a separate task.
+
+For a standalone installation, repeat with an approved CalDAV collection. Interrupt one collection read and check the partial failure. Retry and confirm the same task remains linked. Check a cancelled occurrence on a returned series separately from an absent calendar.
+
+### Check calendar selection limits
+
+Use a disposable installation. Run the calendar and CalDAV sync failure specs against the local fixtures. Save ten approved Home Assistant destinations. Try an eleventh and verify HTTP 400 with problem type `https://meitheal.local/problems/calendar-limit`. Confirm that Settings explains the limit and retains the selection for correction. The stored settings must stay intact. For an older selection above the limit, check `capacityReached` on the affected Board and reduce the selection.
+
+Set a legacy 30-second schedule with no listed calendars and an import-only direction. Change only manual push and save. Check that the schedule now reads one minute and the direction remains import-only. For a linked comment, interrupt the first read and restore the connection. The first successful read should focus the requested comment. A later check must leave focus alone.
+
+Disable Groups and Projects. A whole-Board CalDAV destination should still appear. Check `approvedIntervalMs` on that destination even when the job has stopped. Zero means manual approval. A null value means no current approval. Discovery reports the number of skipped paths in `unsupportedCollections`. Confirm that an unsupported path and a repeated collection ID cannot become approved.
+
+### Verify calendar startup and destination access
+
+Use a disposable Board and a synthetic CalDAV profile. Run the [calendar setup](calendar-shell-guide.md#import-a-calendar-with-or-without-home-assistant) first on standalone without Home Assistant, then with the HA socket unavailable, and finally through HA ingress.
+
+1. Save a profile with two collections. The profile alone must cause no imports. Approve only one collection for that Board and select **Manual only**. Restart the app and confirm that no tasks appear. Use **Sync now** and check the title, Board, last success and saved count.
+2. Select a positive frequency. Verify one initial import and one timer per destination. Add a third collection to the provider. Confirm the new calendar remains excluded after restart and after a manual sync.
+3. Select two approved Home Assistant calendars, save and remove one. Check the remaining source and the independent CalDAV registration. Disable all HA selections, then pause CalDAV and restart. Confirm there are no new imports and that existing tasks remain.
+4. Approve collections on two Boards and retire one Board. Save the same CalDAV address, username and password again. Check that the active import keeps its schedule and last successful sync time. Restore the other Board and verify that its original approval remains valid.
+5. Repeat with a changed password, username and server address in separate runs. Each change must pause imports. Verify that restoring the retired Board leaves its destination disabled. An operator who cannot restore that Board must be unable to save even an identical profile.
+6. Change the profile or Board approval during an import. Confirm a stale choice cannot resume the job or commit to a different Board. Check that the ordinary Settings export contains no CalDAV approvals or passwords. Verify the destination as a manager before choosing collections again.
+7. Add an appointment whose original start is outside the sync window. Supply one extra date twice with `RDATE` inside the window. Run **Sync now** twice. Confirm one task, one visible date and the same ticket on both runs. Exclude that date and supply a different extra date. Confirm the excluded date no longer appears in the new import.
+8. In a separate event, add an invalid period. Verify that sync reports an incomplete import while the valid appointment remains available. Repair the period and retry.
+9. Select **Manual only**. Try `FREQ=HOURLY` and `FREQ=DAILY;BYHOUR=10,12` separately. Give each series an explicit start and two extra dates. Choose **Sync now**. Verify an incomplete response, one saved task, three explicit dates and a repeat warning beside the source. The last success time must stay unchanged. Remove the unsupported rule and sync again. Check that the warning clears without duplicating the task. Scheduled imports must continue after five repeat warnings.
+10. Import a weekly event and a single appointment. Delete both tasks. Change only the sync interval, then repeat with first-time CalDAV approval after an upgrade. Confirm the deleted dates stay absent. Advance the weekly series by one week and reschedule the appointment under its original ID. Sync twice and verify that only one new weekly task appears. Repeat after changing accounts or removing and reselecting a collection. Both old deletions must stay in place.
+
+To check a moved occurrence, create a weekly CalDAV event with two dates. Move the second onto the first. Sync and check for one ticket and two occurrences in both month and day views. Extend one past midnight and confirm only that occurrence continues on the next day. Cancel it and sync again. The original occurrence should remain. For older imports, run **Sync now** to recover the original dates from the provider. The agenda can return `originalStart` for a moved occurrence. Use `start` for its current time.
+
+### Check Plan time with a standalone calendar
+
+1. On a disposable Board without Home Assistant, approve a CalDAV collection for manual imports only. Leave a second collection unselected. Create a weekly appointment, an all-day event and a free appointment. Use **Plan time** on a local task. Verify that only busy times and the all-day reminder appear. Check that the response excludes titles, notes, locations, collection names and identifiers.
+2. Change the appointment after the check. Saving must require a new check. Save, move and clear the block. The deadline, calendar events, import history and manual frequency must stay unchanged.
+3. Add a Home Assistant calendar that returns the same busy interval. Check both calendars and verify one busy entry. Make one source unavailable or use an unsupported repeat rule. Confirm the partial warning and check count. Stall a source for more than three seconds and verify that other results remain available. Remove access during a read and verify that the late result stays hidden.
+
+4. Return a valid event followed by an unclosed CalDAV response, then try a daily series with an invalid exclusion date. **Plan time** must show incomplete coverage for each case. With an unsupported repeat rule and a second collection that cannot be read, **Sync now** must report both problems.
+5. On a standalone upgrade, use **Plan time** with a legacy credential before the first sync. Check that the read leaves the credential and key directory unchanged. Save the same profile. Verify that the installation key now protects the password and the previous selection remains active.
+
+For a missing source, verify the current Board, destination and permissions. Review the encrypted profile after changing the installation key. For incomplete sync, check the selected collection paths and access, then retry the affected source. Never log passwords or household event details.
+
+### Verify calendar schedule changes
+
+1. Hold two Home Assistant calendar requests. Change a queued source to **Manual only** and keep another scheduled. Release both requests. Only the unchanged scheduled calendar should start automatically.
+2. Reconnect Home Assistant during calendar startup. Verify a single initial import. Check that a saved 30-second interval now runs once a minute and an explicit zero waits for **Sync now**.
+3. Change the selected CalDAV collection during an active request. The new schedule must start once that request finishes. Repeat with **Manual only** and check that no new request starts.
+4. Interrupt a settings read before the second Board. Verify that its existing import remains active. After a successful refresh, a removed profile or approval must stop the corresponding jobs.
+5. Add an unselected collection with a query string. The approved imports must remain healthy. Remove a selected collection and verify that sync reports the missing calendar.
+
+To check Calendar Settings recovery, build the web app and run `MEITHEAL_TEST_BROWSER=1 pnpm --filter @meitheal/tests test e2e/calendar-settings-recovery.spec.ts`. The browser fixtures interrupt a status read after a successful write. Confirm that **Check status again** reads the latest sources without sending a second write. Check that an approved destination still offers **Pause imports** when startup fails and that a custom frequency survives a refresh.
+
+Check eleven approved HA destinations on a disposable installation. The affected Board must show the capacity warning and ten registrations. Remove one of the first ten and save. Check that the warning clears and that the waiting source replaces it. Confirm that a legacy enable request cannot override an import-only source or resume a removed source.
+
+### Verify live calendar access
+
+1. Select an inbound Home Assistant calendar with a synthetic appointment. Approve one destination with task read access on the first of two Boards. Check the source in Calendar and Today as a member who can see every Area and Project. Verify that both requests carry the current Board ID through ingress.
+2. Switch Boards or restrict access to an Area. Confirm the source disappears from the configured list. A direct event request must return no event details and make no calendar service call. Repeat with an automation token, an export-only source and disabled sync.
+3. As an administrator, confirm that setup still lists available calendars. Verify that **Plan time** shows only busy intervals for approved sources. Remove approval while waiting for an event response and confirm that the page discards the response.
+4. Use synthetic data to check that the task prompt for Assist includes only busy times from the calendar. Force an Assist failure and check that the clipboard fallback omits the calendar context. Keep prompts and private event text out of diagnostic records.
+
+For a missing live feed, check the selected Board, source direction, destination permissions and duplicate approvals. Refresh after an access change. See [who can see live events](calendar-shell-guide.md#check-who-can-see-live-events).
+
+### Check a Home Assistant export
+
+Use a disposable Board and a synthetic calendar. Run `pnpm --filter @meitheal/tests test e2e/calendar-bridge-delivery.spec.ts e2e/ordinary-calendar-scope.spec.ts`. Check [the export settings](calendar-shell-guide.md#send-a-task-to-home-assistant) before a local Home Assistant test.
+
+1. Approve one writable and one read-only calendar. Disable task details. Save a dated test task with sample notes. Check that the preview excludes notes and only the writable calendar receives a single `calendar.create_event` request. An accepted create can return no event ID.
+2. Check `POST /api/integrations/calendar/push`. The response shows the new event count, prior deliveries, skipped calendars and uncertain attempts. A partial response can have HTTP 200. Check `status` and `ok`. A local receipt always has `linked: false`.
+3. Restart Meitheal and reopen the task. Check that **Some calendars may be missing this event** remains visible and the send button stays hidden. Confirm that the task detail response omits calendar names and IDs. Send a different task to the writable calendar alone with `entity_id`. Reopen it and confirm **Event created**.
+4. Change the title and dates. Complete and delete the task. Verify that the calendar retains the original event. Check that no update, delete or second create request occurs.
+5. Simulate an interrupted acknowledgement in the fixture. Restart and check the task again. A pending attempt or legacy local reference requires a calendar check. Review the original date and title in Home Assistant. Do not remove the receipt or use its ID as a provider UID.
+6. Use two writable calendars in the fixture. Restart after the first calendar accepts the event. Confirm the task still shows a partial export. Simulate a failure to save the final result after the second calendar accepts the event. Check that the warning persists and that confirming both receipts creates no additional events.
+7. Check **Manual only**, import-only, disabled manual exports and the `no-sync` label separately. Confirm no automatic sends in manual mode and no sends at all for import-only or excluded tasks. Confirm standalone CalDAV import still works with Home Assistant disconnected.
+
 ### Calendar Sync Loop & Ticket Details Check
 
 Use this after changing `calendar-bridge.ts`, `calendar-event-identity.ts`, `due-date-reminders.ts`, or `cleanup-corrupt-titles.ts`.
 
+Repeat the duplication check with `TZ=Europe/Dublin` and `TZ=America/Los_Angeles`. Use a deadline without an offset and an Event whose start differs from its deadline. Check both send orders. Each task should produce one event in the destination calendar.
+
 1. Run `pnpm --filter @meitheal/tests test e2e/calendar-duplication-loop.spec.ts e2e/calendar-sync-failures.spec.ts e2e/caldav-sync-failures.spec.ts e2e/due-date-reminder-shutdown.spec.ts`.
 2. Confirm an imported Google Calendar or WebDAV/CalDAV event does not spawn a duplicate due-date reminder event on the same calendar and that HTML-wrapped or reminder-shaped echoes are skipped on inbound sync.
 3. Confirm bidirectional calendars expose `calendar_write_ticket_details` (default on) to append a blank line, ticket key, and direct Meitheal link while preserving `Added from Meitheal` attribution when disabled.
-4. Confirm outbound calendar syncs and due-date calendar reminders record a `calendar_sync` confirmation entry in `task_activity_log`.
+4. Confirm outbound calendar syncs and due-date calendar reminders record a `calendar_sync` confirmation entry in `task_activity_log`. Check Activity and Timeline as a task reader. Neither response should include the calendar name or the internal receipt.
+5. Set the household time zone to Europe/Dublin and use a July deadline of 09:00 without an offset. Check that the reminder uses 08:00 UTC. Send the task first, then repeat with a new task and the reminder first. Each task must create one event per destination. Restart after a reminder and check Task Details. A confirmed reminder and an uncertain delivery must have different messages. Neither should offer a duplicate send. Disable manual export and move the deadline to a later time on the same date. Confirm one reminder for the new time without restarting the scheduler. Check the external prompt dialog and clipboard. Neither should include calendar availability. Test a skipped and a repeated hour with no offset. Neither should send a reminder.
+6. Select one outbound calendar and one import-only calendar. Send a task and reload it. Confirm one event and no partial warning. Select a second outbound calendar that refuses writes. A new task should show a partial warning.
+
+For CalDAV series, run `tests/unit/caldav-series.spec.ts`. Check a range change on the first extra period, a second extra period with its own end and a normal date. Repeat with an explicit replacement duration.
 
 ## Kanban Shell Verification
 
@@ -216,6 +395,8 @@ Use this after changing the Kanban shell or `kanban-controller.ts`.
 6. Run `tests/e2e/kanban-pagination.spec.ts` against a disposable server. Inspect the raw Tasks response and confirm it contains only the requested view. Check page navigation, full-board filtering, the retry state and relative card order.
 7. For render changes, compare the packaged server with the same 1,000- and 2,000-card fixture. Record uncompressed HTML bytes, warm request latency and rendered card count. Use an isolated Home Assistant fixture for native performance qualification.
 8. For a Household-only release, verify an unavailable Board URL returns 404 through the App panel. Use a disposable fixture to verify an explicit Board selector on bulk purge returns 400. Activate the updated service worker and check that cached Board-selected URLs are unavailable offline while ordinary Household cache entries still work.
+9. Run `e2e/kanban-lane-feedback.spec.ts` and `e2e/character-shortcuts.spec.ts` on separate disposable servers. On a touch device, swipe to scroll. Hold a card, drag it to another lane and add a second finger. Confirm that the preview disappears, the card returns to its original lane and the app sends no update. Drag again with one finger and verify one saved move.
+10. Focus a card in a grouped Board and hold C. Confirm the groups toggle once and Calendar stays closed. Press N, dismiss quick capture and confirm repeated key events do not open New Task.
 
 A task write that returns `TASK_VERSION_CONFLICT` should be checked by reloading the task before retrying. A `TASK_BLOCKED` response identifies the open dependencies preventing activation. Native clients can pass the observed epoch-millisecond `updated_at` to reject stale writes. Intake decisions also pass `expected_status: "backlog"` and require an exact version and status match in SQLite.
 
@@ -267,9 +448,15 @@ Help and **Settings → Navigation & Shortcuts → Keyboard shortcuts** render t
 
 Check that `K` still moves to the previous task after navigating to Today and after changing Timeline zoom. Use at least two dated tasks to verify the selection moves within the current view.
 
+Use a touch screen to tap the middle of a dated bar and then tap a milestone. Each opens one popup. Check **View Details**. Start a drag and touch the chart with a second finger. Confirm that the bar returns to its original position, the dates stay the same after reload and the next tap still works.
+
+In **Timeline**, group by Area at phone width. Check the named chart group with the task pane closed and open. With the pane open, use the arrows to reach a milestone, a dated task and **Unscheduled**. Collapse and reopen **Unscheduled** with Enter and Space. Confirm the count, expanded state and keyboard focus. Open a dated task with Enter, then press Escape to return focus to that task. Run `timeline-shell.spec.ts` and the 500-task case in `track-d-docked-inspector-and-gantt.spec.ts` against disposable data.
+
+Change a Timeline filter during a drag. Confirm that the cursor resets and that the dates stay unchanged, even if the filter hides all tasks.
+
 Open a Timeline bar popup and press `?` with **View Details** focused. Help covers the popup until Escape or **Close shortcuts** returns focus to **View Details**. Native dialogs, popovers and blocking prompts keep keyboard control while open, including when you press `K`.
 
-In the New Task form, press Down Arrow in **Due Date** to reach the calendar choices. Escape closes that calendar and returns focus to the field. Changing the due date updates the repeat presets for that weekday. If an event ends before it starts, submitting the form focuses the editable **Ends** field and leaves the task unsaved.
+In the New Task form, press Down Arrow in **Due Date** to reach the calendar choices. Repeat with the calendar button. In both cases Escape closes only the calendar, keeps the title and returns focus to the date field. Changing the due date updates the repeat presets for that weekday. If an event ends before it starts, submitting the form focuses the editable **Ends** field and leaves the task unsaved.
 
 With a Today AI handoff request pending, open Help and hold the pointer down on its text before the confirmation arrives. When the confirmation appears, release the pointer and use Tab and Escape in the confirmation. Escape returns focus to **Close shortcuts**, and a second Escape returns to **Ask AI**.
 
@@ -326,7 +513,7 @@ Leave `LOKI_URL` unset whenever an external Alloy collector scrapes container st
 3. If health is failing:
 
 - verify `MEITHEAL_DB_URL` and add-on write permissions.
-- for a manual migration check in the add-on shell, use `s6-setuidgid meitheal node scripts/migrate.mjs --check` from `/opt/meitheal/apps/web` with the configured database URL.
+- for a manual migration check in the add-on shell, use `MEITHEAL_MODE=ha s6-setuidgid meitheal node scripts/migrate.mjs --check` from `/opt/meitheal/apps/web` with the configured database URL.
 
 The check reports pending migrations without creating the database or migration ledger. SQLite can create WAL support files when it opens an existing database for a read-only check. If startup reports that the stored schema version requires a newer App, use an App that supports that version. Retain the older App and its matching cold backup as historical rollback material. Before any restore or start, follow the [current operator checkpoint procedure](home-assistant-backup-and-restore.md#recover-governed-access-from-a-current-operator-checkpoint); an incapable predecessor must stay stopped and an unknown snapshot remains locked. Startup checks the stored version before App schema changes, backup rotation or authentication writes. SQLite may still need to recover its own journal after an interrupted process.
 
@@ -334,7 +521,7 @@ Stop App writers before replacing or upgrading their database, including Apps sh
 
 The migration command and web startup share the Board and Personal Pillar migrations. One transaction reconciles task prerequisites and activity triggers, scopes Household lanes and drafts, and commits `app_settings.schema_version` together with the `0009_task_boards.mjs` ledger entry. Existing tasks, Areas, drafts, publication receipts, and ticket numbers are retained. New Household tickets advance from the highest valid number in retained tasks or task creation events. Deleting a task leaves the counter intact.
 
-Run `node scripts/migrate.mjs --check` after the upgrade. A valid result confirms the marker pair, task prerequisites, activity triggers and Household storage. The same transaction installs immutable Personal Pillar ownership and records `0010_personal_pillars.mjs`. Pre-`0016` databases retain compatibility for the four-alias `tasks_stall_transition` trigger during validation and replace that trigger and `vikunja_labels_title_idx` during `0016_ordinary_boards.mjs`, reaching schema `28` after `0018_task_experience.mjs`. The retained example uses the same access, task and planning model as every other Board. If SQLite reports a busy writer, let that writer finish before restarting. If the check reports mismatched markers or an unexpected table or index, retain the database and inspect it in a disposable copy. To prepare a rollback, stop the candidate and keep its closed database separately with the exact predecessor image and matching cold backup. Follow the [current operator checkpoint procedure](home-assistant-backup-and-restore.md#recover-governed-access-from-a-current-operator-checkpoint) before replacing data or starting an image. Historical image/data identity alone does not authorize recovery, and an incapable predecessor stays stopped.
+Run the migration check above with the original launch settings after the upgrade. A valid result confirms the marker pair, task prerequisites, activity triggers and Household storage. The same transaction installs immutable Personal Pillar ownership and records `0010_personal_pillars.mjs`. Pre-`0016` databases retain compatibility for the four-alias `tasks_stall_transition` trigger during validation and replace that trigger and `vikunja_labels_title_idx` during `0016_ordinary_boards.mjs`, reaching schema `30` after `0020_local_accounts.mjs`. The retained example uses the same access, task and planning model as every other Board. If SQLite reports a busy writer, let that writer finish before restarting. If the check reports mismatched markers or an unexpected table or index, retain the database and inspect it in a disposable copy. To prepare a rollback, stop the candidate and keep its closed database separately with the exact predecessor image and matching cold backup. Follow the [current operator checkpoint procedure](home-assistant-backup-and-restore.md#recover-governed-access-from-a-current-operator-checkpoint) before replacing data or starting an image. Historical image/data identity alone does not authorize recovery, and an incapable predecessor stays stopped.
 
 Schema 18 tokens created before assignee identities were stored retain their existing scopes on the Household Board after a verified upgrade. Assigned-only writes require an approved assignee identity.
 
@@ -395,7 +582,13 @@ Task activity and timeline reads return `Cache-Control: private, no-store`. They
 
 When a recurring task is completed, the next occurrence starts with every readable step unchecked. The completed task retains its checklist and completion marks. The new occurrence keeps existing unique step IDs and assigns IDs where older data lacks one.
 
-Recurrence uses the date written in the due field, including dates supplied in Home Assistant timestamps. Weekday, day and month changes use that calendar date across time zones and daylight-saving transitions. A rolling recurrence or a task without a due date starts from the UTC date of completion.
+Recurrence uses the date written in the due field, including dates supplied in Home Assistant timestamps. Weekday, day and month changes use that calendar date across time zones and daylight-saving transitions. A rolling repeat or a task without a scheduled date starts from the completion day in the household time zone. If the setting is missing or invalid, Meitheal uses Europe/Dublin.
+
+For a Routine created on 6 March with `FREQ=DAILY;INTERVAL=2`, verify that 7 March shows the same check-in and that 8 March starts a new one.
+
+To check a repeat limit, create a temporary Task in a Board and Area with `FREQ=DAILY;COUNT=2`. Complete it and check that exactly one new Task appears in the same Area for the following day. It must show `COUNT=1`. Complete that Task and check that no third Task appears. For an older series, [review the remaining count](routine-scheduling-and-recurrence.md) before completing the open Task.
+
+For a date exception, create a local task due on a future Wednesday with `FREQ=WEEKLY;COUNT=3`. In **Upcoming dates**, skip the following Wednesday. Reload and verify the saved date. Complete the first ticket and check that only the third Wednesday appears with `COUNT=1`. View the completed ticket and choose **Undo skip** before the skipped day passes. Check that the middle Wednesday now has a single task with no repeat. Run `e2e/task-repeat-skip.spec.ts` for concurrent changes, revoked access, clock changes and end dates.
 
 If Meitheal cannot save the next occurrence, it rolls back the completion and any checklist edits submitted with it. Reload the task and retry the completion. If the response includes a retry interval, wait for it before trying again.
 
@@ -435,10 +628,7 @@ The client-side `offline-store.ts` uses an `onupgradeneeded` handler to manage I
 - **V1**: `tasks` store + `pending_sync` store
 - **V2**: Adds `task_attachments` store (Phase 23) with `taskId` and `createdAt` indexes
 
-The upgrade runs automatically when the browser opens the database with a higher version number. To force a schema reset:
-
-1. Clear site data in browser DevTools → Application → Storage
-2. Or delete the `meitheal-offline` database from IndexedDB directly
+The current store separates work by installation, account and Board. Reopen the original Board and verify access. A missing task ID, a collection action or an unknown command must leave the saved edit in place and send no write. Check the Board for the last confirmed change before any manual recovery. Do not clear site data while work is pending.
 
 ## Task Activation Conflicts
 
@@ -454,10 +644,14 @@ The `schema-drift` CI job validates migration SQL against runtime schema expecta
 
 The `perf-budgets` job and local `pnpm --filter @meitheal/web perf:budget` command read [the same thresholds](../../apps/web/scripts/perf-budget-baseline.json). Run the web build first. The check starts its own production web process on an available loopback port assigned by the operating system. The check measures:
 
-- Up to 1,875,000 bytes for all generated Astro build assets and the service worker. Within that aggregate, common assets are capped at 1,825,000 bytes and the optional Setup, Quick Add and Dashboard customization assets at 50,000 bytes. The full public directory, including install screenshots and API specifications, is reported separately.
+Layout groups its static shell, filters and dialog dependencies to reduce repeated imports. Keep optional editors on demand. Check Quick Add, search, setup and ticket entry when changing these groups.
+
+- Up to 2,000,000 bytes for all generated Astro build assets and the service worker. Within that aggregate, common assets are capped at 1,950,000 bytes and the optional Setup, Quick Add and Dashboard customization assets at 50,000 bytes. The full public directory, including install screenshots and API specifications, is reported separately.
 - Up to 224 MiB (`229,376 KiB`) of web process RSS after five warmup writes. This is a single process measurement on the CI host.
 - Up to 250 ms at p95 across 100 consecutive requests to `POST /api/tasks` against a fresh local SQLite database. Each timed sample includes reading and validating the response body. The nearest-rank p95 is observation 95 of 100 after sorting. Read it alongside p50, p99, maximum and the number of requests over the threshold. A p95 pass permits up to five requests above the threshold. The job fails on an unexpected response or readback.
 - A report-only `kanbanWarm2000` result. The check inserts 2,000 undated tasks directly into the same SQLite database, then times five warmup and 25 measured `GET /tasks` page loads. It reports the seeded and total task counts, every sample, p50, p95 and maximum. No threshold applies, but an unexpected response still fails the job. If seeding fails, the result names the reason under `skipped` instead of reporting a smaller board. Compare it with the Green 2,000-card board timings; it does not replace them.
+
+The browser build groups static helpers that the layout and sidebar already load together. The four groups are `shell`, `work`, `dialogs` and `icons` in [the Astro configuration](../../apps/web/astro.config.mjs). After changing a group, compare the emitted JavaScript imports before and after the change. Verify that optional scripts still load on demand and that CSS preloads remain intact. Open Quick Add and the Dashboard editor through ingress and check that all their assets resolve under the ingress prefix.
 
 Use the [Home Assistant publishing checklist](ha-publishing-checklist.md) for image size and actual Green qualification. Use Green route timings, raw App cgroup memory, and host coexistence observations as separate release evidence. The CI smoke measures a local production build.
 
@@ -511,11 +705,11 @@ Use HTTPS Home Assistant ingress and a current administrator session. An unavail
 
 ### Inactivity Verification
 
-Use a disposable dataset. Confirm the shared policy starts Off and a specific Area can remain Off under an enabled default. Preview a change, verify the ready and upcoming counts, and confirm a stale preview cannot save after another administrator changes the policy. A stale or denied browser session should show a retry state with no preview rows.
+Use a disposable dataset. Confirm the Board default starts Off and a specific Area can remain Off under an enabled default. Preview a change, verify the ready and upcoming counts, and confirm a stale preview cannot save after another Board manager changes the policy. A stale or denied browser session should show a retry state with no preview rows.
 
-Open **Inactivity** from Kanban (under **Board actions** on narrow screens). Confirm the selected Area carries over, then change the Area and use **Back to Tasks** to return to the board with that selection.
+Open **Inactivity** from Kanban (under **Board actions** on narrow screens). Confirm the selected Area carries over, then change the Area and open **Deferred**. Use **Back to Tasks** to return to the same Board with that selection. Repeat with **All Areas** and check that the previous Area stays cleared.
 
-After enabling a policy, restart the App and allow one five-minute sweep. Verify up to 25 eligible cards move and protected or recently edited cards stay in place. Confirm each move has one system audit event and appears in **Deferred** with the inactivity label. Resume one card and confirm its status is preserved and its next inactivity deadline uses the new activity window. App-only SQLite backups retain the policy, including explicit Area inheritance and its revision.
+On a test Board without an approved **Inactivity rules** source, verify that saving a policy alone moves no tasks. In **Board settings → Integrations and automation**, approve **Inactivity rules** for the test destination. Restart the App and allow one five-minute sweep. Verify up to 25 eligible cards move and protected or recently edited cards stay in place. Confirm each move has one system audit event and appears in **Deferred** with the inactivity label. Resume one card and confirm its status is preserved and its next inactivity deadline uses the new activity window. App-only SQLite backups retain the policy, including explicit Area inheritance and its revision.
 
 Use HTTPS for Home Assistant ingress so the browser can send same-origin request metadata. If preview stays unavailable and the database integrity check reports a malformed inactivity policy, restore a verified App backup with a valid policy before re-enabling the rule.
 
@@ -701,6 +895,38 @@ Restart through the actual runtime startup path, including runtime table/trigger
 
 Review integrations in Board settings. A denied or retired destination pauses its job. Never retarget it to another Board as a repair. Changing a global provider profile requires management of every affected Board. Verify an old in-flight request cannot send or commit after the binding generation changes.
 
+On a disposable Board with a calendar destination, use a Board owner account without administrator rights. Try to replace the calendar with a built-in overdue action. Confirm that Meitheal refuses the change and keeps the original destination, service grant and revisions. Verify that the owner can still create a separate built-in action.
+
+Retire a disposable Board with a Calendar destination. Check that a different administrator without access cannot change the profile. As the owner, change the selected calendars, restore the Board and check that its destination stays disabled. Review the destination before you enable it again.
+
 Startup no longer deletes tasks by matching recursive ticket prefixes in their titles. Provider import normalization remains in the scoped command path. Review existing duplicates and repair them through ordinary authorized task commands.
 
 Native Home Assistant integration setup binds a credential to an explicit Board. Only unambiguous current server credential metadata can migrate an older entry. Private work stays out of global HA entities and logbook. Human calls use the official current-user Supervisor ingress path and retain the configured credential as a separate ceiling; an absent or invalid user proof cannot fall back to a broader credential. Verify this in the native Supervisor tier before acceptance.
+
+## Check checklist conversion
+
+On a disposable Board, give a parent two steps with the same text and different step IDs. Reverse their order in another session. Converting against the old order must leave both steps in place with no child. Load the latest checklist, select one step and confirm that exactly its ID disappears. Drop the reply and retry the unchanged request. Verify a single child under the same parent.
+
+The browser sends the parent ID, a request key and the original checklist with a zero-based position to the task creation route. Both writes use the same Board transaction. A conflict calls for a fresh read of the parent. Keep checklist contents and request keys out of logs. Run the checklist conversion, task experience and Board viewer browser cases after building the web app.
+
+### Comment controls after reconnect
+
+Open a disposable task as an editor. Insert an emoji into selected text. Confirm the comment stays in the field and the task reaction count stays the same. Reconnect with the same account. If comments cannot load, check the connection and use the retry control in Comments. Send becomes available after a successful refresh. Check for an existing post before resending an interrupted draft. Verify that a read-only account cannot post.
+
+### Task details and scheduling
+
+Open a ticket from a Board and from its direct link. Scroll to Comments. On a wide screen, the saved title should replace the timestamps without moving Close or Mark as Done. Scroll back and check the timestamps. At a width of 320 pixels, check that a key such as `MTH-12345` stays fully visible before and after scrolling. Check all six toolbar buttons with touch input. Switch tickets and verify that the previous title clears even if the next ticket is unavailable.
+
+Open a Shopping List on a phone. Scroll to Comments and check that Close stays on screen. Under Scheduling, expand **Event details** to add a start, end or location. The section opens automatically on an event or a task with saved event information. Expanding it does not push an event to a calendar. Due and Plan time retain their usual eligibility rules.
+
+In a blank Description, select the writing area to show formatting controls. Use the Visual, Markdown and Preview tabs to change modes. If Preview is empty, choose Visual or Markdown to start typing.
+
+### Check repeat dates and recovery
+
+On a disposable Board, give an Event a start and a different deadline. Check that the weekly preset follows the start. In a 320-pixel view choose **Custom**, then **After** and two occurrences. Verify that every control fits and that **Done** remains reachable in landscape. Save and resume a last-Monday draft with **Completion date** selected. Check the choice again after publication. Reject an edit in the test fixture and confirm that the previous rule returns. A Routine and an imported series should each identify where to change the schedule.
+
+### Calendar link recovery
+
+Use a disposable appointment on an approved writable calendar. In [Task Details](calendar-shell-guide.md#link-a-saved-appointment), confirm one creation, a title change and a date change. Refresh the provider and verify that the same appointment changed. Restart the App and reopen the review. Compare a competing edit before applying it. Confirm that disconnect leaves the provider event and that remote deletion leaves the task. A missing event in a partial read must leave imported work intact.
+
+If an operation is unconfirmed, check access, the original calendar, its attribution and the approved destination. Do not clear the local claim to retry. Check provider support for event IDs and individual actions in Home Assistant. For CalDAV, check collection privileges and strong entity tags. The App refuses edits when the resource is ambiguous or has become an invitation or a different series. Resolve those changes in the original calendar. Never copy credentials, calendar contents or ingress URLs into a support report.

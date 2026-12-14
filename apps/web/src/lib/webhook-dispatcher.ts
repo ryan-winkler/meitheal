@@ -1,5 +1,5 @@
 import {
-  TaskRepository, getPersistenceClient, projectPublicTaskFields, readWorkDestinations,
+  TaskRepository, getPersistenceClient, projectTaskEventFields, readWorkDestinations,
   resolveIntegrationScope, validateIntegrationScope, validateBoardScope, validateTaskOperation,
   readTaskDeletionReceipt, readTaskAssignmentReceipt, validateBoardPlacement,
   type BoardScope, type WorkOperation, type TaskDeletionReceipt, type TaskAssignmentReceipt,
@@ -177,7 +177,7 @@ export async function dispatchTaskEvent(eventType: string, input: Record<string,
         ? await readTaskDeletionReceipt(getPersistenceClient(), scope, eventId, input.id) : null
       : undefined
     if (eventType === "task.deleted" && !deletion) return
-    const payload: Record<string, unknown> = { ...projectPublicTaskFields(deletion?.task ?? assignment?.task ?? input), board_id: scope.boardId }
+    const payload: Record<string, unknown> = { ...projectTaskEventFields(deletion?.task ?? assignment?.task ?? input), board_id: scope.boardId }
     if (eventType === "task.commented") {
       for (const key of ["comment_id", "author", "content"] as const) {
         if (typeof input[key] === "string" || key === "comment_id" && typeof input[key] === "number") payload[key] = input[key]

@@ -185,7 +185,7 @@ test("Household Kanban keeps distinct assignees through roster recovery and quic
     await expect(group(unassignedTask).locator(cardSelector(localTask))).toBeVisible()
 
     await page.route(matchesVerification, route => route.request().method() === "HEAD"
-      ? route.fulfill({ status: 403 })
+      ? route.fulfill({ status: 404, contentType: "application/problem+json" })
       : route.continue())
     const revokedReads: string[] = []
     page.on("request", req => {

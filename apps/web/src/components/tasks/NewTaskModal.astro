@@ -32,7 +32,7 @@ try {
     <header class="nt-header">
       <div>
         <h2 id="new-task-title">{newOrganizationLabel(organization("task"), locale)}</h2>
-        <p id="nt-capture-board" class="nt-hint"></p>
+        <p id="nt-capture-board" class="nt-hint" data-label={t("sidebar.board", locale)}></p>
         <p id="nt-capture-feedback" class="nt-hint" role="status" tabindex="-1"></p>
         <p id="nt-capture-validation" class="nt-error" role="alert" tabindex="-1" hidden></p>
       </div>
@@ -54,7 +54,7 @@ try {
         </div>
       </div>
       <fieldset class="nt-group">
-        <legend>{t("task_modal.type_label", locale)}</legend>
+        <legend class="sr-only">{t("task_modal.type_label", locale)}</legend>
         <div class="nt-kind-grid" id="nt-kind-tabs">
           <button type="button" class="nt-kind-pill active inline-flex items-center justify-center gap-1.5" data-kind="standard_action" aria-pressed="true"><Icon name="checkbox" size={15} /><span>{organization("task", false, t("task_modal.kind_task", locale))}</span></button>
           <button type="button" class="nt-kind-pill inline-flex items-center justify-center gap-1.5" data-kind="shopping_item" aria-pressed="false"><Icon name="shopping-cart" size={15} /><span>{t("task_modal.kind_shopping_list", locale)}</span></button>
@@ -110,7 +110,7 @@ try {
                 type="text"
                 id="nt-shopping-item-input"
                 class="form-input"
-                placeholder="Add item (e.g., Whole milk, Sourdough bread)…"
+                placeholder={t("task_modal.shopping_input", locale)}
                 autocomplete="off"
               />
               <button type="button" id="nt-add-shopping-item" class="btn btn-secondary inline-flex items-center gap-1.5">
@@ -168,8 +168,14 @@ try {
           </div>
         </fieldset>
       </div>
-      <div class="nt-field">
-        <label for="new-task-desc-input">{t("tasks.description", locale)}</label>
+      <div class="nt-field nt-description">
+        <div class="nt-description-label">
+          <label for="new-task-desc-input">{t("tasks.description", locale)}</label>
+          <button type="button" class="btn btn-ghost btn-sm" id="nt-format" aria-expanded="false" aria-controls="nt-format-tools">
+            {t("task_modal.formatting", locale)}
+            <Icon name="chevron-down" size={14} sprite={true} />
+          </button>
+        </div>
         <textarea class="form-input" id="new-task-desc-input" name="description" rows="2" maxlength="10000"
           placeholder={t("task_modal.description_placeholder", locale)}></textarea>
       </div>
@@ -290,6 +296,14 @@ try {
                 <option value="FREQ=MONTHLY">Monthly</option>
                 <option value="FREQ=YEARLY">Annually</option>
               </select>
+              <div id="nt-repeat-from" hidden>
+                <label for="nt-recurrence-anchor">{t("task_detail.repeat_from", locale)}</label>
+                <select id="nt-recurrence-anchor" class="form-select" aria-describedby="nt-repeat-hint">
+                  <option value="due_date">{t("task_detail.repeat_scheduled", locale)}</option>
+                  <option value="completion_date">{t("task_detail.repeat_completed", locale)}</option>
+                </select>
+                <small id="nt-repeat-hint" class="text-xs text-text-secondary">{t("task_detail.repeat_fallback", locale)}</small>
+              </div>
             </div>
           </div>
         </fieldset>
@@ -305,12 +319,13 @@ try {
                 <label for="new-task-progress">Progress (%)</label>
                 <input id="new-task-progress" name="progress" type="number" min="0" max="100" step="5" value="0" class="form-input" />
               </div>
-              <div class="nt-field nt-field--full" id="nt-push-calendar-field" data-layout-item="calendar-push">
+              <div class="nt-field nt-field--full" id="nt-push-calendar-field" data-layout-item="calendar-push" hidden>
                 <label class="inline-flex items-center gap-2 text-xs font-medium text-text-secondary cursor-pointer select-none">
                   <input id="new-task-push-calendar" type="checkbox" class="form-check-input h-4 w-4 accent-accent rounded" />
                   <Icon name="calendar-event" size={14} sprite={true} />
-                  <span>Push to calendar after creating</span>
+                  <span>{t("calendar_export.after", locale)}</span>
                 </label>
+                <small class="form-hint" data-details={t("calendar_export.details", locale)} data-minimal={t("calendar_export.minimal", locale)}></small>
               </div>
             </div>
             <div class="nt-options-content" data-layout-order="metadata">
@@ -365,6 +380,7 @@ try {
             data-open-label={t("task_draft.open_task", locale)}
             data-checking={t("task_modal.checking_save", locale)}
             data-confirmed={t("task_modal.toast_created", locale)}
+            data-recovered={t("task_modal.save_recovered", locale)}
             data-unconfirmed={t("task_modal.save_unconfirmed", locale)}>{t("task_modal.check_save", locale)}</button>
           <a id="nt-check-tasks" class="btn btn-ghost" target="_blank" rel="noopener noreferrer">{t("task_modal.check_tasks", locale)}</a>
         </div>
@@ -398,7 +414,9 @@ try {
           type="button"
           id="nt-copy-prefill-link"
           class="btn btn-ghost nt-footer-util-btn text-xs inline-flex items-center gap-1.5"
+          aria-label={t("task_modal.copy_prefill_link", locale)}
           title={t("task_modal.copy_prefill_link", locale)}
+          data-copied-label={t("task_modal.link_copied", locale)}
         >
           <Icon name="link" size={14} sprite={true} />
           <span class="nt-footer-util-label">{t("task_modal.copy_prefill_link", locale)}</span>
@@ -407,6 +425,8 @@ try {
           type="button"
           id="nt-draft-toggle"
           class="btn btn-ghost nt-footer-util-btn text-xs inline-flex items-center gap-1.5"
+          aria-label={t("task_draft.draft", locale)}
+          title={t("task_draft.draft", locale)}
           aria-controls="nt-draft-panel"
           aria-expanded="false"
           hidden
@@ -441,8 +461,8 @@ try {
             aria-haspopup="menu"
             aria-expanded="false"
             aria-controls="nt-split-menu"
-            aria-label="More create options"
-            title="More create options"
+            aria-label={t("task_modal.create_options", locale)}
+            title={t("task_modal.create_options", locale)}
           >
             <Icon name="chevron-down" size={15} sprite={true} />
           </button>
@@ -460,10 +480,10 @@ try {
             >
               <Icon name="plus" size={15} sprite={true} />
               <span class="nt-split-item-label">{t("task_modal.create_another", locale)}</span>
-              <kbd class="nt-split-kbd">⇧↵</kbd>
+              <kbd class="nt-split-kbd" aria-hidden="true">Ctrl/⌘ + ⇧ + ↵</kbd>
             </button>
             <div class="nt-split-divider" role="separator"></div>
-            <div class="nt-split-header">After creating</div>
+            <div class="nt-split-header">{t("task_modal.after_creating", locale)}</div>
             <button
               type="button"
               class="nt-split-item"
@@ -472,7 +492,7 @@ try {
               data-after-create="board"
             >
               <Icon name="layout-kanban" size={15} sprite={true} />
-              <span class="nt-split-item-label">Back to board</span>
+              <span class="nt-split-item-label">{t("task_modal.back_to_board", locale)}</span>
               <span class="nt-split-check" aria-hidden="true"><Icon name="check" size={14} sprite={true} /></span>
             </button>
             <button
@@ -483,7 +503,7 @@ try {
               data-after-create="open"
             >
               <Icon name="external-link" size={15} sprite={true} />
-              <span class="nt-split-item-label">Open created task</span>
+              <span class="nt-split-item-label">{t("task_modal.open_created", locale)}</span>
               <span class="nt-split-check" aria-hidden="true"><Icon name="check" size={14} sprite={true} /></span>
             </button>
           </div>
@@ -503,21 +523,24 @@ try {
   import { createClientLogger } from "@lib/client-logger";
   import { pageLifecycle } from "@lib/page-lifecycle";
   import { createFocusTrap } from "@lib/focus-trap"
+  import { confirmDialog } from "@lib/confirm-dialog"
   import { privateIngressScope } from "@lib/network-only-worker"
   import { taskDraftText } from "@lib/task-draft-copy"
   import type { connectTaskDrafts } from "@lib/task-draft-controller"
   import { getLegacyTaskId, openTaskDetailHandoff } from "@lib/task-detail-handoff"
+  import { shareWorkLink } from "@lib/work-link"
   import { buildIngressPagePath } from "@lib/page-shell-links"
   import { browserUuid } from "@lib/browser-uuid"
   import type { TaskDraftSnapshot, TaskDraftPublication } from "@lib/task-draft-state"
   import { defaultChildTaskType, formatTicketDisplay, normalizeEditableTaskType, syncTaskTypeSelect } from "@lib/task-editor-fields"
-  import { popTaskEditorDraft, pushTaskEditorDraft, type OpenNewTaskOptions, type TaskParentContext } from "@lib/task-editor-draft-stack"
+  import type { TaskEditorStackEntry, OpenNewTaskOptions, TaskParentContext } from "@lib/task-editor-draft-stack"
   import { enhanceDescriptionEditor } from "@lib/task-description-editor"
   import { initTaskDetailLayoutEditor, initTicketSectionOrder } from "@lib/task-detail-layout-controller"
   import { buildTaskPrefillUrl, parseTaskUrlPrefill, stripTaskUrlPrefillParams } from "@lib/task-url-prefill"
   import { copyToClipboard } from "@lib/clipboard"
   import { loadPillarPrinciplesOptions } from "@lib/task-taxonomy-client"
   import { shouldShowManualCalendarPush } from "@lib/calendar-push-policy"
+  import { effectiveTaskScheduledDate } from "@meitheal/domain-tasks"
   import { CUSTOM_RECURRENCE_SENTINEL, enhanceRecurrenceSelect } from "@lib/recurrence-picker"
   import { readWorkspacePreferences, saveWorkspacePreferences } from "@lib/workspace-preferences"
   type SortableInstance = { destroy(): void }
@@ -540,14 +563,6 @@ try {
   } from "@lib/shopping-items"
 
   const log = createClientLogger("tasks", "new-task-modal");
-
-  // Handle smart task extraction mapping
-  const nextWeekday = (day: number) => {
-    const d = new Date();
-    const diff = (day - d.getDay() + 7) % 7 || 7;
-    d.setDate(d.getDate() + diff);
-    return d;
-  };
 
   pageLifecycle.onPageLoad((signal) => {
     const overlay = document.getElementById("new-task-overlay");
@@ -572,7 +587,13 @@ try {
     const eventDiv = document.getElementById("nt-contextual-event");
     const titleInput = document.getElementById("new-task-title-input") as HTMLTextAreaElement | null;
     const descInput = document.getElementById("new-task-desc-input") as HTMLTextAreaElement | null;
-    const descEditor = enhanceDescriptionEditor(descInput, { signal });
+    const descEditor = enhanceDescriptionEditor(descInput, { signal })
+    const formatting = overlay.querySelector<HTMLButtonElement>("#nt-format")
+    const tools = overlay.querySelector<HTMLElement>(".nt-description .md-editor-toolbar")
+    if (tools) tools.id = "nt-format-tools"
+    formatting?.addEventListener("click", () => {
+      formatting.setAttribute("aria-expanded", String(formatting.getAttribute("aria-expanded") !== "true"))
+    }, { signal })
     const submitBtn = document.getElementById("submit-new-task-btn") as HTMLButtonElement | null;
     const anotherBtn = overlay.querySelector<HTMLButtonElement>("#submit-new-task-another")
     const captureFeedback = overlay.querySelector<HTMLElement>("#nt-capture-feedback")
@@ -595,25 +616,42 @@ try {
     const pushCalendarInput = document.getElementById("new-task-push-calendar") as HTMLInputElement | null
     const pushCalendarField = document.getElementById("nt-push-calendar-field") as HTMLElement | null
     const syncNewTaskPushVisibility = () => {
-      const visible = shouldShowManualCalendarPush(window.mSettings)
+      const mode = window.mSettings?.calendar_new_export
+      const value = (name: string) => document.querySelector<HTMLInputElement>("#" + name)?.value
+      const scheduled = value("nt-contextual-due") || (value("new-task-kind") === "calendar_event" && value("nt-event-start"))
+      const visible = !!mode && !!scheduled && !value("new-task-label-picker-value")?.includes('"no-sync"') && shouldShowManualCalendarPush(window.mSettings)
+      const hint = pushCalendarField?.querySelector("small")
+      if (hint) hint.textContent = hint.dataset[String(mode)] ?? ""
       if (pushCalendarField) pushCalendarField.hidden = !visible
       if (!visible && pushCalendarInput) pushCalendarInput.checked = false
     }
     syncNewTaskPushVisibility()
+    form?.addEventListener("change", syncNewTaskPushVisibility, { signal })
+    document.getElementById("nt-options")?.addEventListener("toggle", syncNewTaskPushVisibility, { signal })
     window.addEventListener("meitheal:calendar-push-policy-changed", syncNewTaskPushVisibility, { signal })
 
     const recurrenceSelect = overlay.querySelector<HTMLSelectElement>("#new-task-recurrence")
+    const repeatAnchor = overlay.querySelector<HTMLSelectElement>("#nt-recurrence-anchor")!
+    const syncRepeatAnchor = () => {
+      repeatAnchor.parentElement!.hidden = !recurrenceSelect?.value
+    }
+    const eventDates = new Map<string, { raw: string; display: string }>()
     const recurrencePicker = enhanceRecurrenceSelect(recurrenceSelect, {
       allowNone: true,
       noneLabel: "Does not repeat",
-      getAnchorDate: () =>
-        (document.getElementById("nt-contextual-due") as HTMLInputElement | null)?.value ||
-        (document.getElementById("nt-event-start") as HTMLInputElement | null)?.value ||
-        new Date(),
+      getAnchorDate: () => effectiveTaskScheduledDate({
+        task_kind: overlay.querySelector<HTMLInputElement>("#new-task-kind")?.value ?? null,
+        due_date: overlay.querySelector<HTMLInputElement>("#nt-contextual-due")?.value ?? null,
+        start_date: eventDateValue("nt-event-start"),
+        end_date: eventDateValue("nt-event-end"),
+      }),
       signal,
     })
+    recurrenceSelect?.addEventListener("change", syncRepeatAnchor, { signal })
     document.getElementById("nt-contextual-due")?.addEventListener("change", () => recurrencePicker.refreshPresets(), { signal })
-    document.getElementById("nt-event-start")?.addEventListener("change", () => recurrencePicker.refreshPresets(), { signal })
+    for (const id of ["nt-event-start", "nt-event-end"]) {
+      document.getElementById(id)?.addEventListener("change", recurrencePicker.refreshPresets, { signal })
+    }
     const colorEnabledInput = document.getElementById("new-task-color-enabled") as HTMLInputElement | null
     const colorInput = document.getElementById("new-task-color") as HTMLInputElement | null
     const boardCustomList = document.getElementById("nt-board-custom-fields-list") as HTMLElement | null
@@ -630,6 +668,8 @@ try {
     let lanesLoaded = false
     let goalsLoaded = false
     let submitting = false
+    // A suspended editor belongs only to this page and its current Board authority.
+    const suspended: TaskEditorStackEntry[] = []
     let captureSession = 0
     let preserveAssignee = false
     let isHydrating = false
@@ -644,7 +684,8 @@ try {
     let unconfirmedAttempt: string | undefined
     let captureContext: TaskApiContext | null = null
     let pendingContext: TaskApiContext | null = null
-    let boardWithheld = false
+    let boardWithheld = Boolean(document.body.dataset.workPaused)
+    let boardRevoked = false
     let revealCapture = false
     let recoveredTaskId: string | undefined
     let repeatAfterReceipt = false
@@ -689,6 +730,18 @@ try {
       if (pill?.dataset.status && !pill.hasAttribute("disabled")) { selectStatus(pill.dataset.status); markEdited() }
     }, { signal })
 
+    pillsContainer?.addEventListener("keydown", event => {
+      const keys = ["ArrowLeft", "ArrowUp", "ArrowRight", "ArrowDown"]
+      if (!keys.includes(event.key)) return
+      const items = [...pillsContainer.querySelectorAll<HTMLButtonElement>("button:enabled[data-status]")]
+      const index = items.indexOf(document.activeElement as HTMLButtonElement)
+      if (index < 0) return
+      event.preventDefault()
+      const next = items[(index + (keys.indexOf(event.key) < 2 ? -1 : 1) + items.length) % items.length]
+      next?.focus()
+      next?.click()
+    }, { signal })
+
     function selectStatus(status: string) {
       if (!statusInput) return
       statusInput.value = status
@@ -705,9 +758,14 @@ try {
       }
       pillsContainer?.querySelectorAll<HTMLElement>("[data-status]").forEach(pill => {
         const selected = pill.dataset.status === status
+        pill.tabIndex = selected ? 0 : -1
         pill.classList.toggle("active", selected)
         pill.setAttribute("aria-checked", String(selected))
       })
+      if (!pillsContainer?.querySelector("button.active:enabled")) {
+        const first = pillsContainer?.querySelector<HTMLButtonElement>("button:enabled")
+        if (first) first.tabIndex = 0
+      }
     }
 
     // Task Kind Tab Switching
@@ -761,11 +819,15 @@ try {
     const splitMenu = overlay.querySelector<HTMLElement>("#nt-split-menu")
     const splitAfterRadios = overlay.querySelectorAll<HTMLButtonElement>("[data-after-create]")
 
-    function setSplitMenuOpen(open: boolean) {
+    const anotherLabel = anotherBtn?.querySelector<HTMLElement>(".nt-split-item-label")
+    const splitItems = () => [...(splitMenu?.querySelectorAll<HTMLButtonElement>("button:enabled") ?? [])]
+
+    function setSplitMenuOpen(open: boolean, last = false) {
       if (!splitMenu || !splitToggle) return
       splitMenu.hidden = !open
       splitToggle.setAttribute("aria-expanded", String(open))
       splitBtnWrap?.classList.toggle("is-open", open)
+      if (open) splitItems().at(last ? -1 : 0)?.focus()
     }
 
     function syncAfterCreateControl(pref = readWorkspacePreferences().afterTaskCreate ?? "board") {
@@ -786,12 +848,45 @@ try {
       event.stopPropagation()
       setSplitMenuOpen(Boolean(splitMenu?.hidden))
     }, { signal })
+    splitToggle?.addEventListener("keydown", event => {
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return
+      event.preventDefault()
+      setSplitMenuOpen(true, event.key === "ArrowUp")
+    }, { signal })
+    splitMenu?.addEventListener("keydown", event => {
+      const items = splitItems()
+      const current = items.indexOf(document.activeElement as HTMLButtonElement)
+      if (current < 0) return
+      let next: number
+      switch (event.key) {
+        case "Home":
+          next = 0
+          break
+        case "End":
+          next = items.length - 1
+          break
+        case "ArrowUp":
+          next = (current + items.length - 1) % items.length
+          break
+        case "ArrowDown":
+          next = (current + 1) % items.length
+          break
+        case "Tab":
+          setSplitMenuOpen(false)
+          splitToggle?.focus()
+          return
+        default: return
+      }
+      event.preventDefault()
+      items[next]?.focus()
+    }, { signal })
     splitAfterRadios.forEach((btn) => {
       btn.addEventListener("click", () => {
         const next = btn.dataset.afterCreate === "open" ? "open" : "board"
         void saveWorkspacePreferences({ afterTaskCreate: next })
         syncAfterCreateControl(next)
         setSplitMenuOpen(false)
+        splitToggle?.focus()
       }, { signal })
     })
     document.addEventListener("click", (event) => {
@@ -801,10 +896,16 @@ try {
       setSplitMenuOpen(false)
     }, { signal })
     overlay.addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && splitMenu && !splitMenu.hidden) {
+      if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return
+      if (splitMenu && !splitMenu.hidden) {
         event.stopPropagation()
         setSplitMenuOpen(false)
         splitToggle?.focus()
+      } else if (overlay.querySelector(".nt-due-date-panel")) {
+        event.preventDefault()
+        event.stopPropagation()
+        duePicker?.closePanel()
+        syncDueControls(true)
       }
     }, { signal })
     window.addEventListener("meitheal:workspace-preferences-change", () => syncAfterCreateControl(), { signal })
@@ -819,6 +920,7 @@ try {
 
     function selectKind(kind: string) {
       if (kindInput) kindInput.value = kind
+      recurrencePicker.refreshPresets()
       kindTabs.forEach(tab => {
         const selected = (tab as HTMLElement).dataset.kind === kind
         tab.classList.toggle("active", selected)
@@ -1317,10 +1419,10 @@ try {
         cfAddBtn?.setAttribute("aria-expanded", "false")
       }, { signal });
     });
-    let calendarCaptureTask: string | undefined
-    function queueCreatedTask(taskId: string) {
+    let taskToOpen: string | undefined
+    function openCreatedTask(taskId: string) {
       if (document.querySelector("#calendar-shell[data-calendar-ready='true']")) {
-        calendarCaptureTask = taskId
+        openTaskDetailHandoff(taskId)
         return
       }
       const nextLocation = new URL(window.location.href)
@@ -1332,6 +1434,7 @@ try {
 
     function closeNewTaskModal() {
       if (submitting || !overlay?.classList.contains("active") || overlay.classList.contains("closing")) return
+      setSplitMenuOpen(false)
       captureOptionsRequest?.abort()
       const closingSession = ++captureSession
       drafts?.close()
@@ -1345,31 +1448,31 @@ try {
         focusTrap.deactivate()
         if (!unconfirmedAttempt || recoveredTaskId) clearCapture()
         captureContinues = Boolean(unconfirmedAttempt)
-        if (calendarCaptureTask) {
-          const taskId = calendarCaptureTask
-          calendarCaptureTask = undefined
-          openTaskDetailHandoff(taskId)
+        if (unconfirmedAttempt) {
+          resumeOriginTaskId = undefined
+          return
         }
-        if (captureNeedsRefresh && !unconfirmedAttempt) {
+        // Keep the page and its URL intact until the last editor closes.
+        const stacked = suspended.pop()
+        if (stacked) {
+          window.openNewTaskModal?.()
+          if (!overlay.classList.contains("active")) return
+          contextDue = stacked.contextDue
+          contextKind = stacked.contextKind
+          contextParent = stacked.parentContext
+          contextPlacement = stacked.snapshot.placement
+          applyParentContext(contextParent)
+          restoreCapture(stacked.snapshot)
+          resumeOriginTaskId = stacked.resumeOriginTaskId
+          titleInput?.focus()
+          return
+        }
+        if (taskToOpen) openCreatedTask(taskToOpen)
+        else if (resumeOriginTaskId) window.openTaskDetail?.(resumeOriginTaskId)
+        taskToOpen = resumeOriginTaskId = undefined
+        if (captureNeedsRefresh) {
           captureNeedsRefresh = false
           document.dispatchEvent(new CustomEvent("meitheal:tasks-changed", { detail: { action: "created" } }))
-        }
-        if (!calendarCaptureTask && !unconfirmedAttempt) {
-          const stacked = popTaskEditorDraft()
-          if (stacked?.snapshot) {
-            overlay.classList.add("active")
-            if (stacked.parentContext) applyParentContext(stacked.parentContext)
-            restoreCapture(stacked.snapshot)
-            resumeOriginTaskId = stacked.resumeOriginTaskId
-            focusTrap.activate()
-            showToast("Previous draft restored")
-          } else if (resumeOriginTaskId) {
-            const originId = resumeOriginTaskId
-            resumeOriginTaskId = undefined
-            window.openTaskDetail?.(originId)
-          }
-        } else {
-          resumeOriginTaskId = undefined
         }
       }
       if (reducedMotion) { finishClose(); return; }
@@ -1391,7 +1494,7 @@ try {
     }, { signal });
 
     document.addEventListener("keydown", (e) => {
-      if (overlay?.classList.contains("active") && !e.defaultPrevented && !e.isComposing) {
+      if (!boardWithheld && overlay?.classList.contains("active") && !e.defaultPrevented && !e.isComposing) {
         if (e.key === "Tab" && submitting) {
           e.preventDefault()
           captureFeedback?.focus()
@@ -1408,7 +1511,7 @@ try {
     }, { signal });
 
     document.addEventListener("meitheal:before-task-refresh", event => {
-      if (captureContinues || submitting) {
+      if (overlay.classList.contains("active") || unconfirmedAttempt) {
         event.preventDefault()
         captureNeedsRefresh = true
       }
@@ -1423,7 +1526,7 @@ try {
       refreshOnRestore = captureNeedsRefresh || submitting
       captureOptionsRequest?.abort()
       captureSession++
-      calendarCaptureTask = undefined
+      taskToOpen = undefined
       submitting = captureContinues = captureNeedsRefresh = draftLoading = false
       drafts?.close()
       overlay.classList.remove("active", "closing")
@@ -1445,6 +1548,19 @@ try {
       captureOptionsRequest?.abort()
       focusTrap.deactivate(false)
     }, { signal })
+    document.addEventListener("meitheal:board-revoked", () => {
+      boardRevoked = boardWithheld = true
+      captureSession++
+      captureOptionsRequest?.abort()
+      drafts?.close()
+      taskToOpen = undefined
+      suspended.length = 0
+      clearCapture()
+      focusTrap.deactivate(false)
+      overlay.remove()
+      overlay.replaceChildren()
+      document.body.style.overflow = ""
+    }, { signal })
     document.addEventListener("meitheal:board-session-updated", () => {
       const current = currentTaskApiContext()
       for (const frozen of [captureContext, pendingContext]) {
@@ -1452,7 +1568,12 @@ try {
       }
     }, { signal })
     document.addEventListener("meitheal:board-verified", () => {
+      if (boardRevoked) return
       boardWithheld = false
+      // Verification cancels in-flight reads. A later receipt check needs a live signal.
+      if (captureOptionsRequest?.signal.aborted && overlay.classList.contains("active")) {
+        captureOptionsRequest = new AbortController()
+      }
       overlay.hidden = false
       overlay.inert = false
       if (revealCapture && overlay.classList.contains("active")) focusTrap.activate()
@@ -1461,10 +1582,12 @@ try {
 
     // Expose global open method
     window.openNewTaskModal = (kind, options) => {
-      if (signal.aborted || boardWithheld) return
+      if (signal.aborted || boardWithheld || document.querySelector('meta[name="meitheal-task-create"][content="false"]')) return
       if (overlay.classList.contains("active")) {
-        if (!options) return
-        pushTaskEditorDraft({
+        if (!options || submitting || unconfirmedAttempt || drafts?.isBound() || suspended.length >= 5) return
+        captureOptionsRequest?.abort()
+        suspended.push({
+          contextKind, contextDue,
           snapshot: captureSnapshot(),
           ...(activeParentContext ? { parentContext: activeParentContext } : {}),
           ...(resumeOriginTaskId ? { resumeOriginTaskId } : {}),
@@ -1487,7 +1610,7 @@ try {
       } else captureContext = pendingContext
       if (!captureContext) return
       const captureBoardLabel = document.getElementById("nt-capture-board")
-      if (captureBoardLabel) captureBoardLabel.textContent = `Board: ${captureContext.boardName ?? "Selected Board"}`
+      if (captureBoardLabel) captureBoardLabel.textContent = `${captureBoardLabel.dataset.label}: ${captureContext.boardName ?? "Selected Board"}`
       contextPlacement = unconfirmedAttempt
         ? capturePlacement
         : options?.areaId !== undefined || options?.projectId !== undefined
@@ -1499,9 +1622,11 @@ try {
       contextKind = kind && [...kindTabs].some(tab => (tab as HTMLElement).dataset.kind === kind) ? kind : ""
       if (captureFeedback) captureFeedback.textContent = ""
       delete window.__prefillTaskDate
-      if (!unconfirmedAttempt) restoreCaptureContext()
-      defaultAssignee = ""
-      preserveAssignee = false
+      if (!unconfirmedAttempt) {
+        defaultAssignee = ""
+        preserveAssignee = false
+        restoreCaptureContext()
+      }
       captureSession++
       overlay.classList.add("active")
 
@@ -1532,8 +1657,8 @@ try {
         const users = data.users || []
         const selected = select.value
         const unassigned = select.options[0] ?? new Option("Unassigned", "")
-        select.replaceChildren(unassigned, ...users.map((user: { id: string; name: string; source: string; kind?: string }) =>
-          new Option(user.name + (user.kind === "agent" ? " (AI agent)" : user.source === "home_assistant" ? " (HA)" : ""), user.id)))
+        select.replaceChildren(unassigned, ...users.map((user: { id: string; name: string; display_name?: string; source: string; kind?: string }) =>
+          new Option((user.display_name || user.name) + (user.kind === "agent" ? " (AI agent)" : user.source === "home_assistant" ? " (HA)" : ""), user.id)))
         // Only the assignee field can hide; goals stay independently available.
         if (select.parentElement) select.parentElement.style.display = users.length || selected ? "" : "none"
         hint?.classList.toggle("hidden", users.length < 2)
@@ -1542,8 +1667,6 @@ try {
         if (preserveAssignee || submitting) selectSavedOption(select, selected, taskDraftText("assignee_missing"))
         else select.value = fallback
 
-        // Used only by the existing @mention parser.
-        ;(window as any).__meitheal_users = users
       } catch {
         // Standalone/offline — keep the current options.
       }
@@ -1617,6 +1740,7 @@ try {
     }
 
     function syncDueControls(focus = false) {
+      syncNewTaskPushVisibility()
       const textInput = dueMount?.querySelector<HTMLInputElement>(".idp-text-input")
       if (!textInput) return
       textInput.setAttribute("aria-label", dueInput?.value ? `${dueLabel}: ${dueInput.value}` : dueLabel)
@@ -1644,13 +1768,6 @@ try {
           panel.classList.add("nt-due-date-panel")
           panel.setAttribute("aria-label", dueLabel)
           overlay.append(panel)
-          panel.addEventListener("keydown", event => {
-            if (event.key !== "Escape") return
-            event.preventDefault()
-            event.stopPropagation()
-            duePicker?.closePanel()
-            syncDueControls(true)
-          }, { signal })
         },
         onChange(date, meta) {
           if (meta?.hasTime) {
@@ -1678,7 +1795,6 @@ try {
     }
 
     // Preserve saved ISO offsets and precision while native event controls show local wall time.
-    const eventDates = new Map<string, { raw: string; display: string }>()
     function formatLocalDateTimeInput(date: Date, minutesOnly = false): string {
       return new Date(date.valueOf() - date.getTimezoneOffset() * 60_000)
         .toISOString()
@@ -1690,6 +1806,7 @@ try {
       const date = displayedDate(raw)
       control.value = date ? formatLocalDateTimeInput(date) : ""
       eventDates.set(id, { raw, display: control.value })
+      recurrencePicker.refreshPresets()
     }
     function eventDateValue(id: string): string {
       const control = document.getElementById(id) as HTMLInputElement | null
@@ -2000,6 +2117,7 @@ try {
         assignedTo: assignee?.value ?? "",
         goal: goalSelect?.value ?? "",
         recurrence: value("new-task-recurrence"),
+        ...(recurrenceSelect?.value && repeatAnchor.value === "completion_date" ? { recurrenceAnchor: "completion_date" as const } : {}),
         isRoutine: retainedRoutine,
         checklist: { items: orderedChecklistItems(), input: builderInput?.value ?? "" },
         shopping: { items: orderedShoppingItems(), input: shoppingItemInput?.value ?? "", quantity: qtyEl?.value ?? "1",
@@ -2047,6 +2165,8 @@ try {
         }
         if (recurrence) {
           recurrencePicker.syncValue(snapshot.recurrence ?? "", snapshot.due || undefined)
+          repeatAnchor.value = snapshot.recurrenceAnchor ?? "due_date"
+          syncRepeatAnchor()
         }
         if (urgencySelect) urgencySelect.value = String(snapshot.urgency ?? 0)
         if (importanceSelect) importanceSelect.value = String(snapshot.importance ?? 0)
@@ -2123,6 +2243,7 @@ try {
       pendingContext = null
       repeatAfterReceipt = false
       urlPrefillCustomFields = undefined
+      formatting?.setAttribute("aria-expanded", "false")
       if (ntLayoutPanel) ntLayoutPanel.hidden = true
       ntLayoutToggle?.setAttribute("aria-expanded", "false")
       if (uncertain) uncertain.hidden = true
@@ -2164,6 +2285,12 @@ try {
         prioritySelect.value = String(pendingCreateOptions.priority)
         syncPriorityIcon()
       }
+      if (pendingCreateOptions?.assignedTo !== undefined) {
+        preserveAssignee = true
+        selectSavedOption(assignee, pendingCreateOptions.assignedTo, taskDraftText("assignee_missing"))
+      }
+      pendingCreateOptions?.checklistItems?.forEach(text => appendChecklistItem(createChecklistItem(text)))
+      pendingCreateOptions?.shoppingItems?.forEach(item => appendShoppingItem({ ...item, unit: "pcs", category: "" }))
       if (pendingCreateOptions?.status) selectStatus(pendingCreateOptions.status)
       if (pendingCreateOptions?.dueDate && !contextDue) contextDue = pendingCreateOptions.dueDate
       if (pendingCreateOptions?.labels?.length) {
@@ -2202,7 +2329,7 @@ try {
       if (anotherBtn) {
         anotherBtn.disabled = disabled || !canRetryCreate()
         anotherBtn.formNoValidate = bound
-        anotherBtn.textContent = (bound ? anotherBtn.dataset.publish : anotherBtn.dataset.create) ?? ""
+        if (anotherLabel) anotherLabel.textContent = (bound ? anotherBtn.dataset.publish : anotherBtn.dataset.create) ?? ""
       }
       if (closeBtn) closeBtn.disabled = submitting
       if (cancelBtn) cancelBtn.disabled = submitting
@@ -2213,7 +2340,7 @@ try {
     }
 
     function canSubmitCapture() {
-      return Boolean(overlay?.matches(".active:not(.closing)")) &&
+      return !boardWithheld && Boolean(overlay?.matches(".active:not(.closing)")) &&
         !draftLoading && canRetryCreate() && (!drafts || drafts.canSubmit())
     }
 
@@ -2243,35 +2370,18 @@ try {
         if (addAnother) prepareNextCapture()
       },
       openTask(receipt) {
-        queueCreatedTask(receipt.taskId)
+        taskToOpen = receipt.taskId
         captureNeedsRefresh = true
         closeNewTaskModal()
       },
     } satisfies Parameters<typeof connectTaskDrafts>[1]
 
     const precommitRejections = new Set([400, 401, 403, 404, 413, 415, 422, 429])
-    async function refreshBoardSession(boardId: string, reqSignal: AbortSignal): Promise<string | null> {
+    async function readErrorPayload(res: Response): Promise<{ message?: string }> {
       try {
-        const res = await fetch(`/api/boards/${encodeURIComponent(boardId)}?view=authority`, { // nosemgrep
-          cache: "no-store",
-          signal: reqSignal,
-        })
-        const refreshed = res.headers.get("x-meitheal-board-session")
-        if (res.ok && refreshed) {
-          const meta = document.querySelector<HTMLMetaElement>('meta[name="meitheal-work-session"]')
-          if (meta) meta.content = refreshed
-          return refreshed
-        }
-      } catch { /* ignore refresh failure and surface 409 message */ }
-      return null
-    }
-
-    async function readErrorPayload(res: Response): Promise<{ errorCode?: string; message?: string }> {
-      try {
-        const data = await res.json() as { errorCode?: unknown; detail?: unknown; error?: unknown } | null
+        const data = await res.json() as { detail?: unknown; error?: unknown } | null
         const rawMsg = typeof data?.detail === "string" ? data.detail : typeof data?.error === "string" ? data.error : undefined
         return {
-          errorCode: typeof data?.errorCode === "string" ? data.errorCode : undefined,
           message: rawMsg?.trim() || undefined,
         }
       } catch {
@@ -2281,42 +2391,27 @@ try {
 
     async function createCapture(payload: Record<string, unknown>, attempt: string | undefined) {
       let response: Response | undefined
-      const reqSignal = AbortSignal.any([signal, ...(captureOptionsRequest ? [captureOptionsRequest.signal] : []), AbortSignal.timeout(30_000)])
-      const sendPost = (ctx: TaskApiContext) => fetch("/api/tasks", {
-        method: "POST",
-        headers: taskApiHeaders(ctx, {
-          "content-type": "application/json",
-          ...(attempt ? { "x-meitheal-capture-attempt": attempt } : {}),
-        }),
-        body: JSON.stringify(payload),
-        redirect: "error",
-        signal: reqSignal,
-      })
+      // Hiding the editor cancels option reads. The submitted write still
+      // needs its reply, including the reason for a rejected save.
+      const reqSignal = AbortSignal.any([signal, AbortSignal.timeout(30_000)])
       try {
         if (!captureContext) return { kind: "rejected" as const, message: "Choose an available Board before capturing." }
-        response = await sendPost(captureContext)
-        if (response.status === 409) {
-          const firstErr = await readErrorPayload(response)
-          if (firstErr.errorCode !== "capture_conflict") {
-            const refreshed = await refreshBoardSession(captureContext.boardId, reqSignal)
-            if (refreshed && refreshed !== captureContext.session && !reqSignal.aborted) {
-              captureContext = { ...captureContext, session: refreshed }
-              response = await sendPost(captureContext)
-            }
-          }
-          if (response.status === 409) {
-            const conflictErr = response.bodyUsed ? firstErr : await readErrorPayload(response)
-            return {
-              kind: "rejected" as const,
-              message: conflictErr.message || (conflictErr.errorCode === "capture_conflict"
-                ? "Capture already submitted. Check its receipt or start a new task."
-                : "This Board session changed. Refresh the page and try again."),
-            }
-          }
-        }
+        response = await fetch("/api/tasks", {
+          method: "POST",
+          headers: taskApiHeaders(captureContext, {
+            "content-type": "application/json",
+            ...(attempt ? { "x-meitheal-capture-attempt": attempt } : {}),
+          }),
+          body: JSON.stringify(payload),
+          redirect: "error",
+          signal: reqSignal,
+        })
+        // A final Board check may return 409 after the write committed.
+        // Keep the original attempt until its receipt confirms the result.
         if (response.status === 201) {
           const created = await response.json()
-          if (typeof created?.id === "string" && created.id.trim()) {
+          if (!boardWithheld && typeof created?.id === "string" && created.id.trim() &&
+            (created.board_id == null || created.board_id === captureContext.boardId)) {
             return { kind: "created" as const, task: created as { id: string; ticket_key?: string; task_kind?: string } }
           }
         }
@@ -2336,11 +2431,11 @@ try {
     }, { signal })
     checkSave?.addEventListener("click", async () => {
       if (recoveredTaskId) {
-        queueCreatedTask(recoveredTaskId)
+        taskToOpen = recoveredTaskId
         closeNewTaskModal()
         return
       }
-      if (!unconfirmedAttempt || !pendingContext || checkSave.getAttribute("aria-disabled") === "true") return
+      if (boardWithheld || !unconfirmedAttempt || !pendingContext || checkSave.getAttribute("aria-disabled") === "true") return
       const session = captureSession
       checkSave.setAttribute("aria-disabled", "true")
       if (receiptStatus) receiptStatus.textContent = checkSave.dataset.checking ?? ""
@@ -2360,7 +2455,7 @@ try {
             return
           }
           recoveredTaskId = receipt.id
-          if (receiptStatus) receiptStatus.textContent = checkSave.dataset.confirmed ?? ""
+          if (receiptStatus) receiptStatus.textContent = checkSave.dataset.recovered ?? ""
           if (uncertainAlert) uncertainAlert.hidden = true
           checkSave.textContent = checkSave.dataset.openLabel ?? ""
           return
@@ -2477,16 +2572,17 @@ try {
         e.preventDefault()
         if (submitting || !canSubmitCapture() || !titleInput) return
         const bound = drafts?.isBound() ?? false
+        setSplitMenuOpen(false)
         const addAnother = e.submitter === anotherBtn
-        let title = titleInput.value.trim()
-        if (!title) { showFieldError(taskDraftText("title_required")); titleInput.focus(); return }
+        const finalTitle = titleInput.value.trim()
+        if (!finalTitle) { showFieldError(taskDraftText("title_required")); titleInput.focus(); return }
         if (bound && hasSelectedFiles()) {
           showFieldError(taskDraftText("file_publish"))
           return
         }
-        if (bound && (pillsContainer?.querySelector("[data-unavailable].active") ||
-            assignee?.selectedOptions[0]?.hasAttribute("data-unavailable") ||
-            goalSelect?.selectedOptions[0]?.hasAttribute("data-unavailable"))) {
+        if (assignee?.selectedOptions[0]?.hasAttribute("data-unavailable") ||
+            (bound && (pillsContainer?.querySelector("[data-unavailable].active") ||
+              goalSelect?.selectedOptions[0]?.hasAttribute("data-unavailable")))) {
           showFieldError(taskDraftText("reference_required"))
           return
         }
@@ -2513,71 +2609,13 @@ try {
         let confirmed = false
 
         try {
-          const extractedLabels: string[] = [];
-          let extractedDue: string | null = null;
-
-          // Extract #tags
-          title = title
-            .replace(/#(\w+)/g, (_match, label) => {
-              extractedLabels.push(label);
-              return "";
-            })
-            .trim();
-
-          // Extract date semantics with static literal patterns
-          const dateKeywords: Array<[RegExp, () => Date]> = [
-            [/\btoday\b/i, () => new Date()],
-            [/\btomorrow\b/i, () => { const d = new Date(); d.setDate(d.getDate() + 1); return d }],
-            [/\bnext week\b/i, () => { const d = new Date(); d.setDate(d.getDate() + 7); return d }],
-            [/\bmonday\b/i, () => nextWeekday(1)],
-            [/\btuesday\b/i, () => nextWeekday(2)],
-            [/\bwednesday\b/i, () => nextWeekday(3)],
-            [/\bthursday\b/i, () => nextWeekday(4)],
-            [/\bfriday\b/i, () => nextWeekday(5)],
-          ];
-
-          for (const [regex, getDate] of dateKeywords) {
-            if (regex.test(title)) {
-              extractedDue = getDate().toISOString().slice(0, 16);
-              title = title.replace(regex, "").trim();
-              break;
-            }
-          }
-
-          const labelPickerValue = labelValue
-          let manualLabels: string[] = [];
-          if (labelPickerValue && labelPickerValue.value) {
-            try {
-              manualLabels = JSON.parse(labelPickerValue.value);
-            } catch {
-              // Ignore invalid JSON
-            }
-          }
-
-          const allLabels = [...new Set([...manualLabels, ...extractedLabels])];
+          // Quick Add interprets shorthand before handoff. The full form saves the visible fields.
+          const allLabels: string[] = JSON.parse(labelValue?.value || "[]")
           const newLabels: string[] = JSON.parse(labelValue?.dataset.newLabels || "[]")
-          let finalTitle = title || titleInput.value.trim();
-
-          // Extract @mentions for assignment
-          let assignedTo = assignee?.value || "";
-          
-          const users = (window as any).__meitheal_users || [];
-          finalTitle = finalTitle
-            .replace(/@(\w+)/g, (_match: string, mention: string) => {
-              if (!assignedTo) {
-                const found = users.find((u: any) =>
-                  u.name.toLowerCase().startsWith(mention.toLowerCase()),
-                );
-                if (found) assignedTo = found.id;
-              }
-              return "";
-            })
-            .trim();
-            
-          if (!finalTitle) finalTitle = titleInput.value.trim();
-
-          const explicitDue = dueInput?.value ?? "";
-          const finalDue = explicitDue || extractedDue;
+          const assignedTo = assignee?.value
+          const explicitDue = dueInput?.value
+          const calendarExport = pushCalendarInput?.checked && !allLabels.includes("no-sync") &&
+            (explicitDue || (kindInput?.value === "calendar_event" && startRaw)) && window.mSettings?.calendar_new_export
 
           descEditor?.flushToTextarea()
           const taskKind = kindInput?.value || "standard_action"
@@ -2612,7 +2650,7 @@ try {
             ...(principleIdVal ? { principle_id: principleIdVal } : {}),
             status: statusInput?.value || "pending",
             labels: JSON.stringify(allLabels),
-            ...((taskKind === "calendar_event" ? explicitDue : finalDue) ? { due_date: taskKind === "calendar_event" ? explicitDue : finalDue } : {}),
+            ...(explicitDue ? { due_date: explicitDue } : {}),
             assigned_to: assignedTo || null,
             goal_id: goalSelect?.value || null,
           };
@@ -2621,7 +2659,10 @@ try {
           if (location?.value) body.home_assistant_area_id = location.value
 
           const recurrenceVal = value("new-task-recurrence");
-          if (recurrenceVal && recurrenceVal !== CUSTOM_RECURRENCE_SENTINEL) body.recurrence_rule = recurrenceVal;
+          if (recurrenceVal && recurrenceVal !== CUSTOM_RECURRENCE_SENTINEL) {
+            body.recurrence_rule = recurrenceVal
+            if (repeatAnchor.value === "completion_date") body.recurrence_anchor = repeatAnchor.value
+          }
 
           if (body.task_kind === "checklist") {
             const validItems = [...orderedChecklistItems(), ...currentChecklistDraft()]
@@ -2653,7 +2694,7 @@ try {
 
           // Event fields
           if (body.task_kind === "calendar_event") {
-            const start = eventDateValue("nt-event-start") || extractedDue
+            const start = eventDateValue("nt-event-start")
             const end = eventDateValue("nt-event-end")
             if (start) body.start_date = start
             if (end) body.end_date = end
@@ -2674,13 +2715,17 @@ try {
           }
 
           duePicker?.closePanel()
-          if (addAnother) captureContinues = true
+          if (addAnother) {
+            // Freeze the submitted placement before publishing clears a draft or a receipt arrives.
+            contextPlacement = livePlacement
+            captureContinues = true
+          }
           if (bound) {
             drafts?.publish({
               ...body,
               labels: allLabels,
               newLabels,
-              catalogLabels: manualLabels.filter(name => !newLabels.includes(name)),
+              catalogLabels: allLabels.filter(name => !newLabels.includes(name)),
               ...(body.checklists ? { checklists: JSON.parse(String(body.checklists)) } : {}),
               ...(Object.keys(baseCustom).length > 0 ? { custom_fields: baseCustom } : {}),
             } as TaskDraftPublication, addAnother)
@@ -2695,6 +2740,7 @@ try {
           }
           renderCaptureSubmit()
           const attempt = overlay.dataset.captureReceipt ? browserUuid() : undefined
+          repeatAfterReceipt = addAnother
           unconfirmedAttempt = attempt
           pendingContext = captureContext
           const outcome = await createCapture(body, attempt)
@@ -2708,7 +2754,7 @@ try {
             unconfirmedAttempt = undefined
             pendingContext = null
             showFieldError(outcome.message ?? form.dataset.saveFailed)
-            if (!captureContinues) showToast(form.dataset.toastError || "Failed to create task", "error")
+            if (!boardWithheld && !captureContinues) showToast(form.dataset.toastError || "Failed to create task", "error")
             fieldError?.focus()
             return
           }
@@ -2717,24 +2763,19 @@ try {
           pendingContext = null
           captureNeedsRefresh = true
           const created = outcome.task
-          const shouldPushCalendar = Boolean(pushCalendarInput?.checked && created?.id)
           if (pushCalendarInput) pushCalendarInput.checked = false
-          if (shouldPushCalendar && created?.id) {
+          if (calendarExport && created?.id) {
             const pushCtx = captureContext ?? currentTaskApiContext()
             void fetch("/api/integrations/calendar/push", {
               method: "POST",
               headers: pushCtx
                 ? taskApiHeaders(pushCtx, { "content-type": "application/json" })
                 : { "content-type": "application/json" },
-              body: JSON.stringify({ task_id: created.id }),
+              body: JSON.stringify({ task_id: created.id, include_details: calendarExport === "details" }),
             })
               .then(async (res) => {
                 const data = await res.json().catch(() => ({}))
-                if (res.ok) {
-                  showToast("Pushed task to calendar", "success")
-                } else {
-                  showToast(String(data.error || "Could not push task to calendar"), "warning")
-                }
+                showToast(String(data.message || data.error || "Check the calendar in Home Assistant."), res.ok && data.ok ? "success" : "warning")
               })
               .catch(() => {
                 showToast("Could not push task to calendar", "warning")
@@ -2746,7 +2787,7 @@ try {
           }
           const afterAction = afterCreateSelect?.value ?? readWorkspacePreferences().afterTaskCreate
           if (created && afterAction === "open" && created.task_kind !== "quick_capture") {
-            queueCreatedTask(created.id)
+            taskToOpen = created.id
           }
           submitting = false
           closeNewTaskModal()
@@ -2774,20 +2815,32 @@ try {
         const parsed = JSON.parse(labelValue?.value || "[]")
         if (Array.isArray(parsed)) labels = parsed.map(String).filter(Boolean)
       } catch { /* ignore */ }
-      const url = buildTaskPrefillUrl(location.href, {
+      const board = captureContext
+      if (!board || currentTaskApiContext()?.boardId !== board.boardId) return
+      const key = document.querySelector<HTMLMetaElement>('meta[name="meitheal-board-key"]')?.content
+      const base = new URL("/boards/" + encodeURIComponent(key || board.boardId), location.origin)
+      const prefill = buildTaskPrefillUrl(base.href, {
         title: titleInput?.value ?? "",
         description: descInput?.value ?? "",
         priority: Number(value("new-task-priority")) || 3,
         dueDate: value("nt-contextual-due") || undefined,
         taskType: normalizeEditableTaskType(taskTypeSelect?.value),
         parentId: activeParentContext?.parentId || undefined,
-        areaId: contextPlacement?.areaId ?? undefined,
-        projectId: contextPlacement?.projectId ?? undefined,
+        areaId: capturePlacement?.areaId ?? undefined,
+        projectId: capturePlacement?.projectId ?? undefined,
         labels,
-        ...(urlPrefillCustomFields ? { customFields: urlPrefillCustomFields } : {}),
       })
-      if (await copyToClipboard(url)) {
-        showToast(copyPrefillBtn.dataset.copiedLabel || "Prefilled task link copied")
+      const session = captureSession
+      const url = await shareWorkLink(prefill.slice(location.origin.length), signal)
+      if (signal.aborted || session !== captureSession || boardWithheld || submitting) return
+      if (!url) {
+        showToast("Open Meitheal in Home Assistant and try copying the link again.", "error")
+        return
+      }
+      const copied = await copyToClipboard(url)
+      if (signal.aborted || session !== captureSession || boardWithheld || submitting) return
+      if (copied) {
+        if (captureFeedback) captureFeedback.textContent = copyPrefillBtn.dataset.copiedLabel ?? ""
       } else {
         window.prompt("Copy prefilled task link", url)
       }
@@ -2795,7 +2848,6 @@ try {
 
     // ── Memory cleanup on signal abort (page navigation) ──
     signal.addEventListener('abort', () => {
-      delete (window as any).__meitheal_users;
       delete (window as any).openNewTaskModal;
     });
   });
@@ -2805,8 +2857,10 @@ try {
       requestAnimationFrame(() => {
         if (signal.aborted) return
         url.searchParams.delete("capture")
+        const event = url.searchParams.get("kind") === "calendar_event"
+        if (event) url.searchParams.delete("kind")
         history.replaceState(history.state, "", url.pathname + url.search + url.hash)
-        window.openNewTaskModal?.()
+        window.openNewTaskModal?.(event ? "calendar_event" : undefined)
       })
       return
     }
@@ -2832,7 +2886,7 @@ try {
             const ctx = currentTaskApiContext()
             const parentRes = await fetch(`/api/tasks/${encodeURIComponent(prefill.parentId)}`, {
               cache: "no-store",
-              signal,
+              signal: AbortSignal.any([signal, AbortSignal.timeout(7000)]),
               ...(ctx ? { headers: taskApiHeaders(ctx) } : {}),
             })
             if (parentRes.ok) {
@@ -2844,26 +2898,29 @@ try {
                 area_id?: unknown
                 project_id?: unknown
               } | null
-              if (parentData && typeof parentData === "object") {
+              if (parentData?.id === prefill.parentId) {
                 resolvedParent = {
-                  parentId: String(parentData.id ?? prefill.parentId),
+                  parentId: prefill.parentId,
                   parentTitle: typeof parentData.title === "string" && parentData.title.trim()
                     ? parentData.title.trim()
-                    : prefill.parentId.slice(0, 8),
+                    : "Parent task",
                   parentTicketKey: typeof parentData.ticket_key === "string" ? parentData.ticket_key : null,
                   parentType: normalizeEditableTaskType(parentData.task_type),
                   areaId: typeof parentData.area_id === "string" ? parentData.area_id : null,
                   projectId: typeof parentData.project_id === "string" ? parentData.project_id : null,
                 }
               }
-            } else if (!signal.aborted) {
-              showToast("Parent task could not be loaded — opening standalone task", "warning")
             }
-          } catch {
-            if (!signal.aborted) {
-              showToast("Parent task could not be loaded — opening standalone task", "warning")
-            }
-          }
+          } catch { /* Ask before changing the requested relationship. */ }
+        }
+        if (url.searchParams.has("parent_id") && !resolvedParent) {
+          if (document.body.dataset.workPaused || !await confirmDialog({
+            title: "Parent task unavailable",
+            message: "Open this link again to retry, or start a separate task on this Board.",
+            confirmText: "Open without parent",
+            variant: "warning",
+            signal,
+          })) return
         }
         if (signal.aborted) return
         requestAnimationFrame(() => {

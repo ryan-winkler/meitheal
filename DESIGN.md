@@ -52,6 +52,12 @@ This file is the canonical design-engineering specification and `learn-taste` le
 
 | Area | Before (Mistake) | After (Rule) | Why |
 |------|------------------|--------------|-----|
+| Home Assistant sign-in | A session warning could reload the editor or report success from a health check. | Keep one recovery prompt outside the hidden editor. Open sign-in separately and show the original form only after account, Board and applicable label checks pass. | People can finish a task without exposing it to another account or sending it twice. |
+| Task images | A transparent Delete control covered part of a thumbnail on touch screens. | Put the preview and trash button beside each other. Keep the confirmation step. | Each tap has one target. |
+| Sidebar actions | The Area and Project buttons moved as they appeared. A press could land between the two actions. | Fade in the controls at their final position and show them immediately on keyboard focus. | Keep the same action under the pointer until release. |
+| Task creation | The empty description editor showed a full toolbar. The Board was hard to check. Changing the submit label removed its shortcut. | Show the Board with the title. Keep the primary action, shortcut and menu in place. Reveal formatting on request. After a confirmed repeat, focus the empty title in the chosen Project. | People can check where their work goes, reach the next field on a phone and add another task with the keyboard. |
+| Find existing work | Checking a ticket meant leaving an unfinished draft. | Keep one primary Add action. Place Find existing beside the Board name. Offer Back to draft and restore the selection after closing a ticket. | A person can compare same-title tickets without losing context or saving a duplicate. |
+| Quick Add and Project entry | Leaving a Project field submitted unfinished text. Quick Add help could close its editor. | Wait for Add or Enter. Keep the text on failure. Let Escape close help first and return focus to its trigger. | Moving focus should never save or discard unfinished work. |
 | Navigation footer menus | Profile card had a 3-dot popover duplicating Edit Menu & Look & Feel next to a separate Keyboard menu on its left. | Profile card opens Edit Profile directly (zero 3-dots); Keyboard utility button sits on the **right** and owns Edit Menu, Add Link, Shortcuts, Settings, Look & Feel, and Tour. | Eliminates redundant menus (Nielsen #4/#8) and establishes one clear trigger per intent. |
 | Settings visibility safety | Locking Settings permanently in the nav bar or hiding it without a fallback. | Allow hiding/showing *Settings* in Edit Mode & Settings while keeping *Settings* always present in the Keyboard utility popover. | User freedom without lockout risk (Nielsen #3/#5). |
 | Sidebar Projects and task-view pins | Board link styling stacked the Area and Project icons above their names. Action-menu clicks closed the phone drawer, and each pinned task view showed two unpin buttons. | Keep icons and names aligned in the hierarchy rows. Let action menus retain their owning drawer and give each pinned view one Tabler unpin control. | Users can distinguish navigation from disclosure and finish editing where they started. |
@@ -61,6 +67,11 @@ This file is the canonical design-engineering specification and `learn-taste` le
 | Recent Activity | Separate cards repeated borders and moved on hover or entrance. | Use one stationary Tabler list with action icons, compact metadata, and a single Refresh action. | Events are easier to scan, and the list stays still during focus and touch scrolling. |
 | Workspace tour | The tour repeated a profile step and injected a dismissal message into the page layout. | Teach the workspace controls, show one toast on exit, and return focus to the keyboard menu. | Closing the tour keeps the current page in place and leaves replay within reach. |
 | Light theme actions | Paper Emerald and Nordic Frost primary fills made small white labels hard to read. Paper Emerald accent text also lost contrast on hovered rows. | Use darker themed fills for the same white labels, and use the darker Paper Emerald text token on colored rows. | Primary actions and their hover states meet the same contrast requirements as other controls. |
+| Calendar exports | A generic success toast implied that the task and event would stay in sync. | Show the shared fields before creation. Replace the action with a persistent status and a Home Assistant recovery step. | People can check the original event after an interruption without creating a duplicate. |
+| Calendar Routine preview | Opening Calendar generated tasks. A due date gave no indication of the current check-in. | Show one collapsed list of upcoming Routines. Label the next due date, current check-in and generated ticket separately. Open an existing ticket in the inspector and return focus to its link. | People can check the schedule without creating work or losing their place. |
+| Timed deadlines | A saved deadline with a time looked empty. Create event could use an earlier date while an edit was saving. | Display the time and its time zone. Wait for the saved version before sending. Keep invalid dates and unsaved drafts available for correction. | People can check the same deadline that the calendar receives. |
+| Event dates | A synced trip lost its last day in Today. Editing one field changed both timestamps. | Show the last included date in Task Details and Plan time. Name the time zone used for editing. Preserve unchanged timestamps. | People can compare a trip with the original invitation and adjust one time without moving the other. |
+| Calendar Sync | A count of discovered Home Assistant calendars looked like a successful import. The same switch also stopped direct CalDAV imports. | Show registered sources, import frequency, last success, saved counts and incomplete attempts. Give each CalDAV destination its own selection and pause controls. | Households can check what actually ran and change one source without affecting another. |
 | Plugin Health | Four counters and repeated badges made saved plugin checks look like live certification. | Show one status summary, one state per plugin, and a Tabler disclosure for check details. | Administrators can find the next action and distinguish setup checks from a browser runtime error. |
 | Grouped Kanban moves | Cards could only land inside a matching group. The reorder grip also appeared on a group with nowhere to move. | Accept lane drops and keep the card's grouping value. Show the Tabler grip when there is another group in the lane. Use the user's theme and panel style for the group surface. | Users can move tasks through the workflow, reorder whole groups, and see an action only when it can move a group. |
 | Visual preference controls | `<select>` dropdowns or hand-drawn CSS boxes for layout and radius options. | Tabler `ThemeSettings.astro` `96×64` vector SVG tiles + rounded-square color swatches + local `Aa` font cards. | Recognition over recall (Nielsen #6) and authentic Tabler craft. |
@@ -93,3 +104,49 @@ This file is the canonical design-engineering specification and `learn-taste` le
 | Editable Date & Time Picker and Task Detail Defer placement | Date fields blocked direct typing and lacked time selection, while `Defer` sat isolated above the task title away from completion actions | Unify `date-time-parser.ts` + `InlineDatePicker` (`editable` + `enableTime` with quick time chips) across `<input type="date">`, `<input type="datetime-local">`, and `NewTaskModal`, and move Tabler `Defer` directly left of `Mark as Done` in `.td-toolbar__primary` | Supports both rapid keyboard entry and visual picking (Nielsen #7, DRY) and groups primary task lifecycle actions together (Gestalt Proximity) |
 | Kanban resting color fills, intra-lane order, & move flash | Scoped `.kanban-card` overrides stripped resting `[data-task-color]` fills, native drag only moved lane-to-lane, and moves flashed `Loading board…` | Restore theme-aware resting `.kanban-card[data-task-color]` fills, replace native drag with SortableJS supporting exact intra-lane and cross-lane drop positioning with GPU settle feedback, and suppress `aria-busy` / `Loading board…` on background move syncs | Preserves color coding across every view and delivers calm, buttery-smooth spatial feedback without jarring flashes (Gestalt Similarity, Interaction Craft) |
 | Curated light themes & Table SortableJS alignment | Only one light theme existed; Table header/row checkboxes were misaligned and clipped, `#bulk-bar` wrapped onto 2 lines, and grouped rows blocked drag-and-drop | Add 4 WCAG AA light themes (`Zen Paper`, `Catppuccin Latte`, `Nordic Frost`, `Solarized Dawn`) with `96×64` Tabler SVG tiles; align `.col-checkbox` (`68px`) with a drag-handle spacer + Tabler SVG checkmarks; tighten filter/bulk bars; add `.is-selected` Tabler highlighting and SortableJS flat + nested cross-group row dragging | Eliminates alignment/wrapping defects, honors user environment preferences, and brings unified direct-manipulation sorting to grouped and flat tables (Gestalt Alignment, Tabler First, Nielsen #4/#7) |
+| Plan time on a phone | The shared dialog hid the borders of inactive fields. The main action wrapped onto a short row. | Keep the time and duration fields visible at rest. Give the primary action a full row on small screens. | A person can identify editable values without a pointer and distinguish saving from checking again. |
+
+### Comments and reactions
+
+- **Before** The composer smile button toggled task reactions, and the same click dismissed the panel.
+- **After** The picker sits beside the draft. It inserts at the caret and returns focus to the text field. Each reaction stays with the item it changes.
+- **Why** A person can add an emoji while writing without publishing anything or losing their place.
+
+### Identify a task while reading comments
+
+- **Before** The title scrolled away from Mark as Done. A narrow toolbar could cut off a date or the last digits of a ticket key.
+- **After** The toolbar swaps timestamps for the saved title once the entire title field scrolls above the reading area. The ticket key and actions stay in place. On phones, omit secondary text first. Let a long ticket key wrap inside its badge and keep full touch targets.
+- **Why** A reader can check the task before completing it without losing their place or hearing the title twice.
+
+### Task details on phones and larger screens
+
+- **Before** A second scroll container could move Close out of reach. An empty label list reserved a row and ordinary tasks showed a blank event form.
+- **After** Only the reading column scrolls. Kind shares the properties grid. An empty description starts short, with mode controls visible. Event details opens for saved dates, a location or an event.
+- **Why** Keep the title, shopping list and due date easy to find. Leave room for full dates and assignments on a narrow phone.
+
+### Repeat settings on a phone
+
+| Before | After | Why |
+| --- | --- | --- |
+| The frequency and end controls could extend beyond the right edge at 320 pixels. | The label sits above the frequency. End choices can wrap. The middle of the dialog scrolls between the title and actions. | People can inspect the complete rule and confirm it with one hand in either orientation. |
+| A repeating task always looked tied to a fixed date. | The date choice appears when a local repeat rule is active. Managed schedules identify the calendar or Routine that controls them. | A household can choose a fixed schedule or a gap after completion without adding another field to one-off tasks. |
+
+### Browser sign-in on shared devices
+
+**Before** · The initial duration label clipped at 320 px. Updating a session at the same Settings anchor left the old tab proof in memory.
+
+**After** · Use the same short duration choices at sign-in and in Settings. Explain unlimited access next to the selector and identify the current deadline separately. Reload Settings with the new session after password confirmation.
+
+**Why** · People can see the duration on a phone, tell when the current session expires and use the new session immediately.
+
+### Confirm a browser timer in its sign-in context
+
+- **Before** A local password prompt can leave a person who came through Home Assistant or a passkey provider without a way to continue.
+- **After** Use the provider's own verification for provider sessions. For ingress and local operator access, show the selected pause interval and who can continue in a Tabler warning. Focus Cancel first.
+- **Why** A browser pause protects a draft while device locks and the sign-in authority control access.
+
+### Household calendar on narrow screens
+
+- **Before** The range heading competed with the filter and navigation buttons at 320 px. The shared modal style left the people picker invisible when applied to the dialog itself.
+- **After** Keep the date, layout and navigation on separate rows on a phone. Scroll within the schedule, keep the day visible and offer a single-column agenda. Put the modal content inside the native dialog and verify its opacity, keyboard focus and Escape return.
+- **Why** People can read the date while comparing schedules and confirm who is included without losing their place.

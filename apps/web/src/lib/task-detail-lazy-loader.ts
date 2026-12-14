@@ -60,12 +60,15 @@ pageLifecycle.onPageLoad((signal) => {
     commentTarget: string | null = null,
     search?: SearchDetailHandoff,
     updateLocation = true,
+    opener?: HTMLAnchorElement,
   ) => {
     await ensureTaskDetailController()
     if (signal.aborted) return
+    if (search?.signal?.aborted) return search.onDismiss("unavailable")
     if (typeof window.openTaskDetail === "function" && window.openTaskDetail !== lazyOpenTaskDetail) {
-      window.openTaskDetail(taskId, commentTarget, search, updateLocation)
+      return window.openTaskDetail(taskId, commentTarget, search, updateLocation, opener)
     }
+    search?.onDismiss(search.signal ? "unavailable" : "history")
   }
 
   const lazyOpenPinnedTaskDetail = async (taskId: string, reconcile: () => void) => {
@@ -114,7 +117,7 @@ pageLifecycle.onPageLoad((signal) => {
       const id = link.dataset.taskDetailLink
       if (!id) return
       event.preventDefault()
-      void lazyOpenTaskDetail(id, new URL(link.href).searchParams.get("comment"))
+      void lazyOpenTaskDetail(id, new URL(link.href).searchParams.get("comment"), undefined, true, link)
       return
     }
 

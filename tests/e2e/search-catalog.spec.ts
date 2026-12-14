@@ -112,6 +112,18 @@ test("only selected fields provide literal matches and deterministic bounded sni
   expect(longQuery?.description?.length).toBeLessThanOrEqual(180)
 })
 
+test("empty metadata keeps literal searches and gives no unrelated relevance points", async ({ db }) => {
+  await addTask(db, "plain", { title: "Groceries" })
+  await addTask(db, "scored", { title: "Groceries", description: "Groceries", labels: '["Groceries"]', customFields: '{"list":"Groceries"}' })
+  expect((await results({ q: "[]", task_fields: "labels" })).map(row => row.id)).toEqual(["plain"])
+  expect((await results({ q: "{", task_fields: "custom_fields" })).map(row => row.id)).toEqual(["plain", "scored"])
+  expect(await results({ q: "%", task_fields: "description,labels,custom_fields" })).toEqual([])
+  expect(await results({ q: "groceries" })).toMatchObject([
+    { id: "scored", meta: { matched_fields: ["Title", "Description", "Labels", "Custom fields"], score: 3124 } },
+    { id: "plain", meta: { matched_fields: ["Title"], score: 3066 } },
+  ])
+})
+
 test("recent search handles mixed clocks and accepts only positive safe decimal limits", async ({ db }) => {
   const epoch = Date.parse("2026-11-10T00:00:00Z")
   await addTask(db, "old-iso", { updated: "2026-11-09T00:00:00Z" })

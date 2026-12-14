@@ -4,6 +4,14 @@ All notable changes in the **Meitheal Canary** Home Assistant add-on (`meitheal-
 
 The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) for both human readability and machine parsing, and follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html). For stable releases, see [Meitheal Releases](https://github.com/ryan-winkler/meitheal/releases).
 
+## 5c9d9c711a60 · 14 December 2026
+
+This preview includes the household calendar, linked Home Assistant and CalDAV events, reversible repeat skips, the discreet Today display and the new sign-in options. It also brings shorter Board links, task time planning, draft recovery, comment emoji and keyboard and touch fixes.
+
+If you used CalDAV before this update, choose the collections for each Board in **Settings → Connected Services → Calendar Sync**. Pick a frequency and select **Import selected calendars**. For **Manual only**, use **Sync now** beside the saved source. Home Assistant still handles App sign-in.
+
+[Changes included in Stable 0.0.6](https://github.com/ryan-winkler/meitheal/releases/tag/v0.0.6) · [Preview source](https://github.com/ryan-winkler/meitheal/commit/5c9d9c711a60fe621b1b18cedbf3db7d42786ebf)
+
 ## [0.0.4-canary] - 2026-11-25 (Canary channel)
 
 Continuous development snapshot built from `dev`.

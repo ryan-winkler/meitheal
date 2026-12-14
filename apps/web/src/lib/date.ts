@@ -1,35 +1,14 @@
 import { fromZonedTime } from "date-fns-tz"
 import { effectiveTaskScheduledDate } from "@meitheal/domain-tasks"
-import { parseCalendarDay } from "./calendar-day"
+import { calendarToday, DEFAULT_TIMEZONE, parseCalendarDay, resolveTimezone, shiftCalendarDay } from "./calendar-day"
+
+export { calendarToday, DEFAULT_TIMEZONE, isValidTimezone, resolveTimezone, shiftCalendarDay } from "./calendar-day"
 
 export type DateFormat = "relative" | "absolute-iso" | "absolute-eu" | "absolute-us";
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 const FLOATING_DATETIME = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?$/;
 const DAY_MS = 86_400_000;
-export const DEFAULT_TIMEZONE = "Europe/Dublin";
-
-let lastValidatedTimezone: { timeZone: string; valid: boolean } | undefined
-
-export function isValidTimezone(timezone: string): boolean {
-  if (!timezone) return false
-  if (lastValidatedTimezone?.timeZone === timezone) return lastValidatedTimezone.valid
-  let valid = true
-  try {
-    new Intl.DateTimeFormat("en", { timeZone: timezone })
-  } catch {
-    valid = false
-  }
-  lastValidatedTimezone = { timeZone: timezone, valid }
-  return valid
-}
-
-export function resolveTimezone(timezone?: string): string {
-  const candidate = timezone?.trim() ?? ""
-  return isValidTimezone(candidate) ? candidate : DEFAULT_TIMEZONE
-}
-
-let calendarFormatter: { timeZone: string; format: Intl.DateTimeFormat } | undefined
 let clockFormatter: { timeZone: string; format: Intl.DateTimeFormat } | undefined
 let offsetFormatter: { timeZone: string; format: Intl.DateTimeFormat } | undefined
 let dayHeadingFormatter: { locale: string; timeZone: string; format: Intl.DateTimeFormat } | undefined
@@ -41,29 +20,6 @@ export function formatDayHeading(date: Date, locale: string, timeZone: string): 
     }) }
   }
   return dayHeadingFormatter.format.format(date)
-}
-
-/** Today's calendar date in the given timezone, as YYYY-MM-DD. */
-export function calendarToday(timezone = DEFAULT_TIMEZONE, now = new Date()): string {
-  const timeZone = resolveTimezone(timezone)
-  if (calendarFormatter?.timeZone !== timeZone) {
-    calendarFormatter = { timeZone, format: new Intl.DateTimeFormat("en", {
-      timeZone, calendar: "iso8601", numberingSystem: "latn", year: "numeric", month: "2-digit", day: "2-digit",
-    }) }
-  }
-  const parts = calendarFormatter.format.formatToParts(now)
-  const year = parts.find(part => part.type === "year")!.value.padStart(4, "0")
-  const month = parts.find(part => part.type === "month")!.value
-  const day = parts.find(part => part.type === "day")!.value
-  return `${year}-${month}-${day}`
-}
-
-/** Shift a YYYY-MM-DD calendar day by a whole number of days. */
-export function shiftCalendarDay(day: string, deltaDays: number): string {
-  const parsed = parseCalendarDay(day);
-  if (!parsed) return day;
-  parsed.setUTCDate(parsed.getUTCDate() + deltaDays);
-  return parsed.toISOString().slice(0, 10);
 }
 
 /**
@@ -142,6 +98,18 @@ export function timezoneOffsetAt(instant: number, timeZone: string): number {
   return (match[1] === "-" ? -1 : 1) * seconds * 1000
 }
 
+/** Return every instant for a floating household time, including both sides of a clock rollback. */
+export function householdTimeCandidates(value: string, timezone: string): number[] {
+  const local = value.replace(" ", "T")
+  if (!FLOATING_DATETIME.test(local) || !calendarDayFromInput(local, timezone)) return []
+  const wall = Date.parse(local + "Z")
+  if (!Number.isFinite(wall)) return []
+  const offsets = new Set([-DAY_MS, 0, DAY_MS].map(delta => timezoneOffsetAt(wall + delta, timezone)))
+  return Array.from(offsets, offset => wall - offset)
+    .filter(instant => instant + timezoneOffsetAt(instant, timezone) === wall)
+    .sort((left, right) => left - right)
+}
+
 export function householdDayRanges(day: string, timezone: string): [number, number][] {
   const localStart = Date.parse(`${day}T00:00:00Z`)
   const localEnd = localStart + DAY_MS
@@ -189,7 +157,7 @@ export function calendarIntervalOverlaps(interval: [number, number], ranges: [nu
   return ranges.some(([first, last]) => interval[0] < last && interval[1] > first)
 }
 
-function calendarStartInstant(raw: string, timezone: string): number {
+export function calendarStartInstant(raw: string, timezone: string): number {
   const wallTime = DATE_ONLY.test(raw) ? raw + "T00:00" : raw
   if (!FLOATING_DATETIME.test(wallTime)) return parseDueTime(raw, timezone)
   const wall = Date.parse(wallTime.replace(" ", "T") + "Z")
@@ -216,6 +184,11 @@ export function calendarOccurrenceStartKey(start: string, timezone: string): str
   if (DATE_ONLY.test(raw)) return raw
   const instant = calendarStartInstant(raw, timezone)
   return Number.isFinite(instant) ? String(instant) : raw
+}
+
+/** A moved instance keeps its original identity. Its visible start still controls placement. */
+export function linkedCalendarOccurrenceKey(event: { id: string, start: string, originalStart?: string }, timezone: string): string {
+  return event.id + "/" + calendarOccurrenceStartKey(event.originalStart ?? event.start, timezone)
 }
 
 export function formatCalendarEventTime(start: string, timezone: string): string | null {
@@ -296,7 +269,8 @@ export function calendarEventSpanDays(
   if (!startDay) return null
   if (task.task_kind === "calendar_event" && typeof task.end_date === "string" && task.end_date.trim()) {
     const endRaw = task.end_date.trim()
-    const boundary = task.calendar_sync_state === "synced" || !DATE_ONLY.test(endRaw) ? "exclusive-end" : "start"
+    // Imported dates are already inclusive on tickets. Only provider payloads keep exclusive dates.
+    const boundary = DATE_ONLY.test(endRaw) ? "start" : "exclusive-end"
     const parsedEnd = calendarEventDay(endRaw, timezone, boundary) ?? calendarDayFromInput(endRaw, timezone)
     const endDay = parsedEnd && parsedEnd > startDay ? parsedEnd : startDay
     return { startDay, endDay }
@@ -308,11 +282,7 @@ export function effectiveOverdueDeadline(
   task: TaskWindowInput,
 ): string | null {
   if (task.task_kind === "calendar_event" && typeof task.end_date === "string" && task.end_date.trim()) {
-    const endRaw = task.end_date.trim()
-    if (DATE_ONLY.test(endRaw) && task.calendar_sync_state === "synced") {
-      return shiftCalendarDay(endRaw, -1)
-    }
-    return endRaw
+    return task.end_date.trim()
   }
   return effectiveTaskScheduledDate(task)
 }

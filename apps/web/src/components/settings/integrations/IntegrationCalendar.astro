@@ -27,14 +27,21 @@ const locale = Astro.props.locale || "en"
   </IntegrationCardHeader>
 
   <div class="integration-card__body" id="integration-calendar-body" inert>
-    <!-- HA auto-sync info callout -->
-    <div id="cal-auto-info" class="integration-callout integration-callout--success" style="display: none;">
-      <strong class="inline-flex items-center gap-1.5"><Icon name="check" size={14} sprite={true} /> {t("settings.cal_auto_sync_active", locale)}</strong>
-      <span id="cal-auto-entity" class="mono-text"></span>
-      <div class="integration-callout__detail">
-        {t("settings.cal_auto_sync_desc", locale)}
-      </div>
+    <div id="cal-stale" class="form-group" hidden>
+      <p class="form-hint" role="status">{t("settings.cal_stale", locale)}</p>
+      <button type="button" class="btn btn-secondary btn-sm" id="cal-retry">{t("settings.cal_retry", locale)}</button>
     </div>
+    <div id="cal-sources" aria-live="polite" class="form-group"
+      data-active={t("settings.cal_registered", locale)}
+      data-capacity={t("settings.cal_capacity", locale)}
+      data-manual={t("settings.cal_sync_manual", locale)}
+      data-failed={t("settings.cal_incomplete", locale)}
+      data-rule-warning={t("settings.cal_rule_warning", locale)}
+      data-committed={t("settings.cal_committed", locale)}
+      data-export={t("settings.cal_export_only", locale)}
+      data-unavailable={t("settings.cal_unavailable", locale)}
+      data-latest={t("settings.cal_success", locale)}
+      data-sync={t("settings.sync_now_btn", locale)}></div>
 
     <!-- Detected HA calendar entities — interactive toggle cards -->
     <div id="cal-entities-list" style="display: none; margin-bottom: 12px;">
@@ -123,6 +130,32 @@ const locale = Astro.props.locale || "en"
             {t("settings.caldav_configured_desc", locale)}
           </div>
         </div>
+        <div id="caldav-destinations"></div>
+        <template id="caldav-import">
+          <fieldset class="form-group form-group--spaced">
+            <legend class="form-label"></legend>
+            <p class="form-hint" data-unregistered hidden>{t("settings.caldav_unregistered", locale)}</p>
+            <div class="integration-action-row">
+              <button type="button" class="btn btn-secondary" data-action="discover">{t("settings.caldav_discover", locale)}</button>
+              <button type="button" class="btn btn-ghost" data-action="disable">{t("settings.caldav_pause", locale)}</button>
+            </div>
+            <div hidden>
+              <div class="form-group form-group--spaced"></div>
+              <label class="form-label">{t("settings.caldav_interval", locale)}
+                <select class="form-select">
+                  <option value="0">{t("settings.cal_sync_manual", locale)}</option>
+                  <option value="60000">{t("settings.cal_sync_1m", locale)}</option>
+                  <option value="300000">{t("settings.cal_sync_5m", locale)}</option>
+                  <option value="900000">{t("settings.cal_sync_15m", locale)}</option>
+                  <option value="1800000">{t("settings.cal_sync_30m", locale)}</option>
+                  <option value="3600000">{t("settings.cal_sync_1h", locale)}</option>
+                </select>
+              </label>
+              <button type="button" class="btn btn-primary" data-action="enable">{t("settings.caldav_enable", locale)}</button>
+            </div>
+            <small role="status" data-unsupported={t("settings.caldav_unsupported", locale)} data-empty={t("settings.caldav_empty", locale)}></small>
+          </fieldset>
+        </template>
       </details>
 
       <!-- Sync Direction (global default) -->
@@ -172,18 +205,18 @@ const locale = Astro.props.locale || "en"
       <div class="form-group form-group--spaced" id="cal-manual-push-group">
         <label class="form-label" style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
           <input type="checkbox" id="cal-manual-push" checked />
-          <span>Show "Push to Calendar" option on tasks</span>
+          <span>Allow manual calendar exports</span>
         </label>
         <small class="form-hint" id="cal-manual-push-hint">
-          Automatically hidden when scheduled bidirectional sync with write-back is active; shown when syncing manually or when calendar export is off.
+          {t("settings.cal_manual_hint", locale)}
         </small>
       </div>
 
       <div class="integration-card__actions">
-        <button type="button" class="btn btn-primary" id="save-cal">{t("settings.save_calendar_settings", locale)}</button>
-        <button type="button" class="btn btn-ghost" id="test-cal">{t("settings.sync_now_btn", locale)}</button>
+        <button type="button" class="btn btn-primary" id="save-cal" disabled>{t("settings.save_calendar_settings", locale)}</button>
+        <button type="button" class="btn btn-ghost" id="test-cal" disabled>{t("settings.sync_now_btn", locale)}</button>
         <span id="cal-sync-result" class="integration-card__result" data-text-success={t("settings.sync_success", locale || "en")} data-text-failed={t("settings.sync_failed", locale || "en")}></span>
-        <span id="cal-last-synced" class="integration-card__last-synced integration-last-synced"></span>
+
       </div>
     </div>
   </div>

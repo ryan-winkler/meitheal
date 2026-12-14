@@ -8,15 +8,15 @@ import { readWithinLimit } from "@lib/bounded-body"
 import { commentMentionProblem, commentPersonKey, isSameIngressMentionRequest } from "@lib/comment-mention-request"
 import { matchesMentionInboxContext, mentionInboxContextHeader } from "@lib/mention-inbox-context"
 import { taskDetailPath } from "@lib/task-page-url"
-import { verifiedIngressUser } from "@lib/verified-ingress-user"
+import { verifiedWorkspaceUser } from "@lib/verified-ingress-user"
 
 function validId(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0
 }
 
 export const POST: APIRoute = withBoardScope({ resource: "task", action: "read" }, async ({ locals, request, url }, scope) => {
-  const user = verifiedIngressUser(locals)
-  if (!user || !isSameIngressMentionRequest(request, locals.ingressPath)) {
+  const user = verifiedWorkspaceUser(locals)
+  if (!user || !isSameIngressMentionRequest(request, locals.localAccount ? "" : locals.ingressPath)) {
     return commentMentionProblem("Open the inbox through your verified Home Assistant session.", 403)
   }
   if (!matchesMentionInboxContext(user.id, request.headers.get(mentionInboxContextHeader))) {
@@ -39,7 +39,7 @@ export const POST: APIRoute = withBoardScope({ resource: "task", action: "read" 
   const list = action.action === "list" && (before === null || validId(before))
   const mark = action.action === "mark" && (validId(id) || (id === null && read === true)) && typeof read === "boolean"
   if (!list && !mark) return commentMentionProblem("Choose a valid page or read action.", 400)
-  if (!await isCurrentActiveHAUser(user.id, { fresh: true, signal: request.signal })) {
+  if (!locals.localAccount && !await isCurrentActiveHAUser(user.id, { fresh: true, signal: request.signal })) {
     return commentMentionProblem("Home Assistant could not verify this account.", 403)
   }
 

@@ -62,23 +62,92 @@ test.describe("Responsive Navigation", () => {
     const created = await request.post("/api/areas", { headers, data: { name: "Sidebar rename fixture" } })
     expect(created.status()).toBe(201)
     const { id: areaId } = await created.json()
-    await page.setViewportSize({ width: 1440, height: 960 })
-    await page.goto("/")
-    const household = page.locator('[data-named-board-shortcut="household"]')
-    const boardsToggle = page.locator("[data-sidebar-boards-toggle]")
-    if (await boardsToggle.getAttribute("aria-expanded") === "false") await boardsToggle.click()
-    const areasToggle = household.locator(".sidebar-board-toggle")
-    if (await areasToggle.getAttribute("aria-expanded") === "false") await areasToggle.click()
     try {
-      const row = household.locator(`[data-area-group="${areaId}"] .stree__area-row`)
+      await page.setViewportSize({ width: 1440, height: 960 })
+      await page.goto("/boards/household?area=#kanban")
+      const sidebar = page.locator("#sidebar")
+      const household = sidebar.locator('[data-named-board-shortcut="household"]')
+      const boardsToggle = sidebar.locator("[data-sidebar-boards-toggle]")
+      // The server renders the disclosure before its browser controller is ready.
+      await expect(sidebar.locator("[data-sidebar-boards].stree")).toBeAttached()
+      if (await boardsToggle.getAttribute("aria-expanded") === "false") await boardsToggle.click()
+      await expect(boardsToggle).toHaveAttribute("aria-expanded", "true")
+      const areasToggle = household.locator(".sidebar-board-toggle")
+      await expect(areasToggle).toBeVisible()
+      if (await areasToggle.getAttribute("aria-expanded") === "false") await areasToggle.click()
+      await expect(areasToggle).toHaveAttribute("aria-expanded", "true")
+
+      const row = household.locator(`[data-area-group="${areaId}"] > .stree__area-row`)
       const toggle = row.locator("[data-area-toggle]")
       const menu = row.locator("[data-area-menu]")
       const name = "Renamed fixture area"
+      await expect(row.getByText("Sidebar rename fixture", { exact: true })).toBeVisible()
       const initiallyExpanded = await toggle.getAttribute("aria-expanded") === "true"
+      const rename = page.locator('#area-menu-dropdown [data-action="rename"]')
       await row.hover()
-      await menu.click()
-      await page.locator('#area-menu-dropdown [data-action="rename"]').click()
+      // Hit the button early in its reveal. Moving focus must not move the
+      // pointer onto the adjacent Add Project button before release.
+      await menu.evaluate(button => {
+        for (const animation of button.parentElement!.getAnimations()) {
+          if (animation instanceof CSSTransition && animation.transitionProperty === "max-width") {
+            animation.pause()
+            animation.currentTime = 16
+          }
+        }
+      })
+      const hit = await menu.boundingBox()
+      if (!hit) throw new Error("Missing Area actions")
+      await page.mouse.move(hit.x + hit.width / 2, hit.y + hit.height / 2)
+      await page.mouse.down()
+      const focused = await menu.boundingBox()
+      await page.mouse.up()
+      expect(focused?.x).toBeCloseTo(hit.x, 0)
+      await expect(rename).toBeVisible()
+      // The rich text editor announces its layout without resizing the viewport.
+      await page.evaluate(() => window.dispatchEvent(new Event("resize")))
+      await expect(rename).toBeVisible()
+      await menu.press("Escape")
+      await expect(rename).toBeHidden()
+
+      // Pause after the server authorizes access but before the menu reads the record.
+      for (const change of ["Escape", "another control", "access paused"]) {
+        await page.evaluate(id => {
+          const original = Response.prototype.json
+          Response.prototype.json = async function () {
+            const value = await original.call(this)
+            if (new URL(this.url).pathname.endsWith("/api/areas/" + id)) {
+              Response.prototype.json = original
+              await new Promise<void>(resolve => {
+                document.addEventListener("release-area", () => resolve(), { once: true })
+                document.body.dataset.waitingForArea = "true"
+              })
+            }
+            return value
+          }
+        }, areaId)
+        await menu.press("Enter")
+        await expect(page.locator("body")).toHaveAttribute("data-waiting-for-area", "true")
+        if (change === "Escape") await page.keyboard.press("Escape")
+        else if (change === "another control") await toggle.click()
+        else await page.evaluate(() => {
+          document.dispatchEvent(new Event("meitheal:board-hidden"))
+          document.dispatchEvent(new Event("meitheal:board-verified"))
+        })
+        await page.evaluate(async () => {
+          delete document.body.dataset.waitingForArea
+          document.dispatchEvent(new Event("release-area"))
+          await new Promise(resolve => requestAnimationFrame(resolve))
+        })
+        await expect(rename).toBeHidden()
+        if (change === "another control") await toggle.click()
+      }
+
+      await menu.press("Enter")
+      await expect(rename).toBeVisible()
+      await expect(page.locator('#area-menu-dropdown [data-action="manage"]')).toBeFocused()
+      await rename.click()
       const input = row.locator(".stree__inline-input")
+      await expect(input).toBeFocused()
       await input.fill(name)
       await input.press("Enter")
       await expect(toggle).toHaveAccessibleName(`Projects in ${name}`)

@@ -26,18 +26,19 @@ const avatarInlineStyle = avatarIsTheme
   ? undefined
   : `background-color: ${profile.avatarColor}; color: ${avatarContrastForeground(profile.avatarColor)};`
 const navSettingsHref = `${settingsHref}#navigation-settings`
+const direct = Boolean(Astro.locals.localAccount)
+const ProfileTrigger = direct ? "a" : "button"
+const profileAction = direct ? "Sign-in & security" : "Edit profile"
 const lookFeelHref = `${settingsHref}#look-and-feel-settings`
 ---
 
 <div id="sidebar-footer" class="sidebar-footer mt-auto" data-sidebar-user-footer data-user-profile={JSON.stringify(profile)}>
   <div class="sidebar-footer-row">
-    <button
-      type="button"
+    <ProfileTrigger
+      {...direct ? { href: "/settings#sign-in" } : { type: "button", "aria-haspopup": "dialog", "aria-controls": "sidebar-profile-modal" }}
       id="sidebar-user-trigger"
       class="sidebar-user-card"
-      aria-haspopup="dialog"
-      aria-controls="sidebar-profile-modal"
-      data-tooltip={`${profile.displayName} (${subtitle}) — Edit profile`}
+      data-tooltip={`${profile.displayName} (${subtitle}) — ${profileAction}`}
     >
       <span
         class="sidebar-user-avatar"
@@ -52,8 +53,8 @@ const lookFeelHref = `${settingsHref}#look-and-feel-settings`
         <span class="sidebar-user-name" data-user-profile-name>{profile.displayName}</span>
         <span class="sidebar-user-subtitle" data-user-profile-subtitle>{subtitle}</span>
       </span>
-      <span class="sr-only">Edit profile</span>
-    </button>
+      <span class="sr-only">{profileAction}</span>
+    </ProfileTrigger>
 
     <button
       type="button"
@@ -121,7 +122,7 @@ const lookFeelHref = `${settingsHref}#look-and-feel-settings`
 </div>
 
 <!-- Edit Profile Modal (official Tabler modal surface) -->
-<TablerModal
+{!direct && <TablerModal
   id="sidebar-profile-modal"
   title={t("sidebar.edit_profile_title", locale)}
   descriptionId="sidebar-profile-modal-desc"
@@ -239,7 +240,7 @@ const lookFeelHref = `${settingsHref}#look-and-feel-settings`
       {t("sidebar.profile_save", locale)}
     </button>
   </Fragment>
-</TablerModal>
+</TablerModal>}
 
 <style is:inline>
   .sidebar-footer {

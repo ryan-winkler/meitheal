@@ -35,6 +35,8 @@ description: "Connect an external automation receiver."
 | `integration.sync.completed` | `{ taskId, result }` | Calendar sync finished |
 | `webhook.delivery.failed` | `{ deliveryId, subscriberId, error }` | Delivery failed (not re-emitted) |
 
+A task event can include the deadline in `due_date`. If this field is absent, keep the previous deadline until you read the task again. Meitheal omits the hours reserved for work on the task (`time_block_start` and `time_block_end`). Use `due_date` for deadline reminders.
+
 ## Signature Verification
 
 All webhooks include `X-Meitheal-Signature: sha256={hex}`.

@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto"
 import { mkdtemp, rm } from "node:fs/promises"
+import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, test } from "@playwright/test"
@@ -25,6 +26,7 @@ import { TaskRepository } from "../../apps/web/src/domains/tasks/persistence/tas
 import { HierarchyRepository } from "../../apps/web/src/domains/tasks/persistence/hierarchy-repository"
 import { prepareTaskCreation } from "../../apps/web/src/domains/tasks/task-creation-service"
 import { changeBoardGrants } from "../../apps/web/src/domains/tasks/persistence/board-grant-fence"
+import { boardSessionProof } from "../../apps/web/src/lib/named-board-request"
 import { GET as search } from "../../apps/web/src/pages/api/search"
 import { GET as taskDetail } from "../../apps/web/src/pages/api/tasks/[id]"
 import { runWithIngressTransport } from "../../apps/web/scripts/ingress-transport.mjs"
@@ -33,6 +35,7 @@ const previous = process.env.MEITHEAL_DB_URL
 let directory: string,
   stop: () => Promise<void>,
   board: string,
+  ticket: string,
   taskId: string,
   token: string,
   tokenId: string
@@ -140,6 +143,7 @@ test.beforeEach(async () => {
   const task = await repo.createWorkCommand(prepared.task)
   if (!task.ok) throw new Error(task.errorCode)
   taskId = task.task.id
+  ticket = `${created.result.ticketPrefix}-${task.ticketNumber}`
   const issued = await credential(["search:read"])
   token = issued.value
   tokenId = issued.id
@@ -213,6 +217,74 @@ test("Search-only route returns only authorized title references, never rich tas
   const ctx = await context()
   ctx.params.id = taskId
   expect((await ingress(() => taskDetail(ctx))).status).toBe(403)
+})
+
+test("Quick Add keeps an accessible ticket on its own Board while ordinary search can find it globally", async () => {
+  const ordinary = await invoke(await context(ticket, "household", "owner", null, "&scope=tasks"))
+  expect(ordinary.status).toBe(200)
+  expect((await ordinary.json()).sections[0].items).toMatchObject([{ taskId, title }])
+
+  const local = await invoke(await context(ticket, "household", "owner", null, "&scope=board_tasks"))
+  expect(local.status).toBe(200)
+  expect(await local.json()).toMatchObject({
+    sections: [],
+    meta: { scope: "board_tasks", board_id: "household" }
+  })
+
+  const denied = await invoke(await context(ticket, board, "member", token, "&scope=board_tasks"))
+  expect(denied.status).toBe(404)
+  expect(await denied.text()).not.toContain(title)
+})
+
+test("Quick Add distinguishes open tickets with the same title and limits each result to a title reference", async () => {
+  const db = getPersistenceClient()
+  const repo = new TaskRepository(db, await currentBoardScope(db, board, fixturePrincipal("owner")))
+  const reference = (id: string, subtitle: string) => ({
+    id, taskId: id, title, kind: "task", subtitle, href: `/tasks?board_id=${board}&task=${id}`
+  })
+  const create = async (status: string) => {
+    const prepared = await prepareTaskCreation(repo, { title, status }, { useDefaultAssignee: false })
+    if (!prepared.ok) throw new Error(prepared.error)
+    const created = await repo.createWorkCommand(prepared.task, {}, Date.parse("2026-02-18T12:00:00Z"))
+    if (!created.ok) throw new Error(created.errorCode)
+    return created.task
+  }
+  await create("complete")
+  expect(await repo.archiveCompletedForDay("2026-02-18", "UTC")).toBe(1)
+  await create("complete")
+  // Older databases may include noncanonical closed statuses.
+  const legacy = new DatabaseSync(join(directory, "test.db"))
+  try {
+    for (const status of ["Cancelled", "canceled", "DONE"]) {
+      const row = await create("pending")
+      legacy.prepare("UPDATE tasks SET status = ? WHERE id = ?").run(status, row.id)
+    }
+  } finally {
+    legacy.close()
+  }
+  const active = await create("active")
+  const expected = [reference(taskId, ticket), reference(active.id, String(active.ticket_ref))]
+
+  for (const auth of [null, token]) {
+    const find = async (q: string) => {
+      const response = await invoke(await context(q, board, "owner", auth,
+        "&scope=board_tasks&task_fields=description,comments&include_completed=1&include_archived=1"))
+      expect(response.status).toBe(200)
+      expect(response.headers.get("cache-control")).toContain("no-store")
+      const result = await response.json()
+      expect(result.meta).toMatchObject({
+        scope: "board_tasks", board_id: board, task_fields: ["id", "title"],
+        include_completed: false, include_archived: false
+      })
+      return result.sections
+    }
+    const sections = await find(title)
+    expect(sections).toHaveLength(1)
+    expect(sections[0].items).toHaveLength(2)
+    expect(sections[0].items).toEqual(expect.arrayContaining(expected))
+    expect((await find(ticket))[0].items).toEqual([expected[0]])
+    expect(await find(secret)).toEqual([])
+  }
 })
 
 test("task-read alone still lacks Search route scope, while an authorized human and read+search token retain rich search", async () => {
@@ -302,7 +374,39 @@ test("selected human placement audiences do not widen the primary search credent
     })
     return { next: true }
   })
-  const response = await invoke(await context("Selected private placement"))
+  for (const extra of ["", "&scope=board_tasks"]) {
+    const response = await invoke(await context("Selected private placement", board, "owner", token, extra))
+    expect(response.status).toBe(200)
+    expect((await response.json()).sections).toEqual([])
+  }
+})
+
+test("a retained page cannot search or inspect under a different Home Assistant account", async () => {
+  for (const actor of ["owner", "member"]) {
+    const current = await context("", "household", actor, null, "&scope=board_tasks")
+    current.request.headers.set("X-Meitheal-Board-Session", boardSessionProof(actor))
+    expect((await invoke(current)).status).toBe(200)
+  }
+  const old = await context("", "household", "member", null, "&scope=board_tasks")
+  old.request.headers.set("X-Meitheal-Board-Session", boardSessionProof("owner"))
+  expect((await invoke(old)).status).toBe(403)
+  const detail = await context("", board, "owner", null)
+  detail.params.id = taskId
+  detail.request.headers.set("X-Meitheal-Board-Session", boardSessionProof("member"))
+  expect((await ingress(() => taskDetail(detail))).status).toBe(403)
+})
+
+test("unnumbered Household tasks with the same title still have distinct references", async () => {
+  const legacy = new DatabaseSync(join(directory, "test.db"))
+  const ids = ["older-task-a", "older-task-b", "unique-record"]
+  try {
+    const insert = legacy.prepare("INSERT INTO tasks(id,title,idempotency_key,request_id,created_at,updated_at,status) VALUES (?,?,?,?,100,101,'pending')")
+    for (const id of ids) insert.run(id, title, id, id)
+  } finally {
+    legacy.close()
+  }
+  const response = await invoke(await context(title, "household", "owner", null, "&scope=board_tasks"))
   expect(response.status).toBe(200)
-  expect((await response.json()).sections).toEqual([])
+  const { items } = (await response.json()).sections[0]
+  expect(items.map((item: { subtitle: string }) => item.subtitle).sort()).toEqual(["older-task-a", "older-task-b", "unique-r"])
 })

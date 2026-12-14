@@ -263,13 +263,13 @@ export function toRRuleString(rule: RecurrenceRule): string {
 
 function nthWeekdayOfMonthUTC(year: number, monthIndex: number, weekday: number, ordinal: number): Date | null {
   const daysInMonth = new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate()
-  const matches: number[] = []
-  for (let d = 1; d <= daysInMonth; d++) {
-    if (new Date(Date.UTC(year, monthIndex, d)).getUTCDay() === weekday) matches.push(d)
-  }
-  const picked = ordinal > 0 ? matches[ordinal - 1] : matches[matches.length + ordinal]
-  if (picked === undefined) return null
-  return new Date(Date.UTC(year, monthIndex, picked))
+  // Count from the nearer edge instead of allocating a Date for every day.
+  const edge = ordinal > 0 ? 1 : daysInMonth
+  const offset = weekday - new Date(Date.UTC(year, monthIndex, edge)).getUTCDay()
+  const day = ordinal > 0
+    ? edge + (offset + 7) % 7 + 7 * (ordinal - 1)
+    : edge - (7 - offset) % 7 + 7 * (ordinal + 1)
+  return day < 1 || day > daysInMonth ? null : new Date(Date.UTC(year, monthIndex, day))
 }
 
 /**
@@ -459,7 +459,7 @@ export function describeRule(ruleOrString: RecurrenceRule | string): string {
   if (rule.byHour !== undefined) {
     desc += ` at ${formatRecurrenceTime(rule.byHour, rule.byMinute ?? 0)}`
   }
-  if (rule.count) desc += `, ${rule.count} times`
+  if (rule.count) desc += rule.count === 1 ? ", last occurrence" : `, ${rule.count} times`
   if (rule.until) desc += `, until ${rule.until}`
 
   return desc

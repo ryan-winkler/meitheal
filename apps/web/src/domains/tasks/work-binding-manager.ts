@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto"
 import type { Client } from "@libsql/client"
+import { retainCalendarSeries } from "./calendar-series"
 import { BoardAccessService, validateBoardPlacement } from "./board-access-service"
 import {
   principalProof,
+  scopeBoardAccess,
   validateBoardScope,
   type VerifiedPrincipal,
   type BoardScope
@@ -75,6 +77,13 @@ async function profileValues(db: Pick<Client, "execute">, keys: readonly string[
   return values
 }
 
+// Only the owner who can restore an inactive Board can approve a shared profile change.
+function profileOperation(scope: BoardScope) {
+  return scopeBoardAccess(scope).state !== "active"
+    ? { resource: "board", action: "restore" } as const
+    : { resource: "board", action: "manage" } as const
+}
+
 /** Finite preflight for remote key creation; contains no serializable authority or credentials. */
 export async function prepareWorkIntegrationSettings(
   db: Client,
@@ -99,7 +108,7 @@ export async function prepareWorkIntegrationSettings(
   for (const boardId of new Set(affected.map((binding) => binding.destination.boardId))) {
     const scope = await new BoardAccessService(db).resolve(principal, boardId, {
       resource: "board",
-      action: "manage"
+      action: "read"
     })
     if (!scope.ok) return null
     owners.push(scope.scope)
@@ -127,7 +136,7 @@ export async function validateWorkIntegrationSettingsApproval(
   const values = await profileValues(db, proof.keys)
   for (const key of proof.keys) if (values.get(key) !== proof.values.get(key)) return false
   for (const scope of proof.owners)
-    if (!(await validateBoardScope(scope, db, { resource: "board", action: "manage" })).ok)
+    if (!(await validateBoardScope(scope, db, profileOperation(scope))).ok)
       return false
   return proof.expiresAt > Date.now() && Boolean(principalProof(proof.principal)?.administrator)
 }
@@ -162,6 +171,11 @@ export async function saveWorkIntegrationSettings(
       (entry) => !sameWorkIntegrationSetting(proof.values.get(entry.key), entry.value)
     )
     if (!changed.length) return { unchanged: true }
+    const paused = new Set(
+      proof.owners
+        .filter((scope) => scopeBoardAccess(scope).state !== "active")
+        .map((scope) => scope.boardId)
+    )
     const removed = new Set<string>()
     const replacements: WorkBinding[] = []
     const predecessors = new Map<string, string>()
@@ -171,13 +185,16 @@ export async function saveWorkIntegrationSettings(
         !changed.some((entry) => profileAffects(binding.integration, entry.key))
       )
         return binding
+      // Restoring this Board must not resume delivery under a different profile.
+      const pause = paused.has(binding.destination.boardId)
+      if (pause) removed.add(binding.id)
       if (
         changed.some(
           (entry) => endpointKeys.has(entry.key) && profileAffects(binding.integration, entry.key)
         )
       ) {
         removed.add(binding.id)
-        const replacement = { ...binding, id: randomUUID(), generation: 1 }
+        const replacement = { ...binding, enabled: binding.enabled && !pause, id: randomUUID(), generation: 1 }
         replacements.push(replacement)
         predecessors.set(replacement.id, binding.id)
         return {
@@ -187,7 +204,7 @@ export async function saveWorkIntegrationSettings(
           generation: binding.generation + 1
         }
       }
-      return { ...binding, generation: binding.generation + 1 }
+      return { ...binding, enabled: binding.enabled && !pause, generation: binding.generation + 1 }
     })
     const next = parseWorkDestinations({
       ...current,
@@ -195,6 +212,13 @@ export async function saveWorkIntegrationSettings(
       bindings: [...bindings, ...replacements]
     })
     if (!next) return { unchanged: false }
+    if (changed.length === 1 && changed[0]!.key === "calendar_sync_interval_ms") {
+      for (const binding of current.bindings) {
+        if (binding.integration === "calendar" && binding.purpose === "calendar.sync" &&
+          binding.enabled && !binding.retired && !paused.has(binding.destination.boardId))
+          await retainCalendarSeries(tx, binding)
+      }
+    }
     for (const binding of replacements) {
       const {
         rows: [grant]
@@ -232,7 +256,7 @@ export async function saveWorkIntegrationSettings(
     if (!principalProof(principal) || proof.expiresAt <= Date.now())
       throw new Error("Integration profile approval expired")
     for (const scope of proof.owners)
-      if (!(await validateBoardScope(scope, tx, { resource: "board", action: "manage" })).ok)
+      if (!(await validateBoardScope(scope, tx, profileOperation(scope))).ok)
         throw new Error("Integration profile approval changed")
     return { next: true }
   })
@@ -254,6 +278,11 @@ const purposes: Record<string, readonly string[]> = {
   recurrence: ["builtin.recurrence.generate"]
 }
 
+/** Replacing a destination also retires the previous service and removes its grant. */
+export function workBindingRequiresAdmin(proposed: WorkBinding, previous?: WorkBinding): boolean {
+  return proposed.integration !== "builtin" || (previous !== undefined && previous.integration !== "builtin")
+}
+
 /** Owner-reviewed receiver configuration. Authority metadata is never accepted by generic settings. */
 export async function saveWorkBinding(
   db: Client,
@@ -261,10 +290,14 @@ export async function saveWorkBinding(
   expectedRevision: string,
   input: WorkBinding
 ): Promise<{ ok: true; binding: WorkBinding } | { ok: false }> {
+  if (!principalProof(principal)) return { ok: false }
+  const configuration = await readWorkDestinations(db)
+  if (!configuration || configuration.revision !== expectedRevision) return { ok: false }
+  const previous = configuration.bindings.find((binding) => binding.id === input.id)
+  if (previous?.retired || (workBindingRequiresAdmin(input, previous) && !principalProof(principal)?.administrator))
+    return { ok: false }
   if (
-    !principalProof(principal) ||
-    (input.integration !== "builtin" && !principalProof(principal)?.administrator) ||
-    !purposes[input.integration]?.includes(input.purpose) ||
+    !Object.hasOwn(purposes, input.integration) || !purposes[input.integration]?.includes(input.purpose) ||
     input.retired ||
     (input.integration === "notification_action" &&
       (!/^notify\.mobile_app_[a-z0-9_]+$/.test(input.sourceId) ||
@@ -315,10 +348,6 @@ export async function saveWorkBinding(
     input.sourceId !== `builtin:${builtinSource}:${input.destination.boardId}`
   )
     return { ok: false }
-  const configuration = await readWorkDestinations(db)
-  if (!configuration || configuration.revision !== expectedRevision) return { ok: false }
-  const previous = configuration.bindings.find((binding) => binding.id === input.id)
-  if (previous?.retired) return { ok: false }
   const identity = (value: WorkBinding) =>
     JSON.stringify([
       value.integration,

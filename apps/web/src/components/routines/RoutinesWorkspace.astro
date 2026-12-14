@@ -340,7 +340,7 @@ const routinesBootstrap = serializeForScript({ routines: routinesList, habits: r
                   <button
                     type="button"
                     class="habit-card__check"
-                    disabled={!canCompleteRoutine || habit.todayCompleted || !habit.projectActive}
+                    disabled={!canCompleteRoutine || habit.todayCompleted || !habit.projectActive || habit.scheduleActive === false}
                     aria-pressed={habit.todayCompleted ? "true" : "false"}
                     data-action="complete"
                     data-id={habit.id}
@@ -369,6 +369,9 @@ const routinesBootstrap = serializeForScript({ routines: routinesList, habits: r
                       <span class="badge habit-card__meta-item">{priorityLabel(habit.priority)}</span>
                       <span class="badge habit-card__meta-item">{habit.totalCompletions} total</span>
                       <span class="badge habit-card__meta-item">{formatLastCompletedDate(habit.lastCompletedDate)}</span>
+                      {habit.scheduleActive === false && (
+                        <span class="badge habit-card__meta-item habit-card__inactive">{t("routine_preview.end", locale)}</span>
+                      )}
                       {!habit.projectActive && (
                         <span class="badge habit-card__meta-item habit-card__inactive">Paused project</span>
                       )}

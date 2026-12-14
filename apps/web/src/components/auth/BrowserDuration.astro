@@ -1,0 +1,20 @@
+---
+import { sessionDurations, type SessionDuration } from "@domains/auth"
+interface Props { current?: SessionDuration }
+const { current = "browser" } = Astro.props
+---
+<label class="session-duration">
+  <span class="form-label">Stay signed in on this browser</span>
+  <select name="duration" class="form-select" aria-describedby="duration-hint">
+    {sessionDurations.map(([value, name]) =>
+      <option value={value} selected={current === value}>{name}</option>
+    )}
+  </select>
+</label>
+<p class="duration-hint" id="duration-hint">
+  Use longer sessions only on a private device. Sign out when you finish on a shared browser.
+</p>
+<style>
+  .session-duration { display: grid; min-width: 0 }
+  .duration-hint { font-size: .85rem; color: var(--text-secondary); line-height: 1.45 }
+</style>

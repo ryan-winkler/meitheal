@@ -80,6 +80,13 @@ async function copyText(text: string, okMsg: string): Promise<void> {
   showToast(ok ? okMsg : "Could not copy to clipboard.", ok ? "success" : "error")
 }
 
+function pluginAction(label: string, handler: () => Promise<void>, primary = false): HTMLButtonElement {
+  const button = el("button", primary ? "btn btn-primary btn-sm" : "btn btn-secondary btn-sm", label)
+  button.type = "button"
+  pageLifecycle.on(button, "click", handler)
+  return button
+}
+
 function makeBadge(tone: Tone, label: string): HTMLElement {
   const b = el("span", "plg-badge")
   b.dataset.tone = tone
@@ -260,7 +267,7 @@ export function initPluginsSettings(): void {
     const sl = el("span", "toggle-slider")
     sl.setAttribute("aria-hidden", "true")
     sw.append(tog, sl)
-    tog.addEventListener("change", async () => {
+    pageLifecycle.on(tog, "change", async () => {
       tog.disabled = true
       try {
         const res = await apiReq(`/api/plugins/${pid}`, "PATCH", { enabled: tog.checked })
@@ -281,19 +288,20 @@ export function initPluginsSettings(): void {
 
     const det = el("details", "plg-details")
     if (openDetails.has(p.id)) det.open = true
-    det.addEventListener("toggle", () => (det.open ? openDetails.add(p.id) : openDetails.delete(p.id)))
+    pageLifecycle.on(det, "toggle", () => {
+      if (det.open) openDetails.add(p.id)
+      else openDetails.delete(p.id)
+    })
     const body = el("div", "plg-details__body")
 
     if (p.needsReconsent) {
       const w = el("div", "plg-alert--warn")
-      const btn = el("button", "btn btn-primary btn-sm", "Approve permissions")
-      btn.type = "button"
-      btn.addEventListener("click", async () => {
+      const btn = pluginAction("Approve permissions", async () => {
         if ((await apiReq(`/api/plugins/${pid}`, "PATCH", { approveReconsent: true })).ok) {
           showToast("Permissions approved.", "success")
           await loadCatalog(false)
         }
-      })
+      }, true)
       w.append(el("p", "", "This upgraded plugin requests new permissions or external hosts."), btn)
       body.append(w)
     }
@@ -324,9 +332,7 @@ export function initPluginsSettings(): void {
           inp.type = "password"
           inp.autocomplete = "off"
           inp.placeholder = st?.configured ? "Configured (enter new value to rotate)" : (f.placeholder || "Enter secret...")
-          const saveBtn = el("button", "btn btn-secondary btn-sm", "Save secret")
-          saveBtn.type = "button"
-          saveBtn.addEventListener("click", async () => {
+          const saveBtn = pluginAction("Save secret", async () => {
             const val = inp.value.trim()
             if (!val) return
             const r = await apiReq(`/api/plugins/${pid}/secrets`, "PUT", { key: f.secretKey, value: val })
@@ -335,9 +341,7 @@ export function initPluginsSettings(): void {
           })
           wrap.append(inp, saveBtn)
           if (st?.configured) {
-            const clr = el("button", "btn btn-secondary btn-sm", "Clear")
-            clr.type = "button"
-            clr.addEventListener("click", async () => {
+            const clr = pluginAction("Clear", async () => {
               if ((await apiReq(`/api/plugins/${pid}/secrets?key=${encodeURIComponent(f.secretKey!)}`, "DELETE")).ok) {
                 showToast(`Secret "${f.secretKey}" removed.`, "info")
                 await loadCatalog(false)
@@ -359,24 +363,18 @@ export function initPluginsSettings(): void {
         form.append(row)
       }
       const acts = el("div", "plg-actions")
-      const saveCfg = el("button", "btn btn-primary btn-sm", "Save settings")
-      saveCfg.type = "button"
-      saveCfg.addEventListener("click", async () => {
+      const saveCfg = pluginAction("Save settings", async () => {
         const config: Record<string, string> = {}
         inputs.forEach((inp, k) => { config[k] = inp.value.trim() })
         const r = await apiReq(`/api/plugins/${pid}`, "PATCH", { config })
         if (r.ok) { showToast(`${p.manifest.name} settings saved.`, "success"); await loadCatalog(false) }
         else { const d = (await r.json().catch(() => ({}))) as { detail?: string }; showToast(d.detail || "Could not save settings.", "error") }
-      })
-      const testBtn = el("button", "btn btn-secondary btn-sm", "Test connection")
-      testBtn.type = "button"
-      testBtn.addEventListener("click", async () => {
+      }, true)
+      const testBtn = pluginAction("Test connection", async () => {
         const d = (await (await apiReq(`/api/plugins/${pid}/connector`, "POST", { action: "test" })).json().catch(() => ({}))) as { connected?: boolean; message?: string; detail?: string }
         showToast(d.message || d.detail || "Connection check finished.", d.connected ? "success" : "warning")
       })
-      const syncBtn = el("button", "btn btn-secondary btn-sm", "Sync now")
-      syncBtn.type = "button"
-      syncBtn.addEventListener("click", async () => {
+      const syncBtn = pluginAction("Sync now", async () => {
         const r = await apiReq(`/api/plugins/${pid}/connector`, "POST", { action: "sync" })
         const d = (await r.json().catch(() => ({}))) as { createdCount?: number; skippedCount?: number; detail?: string }
         showToast(r.ok ? `Imported ${d.createdCount ?? 0} tasks (${d.skippedCount ?? 0} already synced).` : (d.detail || "Connector sync failed."), r.ok ? "success" : "error")
@@ -388,9 +386,7 @@ export function initPluginsSettings(): void {
 
     const foot = el("div", "plg-actions")
     if (p.enabled && !safeMode && p.manifest.sidePanel) {
-      const openBtn = el("button", "btn btn-secondary btn-sm", "Open panel")
-      openBtn.type = "button"
-      openBtn.addEventListener("click", async () => {
+      const openBtn = pluginAction("Open panel", async () => {
         const mod = await import("@lib/plugin-host")
         await mod.bootPluginHost()
         mod.openPluginSidePanel(p.id)
@@ -398,9 +394,7 @@ export function initPluginsSettings(): void {
       foot.append(openBtn)
     }
     if (p.source === "uploaded") {
-      const rem = el("button", "btn btn-secondary btn-sm", "Remove")
-      rem.type = "button"
-      rem.addEventListener("click", async () => {
+      const rem = pluginAction("Remove", async () => {
         if ((await apiReq(`/api/plugins/${pid}`, "DELETE")).ok) {
           showToast(`Removed ${p.manifest.name}.`, "info")
           await loadCatalog(true)

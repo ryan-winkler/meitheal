@@ -1,27 +1,25 @@
+import { fetchCalendarEntities, loadCalendarRange, type CalendarEventRecord } from "./calendar-feed-client"
 import { currentTaskApiContext, taskApiHeaders, type TaskApiContext } from "./task-api"
 import { sameTaskApiContext } from "./task-api-client"
 import type { TaskKind } from "@meitheal/domain-tasks"
 import { CALENDAR_AREA_APPLIED_EVENT, CALENDAR_AREA_REQUEST_EVENT, getRememberedAreaId } from "@lib/area-selector-controller"
 import { CALENDAR_FILTER_STATE_EVENT, readCalendarTaskFilters } from "@lib/calendar-task-filter"
 import { createClientLogger } from "@lib/client-logger"
-import { calendarEventDay, calendarEventInterval, calendarIntervalOverlaps, calendarOccurrenceStartKey, compareCalendarStarts, formatCalendarEventTime, formatTimeInZone, normalizeCalendarEventSummary, shiftCalendarDay } from "@lib/date"
+import type { TaskWorkBlock } from "@domains/tasks"
+import { formatTaskWorkBlock } from "./work-block-display"
+import { calendarDayFromInput, calendarEventDay, calendarOccurrenceStartKey, linkedCalendarOccurrenceKey, compareCalendarStarts, formatCalendarEventTime, formatTimeInZone, normalizeCalendarEventSummary, shiftCalendarDay } from "@lib/date"
 import { containTabFocus } from "@lib/focus-trap"
 import { updateKanbanFilters, type KanbanFilters } from "@lib/kanban-query"
 import { createTablerSvgElement, mapEntityEmojiToTabler, type TablerIconName } from "@lib/tabler-svg"
 import { openTaskDetailHandoff } from "@lib/task-detail-handoff"
 import { replaceTaskBackgroundUrl, taskBackgroundUrl } from "@lib/task-page-url"
 import { getStatusDef } from "@lib/status-config"
+import { parseCalendarViewMode } from "./calendar-view-range"
+import { activePanelLink } from "./work-link"
 import { showToast } from "@lib/toast"
 
-interface CalendarEventRecord {
-  summary: string
-  start: string
-  entity: string
-  end?: string
-  uid?: string
-}
-
 interface LinkedCalendarEvent {
+  originalStart?: string
   id: string
   title: string
   start: string
@@ -84,7 +82,7 @@ export function initCalendarPage(signal: AbortSignal): void {
   let rejectedFilterChange = ""
   let calendarSources: Promise<string[]> | undefined
   const readCalendarSources = () => calendarSources ??= fetchCalendarEntities(
-    AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+    AbortSignal.any([signal, AbortSignal.timeout(10_000)]), calendarContext,
   ).finally(() => {
     calendarSources = undefined
   })
@@ -139,14 +137,14 @@ export function initCalendarPage(signal: AbortSignal): void {
     function render() {
       const active = schedule.contains(document.activeElement) ? document.activeElement as HTMLElement : null
       const events: DayScheduleItem[] = []
-      const addEvent = (title: string, start: string, id?: string) => {
+      const addEvent = (title: string, start: string, savedEvent?: LinkedCalendarEvent) => {
         const { time, label } = connectedDayTiming(start, date!, timezone)
-        const row = agendaItem("calendar-event", title, label, id)
-        if (id) row.dataset.occurrenceKey = id + "/" + calendarOccurrenceStartKey(start, timezone)
+        const row = agendaItem("calendar-event", title, label, savedEvent?.id)
+        if (savedEvent) row.dataset.occurrenceKey = linkedCalendarOccurrenceKey(savedEvent, timezone)
         events.push({ time, row })
       }
       if (eventsStatus) {
-        for (const event of saved ?? []) addEvent(event.title, event.start, event.id)
+        for (const event of saved ?? []) addEvent(event.title, event.start, event)
         for (const event of distinctLiveCalendarEvents(live?.events ?? [], saved ?? [], timezone)) addEvent(event.summary, event.start)
         eventsStatus.textContent = [
           saved === null ? "Saved calendar links couldn’t load." : "",
@@ -298,7 +296,8 @@ export function initCalendarPage(signal: AbortSignal): void {
         addBtn.dataset.dayViewAdd = "task"
         addBtn.dataset.date = date
         addBtn.textContent = "+ Add"
-        empty.append(txt, addBtn)
+        empty.append(txt)
+        if (byId("cal-mobile-fab")) empty.append(addBtn)
         streamEl.replaceChildren(empty)
       }
     }).catch(() => {
@@ -312,7 +311,27 @@ export function initCalendarPage(signal: AbortSignal): void {
     else mobileAgendaRequest?.abort()
   }, { signal })
 
+  let countdownTimer: number | undefined
+  function updateCountdown() {
+    clearTimeout(countdownTimer)
+    const display = month.querySelector("[data-countdown]")
+    if (!display || signal.aborted) return
+    const now = Date.now()
+    const remaining = Array.from(month.querySelectorAll<HTMLElement>(".household-ticket[data-start]"))
+      .filter(el => Number(el.dataset.start) > now)
+      .sort((a, b) => Number(a.dataset.start) - Number(b.dataset.start))[0]
+    const ms = Number(remaining?.dataset.start) - now
+    const minutes = Math.ceil(ms / 60_000)
+    const time = minutes >= 1440 ? Math.floor(minutes / 1440) + "d " + Math.floor(minutes % 1440 / 60) + "h"
+      : minutes > 59 ? Math.floor(minutes / 60) + "h " + minutes % 60 + "m" : minutes + "m"
+    display.textContent = remaining ? "In " + time + " · " + remaining.querySelector("strong")?.textContent
+      : "No upcoming event in this view"
+    if (remaining) countdownTimer = window.setTimeout(updateCountdown, ms % 60_000 || 60_000)
+  }
+  signal.addEventListener("abort", () => clearTimeout(countdownTimer), { once: true })
+
   function previewEvents() {
+    updateCountdown()
     previewsRequest?.abort()
     hydrateDayView()
     hydrateMobileAgenda()
@@ -472,7 +491,7 @@ export function initCalendarPage(signal: AbortSignal): void {
         ? (document.activeElement as HTMLElement).dataset.occurrenceKey : undefined
       const items = (persisted ?? []).map(event => {
         const row = agendaItem("calendar-event", event.title, connectedDayTiming(event.start, date, timezone).label, event.id)
-        row.dataset.occurrenceKey = event.id + "/" + calendarOccurrenceStartKey(event.start, timezone)
+        row.dataset.occurrenceKey = linkedCalendarOccurrenceKey(event, timezone)
         return { start: event.start, row }
       })
       for (const event of distinctLiveCalendarEvents(live?.events ?? [], persisted ?? [], timezone)) {
@@ -615,16 +634,66 @@ export function initCalendarPage(signal: AbortSignal): void {
     if (restoreFocus) focusMonthDay(closedDay)
   }
 
+  shell.addEventListener("reset", event => {
+    if (event.target instanceof HTMLFormElement) event.target.closest("dialog")?.close()
+  }, { signal })
+  shell.addEventListener("submit", async event => {
+    const form = event.target
+    if (!(form instanceof HTMLFormElement) || !form.matches("[data-planner-form]")) return
+    event.preventDefault()
+    if (!calendarContext || !sameTaskApiContext(calendarContext, currentTaskApiContext())) return
+    const button = form.querySelector<HTMLButtonElement>("[type=submit]")!
+    if (button.disabled) return
+    button.disabled = true
+    const values = new FormData(form)
+    const task = form.dataset.task
+    const body = task ? { task, also: values.getAll("also") } : { settings: JSON.stringify(Object.fromEntries(values)) }
+    const alert = form.querySelector("[role=alert]")!
+    alert.textContent = "Saving…"
+    try {
+      const response = await fetch("/api/calendar/planner", {
+        method: "POST", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+        headers: taskApiHeaders(calendarContext, { "content-type": "application/json" }),
+        body: JSON.stringify({ ...body, version: form.closest<HTMLElement>("[data-version]")!.dataset.version }),
+      })
+      const data = await response.json()
+      if (signal.aborted || !sameTaskApiContext(calendarContext, currentTaskApiContext())) return
+      if (!response.ok || !data.ok) {
+        alert.textContent = data.detail || "Refresh this Board and try again."
+        return
+      }
+      form.closest("dialog")?.close()
+      showToast("Household calendar saved", "success")
+      await refresh(new URL(desired))
+    } catch {
+      alert.textContent = "Could not confirm your changes. Refresh the calendar before trying again."
+    } finally { button.disabled = false }
+  }, { signal })
+
   shell.addEventListener("click", event => {
     if (event.defaultPrevented) return
     const target = event.target as Element
+    if (target.closest("[data-planner-print]")) return window.print()
+    const also = target.closest<HTMLElement>("[data-also]")
+    if (also) {
+      const dialog = byId("household-also") as HTMLDialogElement
+      if (dialog.querySelector<HTMLButtonElement>("[type=submit]")?.disabled) return
+      const ticket = also.parentElement!.querySelector<HTMLElement>("[data-task-id]")!
+      dialog.querySelector("form")!.dataset.task = ticket.dataset.taskId!
+      dialog.querySelector("[data-also-title]")!.textContent = ticket.querySelector("strong")!.textContent
+      dialog.querySelector("[role=alert]")!.textContent = ""
+      const selected = new Set(JSON.parse(also.dataset.also!))
+      for (const input of dialog.querySelectorAll("input")) input.checked = selected.has(input.value)
+      dialog.showModal()
+      return
+    }
     const navLink = target.closest<HTMLAnchorElement>("[data-calendar-nav]")
     if (navLink) {
       if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
       event.preventDefault()
       const destination = new URL(navLink.href)
       const next = new URL(desired)
-      for (const key of ["calView", "year", "month", "date"]) {
+      for (const key of ["calView", "year", "month", "date", "planner", "span", "countdown"]) {
         const value = destination.searchParams.get(key)
         if (value === null) next.searchParams.delete(key)
         else next.searchParams.set(key, value)
@@ -645,7 +714,20 @@ export function initCalendarPage(signal: AbortSignal): void {
     const shareBtn = target.closest<HTMLButtonElement>("[data-calendar-share-day]")
     if (shareBtn) {
       const heading = month.querySelector<HTMLElement>("#calendar-month-heading")?.textContent?.trim() || "Meitheal Calendar"
-      const shareUrl = window.location.href
+      const view = new URL("/calendar", location.origin)
+      const current = new URLSearchParams(location.search)
+      if (current.has("calView")) view.searchParams.set("calView", parseCalendarViewMode(current.get("calView")))
+      if (month.querySelector("[data-household]")) {
+        view.searchParams.set("planner", current.get("planner") === "agenda" ? "agenda" : "people")
+        if (current.get("span") === "3") view.searchParams.set("span", "3")
+        if (current.get("countdown") === "on") view.searchParams.set("countdown", "on")
+      }
+      for (const key of ["year", "month", "date"]) {
+        const value = current.get(key)?.trim()
+        if (value && (key === "date" ? /^\d{4}-\d{2}-\d{2}$/ : /^\d{1,4}$/).test(value)) view.searchParams.set(key, value)
+      }
+      const shareUrl = window.__ingress_path ? activePanelLink(view.pathname + view.search) : view.href
+      if (!shareUrl) return showToast("Open the calendar in the Home Assistant panel to share it.", "error")
       if (typeof navigator.share === "function") {
         void navigator.share({ title: heading, text: `${heading} — Meitheal`, url: shareUrl }).catch(() => {
           // User canceled share sheet
@@ -678,7 +760,7 @@ export function initCalendarPage(signal: AbortSignal): void {
       return
     }
     const gcalTaskId = target.closest<HTMLElement>(
-      "[data-cal-hourly] [data-task-id], #cal-mobile-agenda-items [data-task-id]",
+      "[data-cal-hourly] [data-task-id], #cal-mobile-agenda-items [data-task-id], .household-ticket",
     )?.dataset.taskId
     if (gcalTaskId) {
       openTaskDetailHandoff(gcalTaskId)
@@ -865,6 +947,7 @@ export function initCalendarPage(signal: AbortSignal): void {
   const rememberedArea = readCalendarTaskFilters(desired.searchParams).area === undefined ? getRememberedAreaId() : ""
   const shouldDefaultMobileDay = window.innerWidth <= 768
     && !desired.searchParams.has("calView")
+    && !desired.searchParams.has("planner")
     && month.dataset.calendarMode !== "day"
 
   if (shouldDefaultMobileDay) {
@@ -889,52 +972,6 @@ function writeCalendarTaskFilters(url: URL, filters: KanbanFilters, rawRules: st
   url.searchParams.delete("area_id")
   if (filters.task_type) url.searchParams.set("task_type", filters.task_type)
   else url.searchParams.delete("task_type")
-}
-
-async function fetchCalendarEntities(signal: AbortSignal): Promise<string[]> {
-  const response = await fetch("/api/ha/calendars?configured=1", { signal })
-  if (!response.ok) throw new Error("Calendar source configuration unavailable")
-  const { entities } = await response.json() as { entities?: string[] }
-  if (!Array.isArray(entities)) throw new Error("Invalid calendar source configuration")
-  return entities
-}
-
-async function loadCalendarRange(
-  start: string, end: string, timezone: string, limit: number, readSources: () => Promise<string[]>, signal: AbortSignal,
-  dayRanges?: [number, number][],
-) {
-  const entities = await readSources()
-  signal.throwIfAborted()
-  // Use explicit UTC bounds with room for the Core and household time zones.
-  const from = shiftCalendarDay(start, -1) + "T00:00:00Z"
-  const through = shiftCalendarDay(end, 1) + "T00:00:00Z"
-  const results = await Promise.allSettled(entities.slice(0, limit).map(async entity => {
-    const feed = new URL("/api/ha/events", location.origin)
-    feed.search = new URLSearchParams({ entity_id: entity, start: from, end: through }).toString()
-    const response = await fetch(new Request(feed), { signal, mode: "same-origin", redirect: "error" })
-    if (!response.ok) throw new Error("Calendar feed unavailable")
-    const data = await response.json() as { events?: Array<Omit<CalendarEventRecord, "entity">> }
-    if (!Array.isArray(data.events)) throw new Error("Invalid calendar feed")
-    return data.events.filter(event => {
-      if (!event || typeof event.start !== "string" || typeof event.summary !== "string") return false
-      if (dayRanges && typeof event.end === "string") {
-        const interval = calendarEventInterval(event.start, event.end, timezone)
-        if (interval) return calendarIntervalOverlaps(interval, dayRanges)
-      }
-      const firstDay = calendarEventDay(event.start, timezone)
-      if (!firstDay || firstDay >= end) return false
-      if (firstDay >= start) return true
-      const lastDay = typeof event.end === "string" ? calendarEventDay(event.end, timezone, "exclusive-end") : null
-      return lastDay !== null && lastDay >= start
-    }).map(event => ({ ...event, entity }))
-  }))
-  const events = results.flatMap(result => result.status === "fulfilled" ? result.value : [])
-  events.sort((a, b) => compareCalendarStarts(a.start, b.start, timezone))
-  return {
-    events,
-    partial: results.some(result => result.status === "rejected"),
-    available: results.length === 0 || results.some(result => result.status === "fulfilled"),
-  }
 }
 
 function distinctLiveCalendarEvents(events: CalendarEventRecord[], linked: LinkedCalendarEvent[], timezone: string): CalendarEventRecord[] {
@@ -1003,7 +1040,7 @@ async function loadDrawerTasks(
   })
   if (!response.ok || signal.aborted || !sameTaskApiContext(context, currentTaskApiContext())) throw new Error(`Task query failed: ${response.status}`)
   const data = await response.json() as {
-    tasks?: Record<string, unknown>[] | null; total?: number | null; linkedEvents?: LinkedCalendarEvent[] | null
+    tasks?: Array<Record<string, unknown> & { workBlock?: TaskWorkBlock }> | null; total?: number | null; linkedEvents?: LinkedCalendarEvent[] | null
   }
   if (signal.aborted || !sameTaskApiContext(context, currentTaskApiContext())) throw new Error("Calendar context changed")
   if (data.tasks !== null && !Array.isArray(data.tasks)) throw new Error("Invalid task list")
@@ -1014,10 +1051,14 @@ async function loadDrawerTasks(
     const deferred = task.deferred_at != null ? ` · ${window.mI18n?.get("deferral.title") ?? "Deferred"}` : ""
     const priority = task.priority ? ` · P${String(task.priority)}` : ""
     const isEvent = task.task_kind === "calendar_event"
-    const start = isEvent ? task.start_date : task.due_date
+    const start = task.workBlock?.start ?? (isEvent ? task.start_date : task.due_date)
     const time = typeof start === "string" ? formatTimeInZone(start, timezone) : null
     const label = definition?.label ?? status
-    const meta = isEvent || time ? `${time || "All day"} · ${label}` : label
+    const due = task.workBlock && typeof task.due_date === "string" && calendarDayFromInput(task.due_date, timezone)
+    const deadline = due && (window.mI18n?.get("work_block.due") ?? "Due {date}").replace("{date}", due)
+    const meta = task.workBlock
+      ? [window.mI18n?.get("work_block.scheduled") ?? "Planned", formatTaskWorkBlock(task.workBlock, timezone), deadline, label].filter(Boolean).join(" · ")
+      : isEvent || time ? `${time || "All day"} · ${label}` : label
     const icon = isEvent ? "calendar-event" : definition ? mapEntityEmojiToTabler(definition.icon) ?? "checkbox" : "checkbox"
     return { time, row: agendaItem(icon, String(task.title ?? "Untitled task"), `${meta}${priority}${deferred}`, String(task.id)) }
   })

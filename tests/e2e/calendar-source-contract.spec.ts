@@ -71,6 +71,11 @@ test("Calendar reads configured sources as a household member and filters before
     expect(await sources.json()).toEqual({ entities: ["calendar.household"] })
     expect(sources.headers()["cache-control"]).toContain("no-store")
 
+    const range = "?entity_id=calendar.household&start=2031-07-08&end=2031-07-09"
+    const member = { headers: headers("member") }
+    expect((await api.get(base + "/api/ha/calendars" + range, member)).status()).toBe(403)
+    expect((await api.get(base + "/api/ha/events" + range.replace("household", "other"), member)).status()).toBe(404)
+    expect((await api.get(base + "/api/integrations/calendar/status", member)).status()).toBe(403)
     const date = "2031-07-08"
     const insert = db.prepare(`INSERT INTO tasks (id, title, status, idempotency_key, request_id, due_date, created_at, updated_at)
       VALUES (?, ?, 'pending', ?, ?, ?, ?, ?)`)
@@ -104,12 +109,17 @@ test("Calendar reads configured sources as a household member and filters before
     const agendaQuery = { date, filters: "", offset: 0, limit: 1 }
     expect((await api.get(base + "/api/tasks?limit=1", { headers: scoped })).status()).toBe(200)
     expect((await api.post(agendaPath, { headers: scoped, data: agendaQuery })).status()).toBe(403)
+    expect((await api.get(base + "/api/ha/events" + range, { headers: scoped })).status()).toBe(403)
     const overflow = await api.post(base + "/api/calendar/agenda", { headers: headers("member"), data: {
       date, filters: "x".repeat(21_000), offset: 0, limit: 100,
     } })
     expect(overflow.status()).toBe(413)
 
     await context.addCookies([{ name: "feedback-fixture", value: "member", url: origin }])
+    const requestedBoards: string[] = []
+    page.on("request", request => {
+      if (/\/api\/ha\/(?:events|calendars)\?/.test(request.url())) requestedBoards.push(request.headers()["x-meitheal-board-id"] ?? "")
+    })
     await page.route("**/api/ha/events?*", route => route.fulfill({ json: { events: [] } }))
     await page.goto(base + "/tasks?view=calendar&year=2031&month=6&search=matching+garden#calendar")
     const day = page.locator(`.cal-cell[data-date="${date}"]`)
@@ -119,6 +129,8 @@ test("Calendar reads configured sources as a household member and filters before
     await expect(page.locator("#day-drawer")).toHaveAttribute("aria-hidden", "false")
     const agenda = page.locator("#day-drawer-tasks")
     await expect(agenda.getByRole("button")).toHaveCount(100, { timeout: 12_000 })
+    await expect.poll(() => requestedBoards.length).toBeGreaterThanOrEqual(2)
+    expect(new Set(requestedBoards)).toEqual(new Set(["household"]))
     const moreTasks = page.getByRole("button", { name: "Load more items" })
     await moreTasks.press("Enter")
     await expect(agenda.getByRole("button")).toHaveCount(200)
@@ -158,7 +170,10 @@ test("Calendar reads configured sources as a household member and filters before
     ] as const) {
       insertLinkedTask.run(id, title, status, id, id, "2031-07-11")
       const occurrences = source === "caldav"
-        ? [{ start: "2031-07-13", end: "2031-07-15" }]
+        ? [
+            { start: "2031-07-13", end: "2031-07-15" },
+            { original_start: "2031-07-20", start: "2031-07-13", end: "2031-07-14" },
+          ]
         : [
             { start: "2031-07-14T09:00:00", end: "2031-07-14T10:00:00" },
             { start: "2031-07-14T12:00:00Z", end: "2031-07-14T13:00:00Z" },
@@ -195,7 +210,15 @@ test("Calendar reads configured sources as a household member and filters before
     await expect(linkedCell).toHaveAccessibleName(/5 calendar events$/)
     await expect(linkedCell.locator(".cal-event-badge > span")).toBeVisible()
     expect(await linkedCell.locator(".cal-event-badge > span").evaluate(count => count.firstChild?.textContent)).toBe("5")
-    await expect(page.locator("#calendar-signal-summary")).toContainText("5 synced events")
+    await expect(page.locator("#calendar-signal-summary")).toContainText("6 synced events")
+    const collision = page.locator('.cal-cell[data-date="2031-07-13"]')
+    await expect(collision).toHaveAccessibleName(/2 calendar events$/)
+    await collision.press("Enter")
+    const slots = connected.getByRole("button", { name: /Linked calendar retreat/ })
+    await expect(slots).toHaveCount(2)
+    expect(await slots.evaluateAll(rows => rows.map(row => row.getAttribute("data-occurrence-key"))))
+      .toEqual(["caldav-linked/2031-07-13", "caldav-linked/2031-07-20"])
+    await page.keyboard.press("Escape")
     await expect(page.locator('.cal-cell[data-date="2031-07-15"]')).not.toHaveAccessibleName(/calendar event/)
     await linkedCell.press("Enter")
     await expect(connected.getByRole("button", { name: /Household seed event/ })).toHaveCount(2)
@@ -563,4 +586,31 @@ test("Calendar reads configured sources as a household member and filters before
     }
     await rm(work, { recursive: true, force: true })
   }
+})
+
+test.use({ serviceWorkers: "block" })
+
+test("Today keeps available events and explains partial or unavailable calendar results", async ({ page }) => {
+  test.skip(process.env.MEITHEAL_TEST_BROWSER !== "1", "Requires the disposable browser fixture")
+  let available = true
+  await page.route(u => u.pathname === "/api/ha/calendars" && u.searchParams.has("configured"), route => route.fulfill({
+    json: { entities: ["calendar.home", "calendar.lost"] },
+  }))
+  await page.route(u => u.pathname === "/api/ha/events", route => {
+    if (!available || new URL(route.request().url()).searchParams.get("entity_id") !== "calendar.home") {
+      return route.fulfill({ status: 503, json: {} })
+    }
+    return route.fulfill({ json: { events: [{ summary: "Take the train", start: new Date().toISOString() }] } })
+  })
+  await page.goto("/today")
+  const section = page.locator("#section-calendar-events")
+  const warning = section.getByRole("status")
+  await expect(warning).toContainText("Some calendars could not load")
+  await expect(section.getByText("Take the train")).toBeVisible()
+  await expect(page.locator("#calendar-events-count")).toHaveText("(1)")
+  available = false
+  await page.reload()
+  await expect(warning).toContainText("Calendar events could not load")
+  await expect(page.locator("#calendar-events-count")).toBeEmpty()
+  await expect(section.getByText("Take the train")).toHaveCount(0)
 })

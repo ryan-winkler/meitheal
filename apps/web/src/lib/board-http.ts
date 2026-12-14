@@ -20,7 +20,7 @@ export function journaledBoardCommandAck(scope: BoardScope, operation: WorkOpera
 }
 
 type RecordResource = "task" | "area" | "project" | "goal" | "routine" | "pillar"
-type ScopeOptions = { recordResource?: RecordResource, recordParam?: string, boardParam?: string, write?: boolean }
+type ScopeOptions = { recordResource?: RecordResource, recordParam?: string, boardParam?: string, write?: boolean, bindBrowserSession?: boolean }
 
 /** Server page loader shared by canonical Board pages and existing bookmarks. */
 export async function resolveBoardPageScope(context: Pick<APIContext, "request" | "locals" | "url" | "params">,
@@ -30,7 +30,9 @@ export async function resolveBoardPageScope(context: Pick<APIContext, "request" 
   const resources = { areas: "area", projects: "project", goals: "goal", task: "task", tickets: "task" } as const
   const result = await resolveBoardRequestScope(context, {
     operation: { resource: "task", action: "read" },
-    ...(options.boardId || boardMatch ? { boardId: options.boardId ?? decodeURIComponent(boardMatch![1]!) } : {}),
+    ...(boardMatch ? { boardPath: decodeURIComponent(boardMatch[1]!) } : {}),
+    ...(options.boardId ? { boardId: options.boardId } : {}),
+    ticketPage: recordMatch?.[1] === "tickets",
     ...(options.record ? { record: options.record } : recordMatch ? {
       record: { resource: resources[recordMatch[1] as keyof typeof resources], id: decodeURIComponent(recordMatch[2]!) },
     } : {}),
@@ -76,7 +78,10 @@ export function withBoardScope(
       const result = await resolveBoardRequestScope(context, {
         operation, ...(options.boardParam && context.params[options.boardParam] ? { boardId: context.params[options.boardParam] } : {}),
         ...(recordSelection(context, options) ? { record: recordSelection(context, options) } : {}),
-        write: options.write ?? operation.action !== "read",
+        // Browser reads can carry the same actor proof as writes. A session
+        // change must not let a retained page display another actor's data.
+        write: (options.write ?? operation.action !== "read") ||
+          (options.bindBrowserSession === true && context.request.headers.has("x-meitheal-board-session")),
       })
       if (!result.ok) return boardScopeResponse(result.errorCode)
       const response = await handler(context, result.scope)
