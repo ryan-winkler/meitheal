@@ -1032,6 +1032,22 @@ test("HA sync adopts an ID-less series saved under the earlier household-time ke
     const drawing = await db.execute("SELECT payload FROM calendar_confirmations WHERE provider_event_id = 'ha-cal-series-calendar.household-drawing::18:00'")
     expect(drawing.rows).toHaveLength(1)
     expect(JSON.parse(String(drawing.rows[0]?.payload)).occurrences).toHaveLength(2)
+
+    // Dublin is an hour ahead of UTC in July. HA can spell the very same
+    // starts with either +00:00 or Z, even after the household-key upgrade.
+    const lessons = (offset: string) => ["01", "08", "15"].map(day => ({
+      summary: "Piano", start: `2027-07-${day}T10:00:00${offset}`, end: `2027-07-${day}T11:00:00${offset}`
+    }))
+    ha.setCalendarEvents(lessons("+00:00"))
+    expect((await syncFromHA("calendar.household")).created).toBe(1)
+    const piano = await db.execute("UPDATE calendar_confirmations SET provider_event_id = 'ha-cal-series-calendar.household-piano::11:00' WHERE provider_event_id = 'ha-cal-series-calendar.household-piano::10:00' RETURNING task_id")
+    expect(piano.rows).toHaveLength(1)
+    for (const offset of ["Z", "+00:00", "Z"]) {
+      ha.setCalendarEvents(lessons(offset))
+      expect((await syncFromHA("calendar.household")).created).toBe(0)
+      const linked = await db.execute("SELECT id FROM tasks WHERE title = 'Piano'")
+      expect(linked.rows.map(row => row.id)).toEqual([piano.rows[0]?.task_id])
+    }
   } finally {
     stopCalendarSync()
     stopEntitySubscription()

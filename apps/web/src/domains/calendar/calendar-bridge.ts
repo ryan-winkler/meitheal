@@ -1074,6 +1074,14 @@ export function isRegularHASeries(starts: string[], timezone: string): boolean {
   return missing <= Math.floor(days.length / 4)
 }
 
+// Only timestamps with an explicit zone identify an instant independently
+// of the server clock. Never infer one for a floating or all-day event.
+function haOccurrenceKey(summary: string, start: string): string | null {
+  if (!/(?:Z|[+-]\d{2}:?\d{2})$/i.test(start.trim())) return null
+  const instant = Date.parse(start)
+  return Number.isFinite(instant) ? `${normalizeCalendarEventSummary(summary)}::${instant}` : null
+}
+
 function groupHAEventsIntoSeries(
   entityId: string,
   events: CalendarEvent[],
@@ -1084,6 +1092,8 @@ function groupHAEventsIntoSeries(
 ): GroupedCalendarSeries<CalendarEvent>[] {
   const withUid = new Map<string, CalendarEvent[]>()
   const withoutUid = new Map<string, CalendarEvent[]>()
+  const incomingKeys = new Map<string, string | null>()
+  const savedKeys = new Map<string, string>()
   // Earlier releases keyed ID-less series by household-time wall clock. Keep those
   // keys as lookup candidates so existing tasks (completed or renamed) are adopted.
   const priorHouseholdKeys = new Map<string, Set<string>>()
@@ -1101,6 +1111,11 @@ function groupHAEventsIntoSeries(
     const group = withoutUid.get(key) ?? []
     group.push(evt)
     withoutUid.set(key, group)
+    const occurrence = haOccurrenceKey(evt.summary ?? "", evt.start)
+    if (occurrence) {
+      const earlier = incomingKeys.get(occurrence)
+      incomingKeys.set(occurrence, earlier === undefined || earlier === key ? key : null)
+    }
     const priorKey = householdSeriesKey(evt, timezone)
     if (priorKey !== key) {
       const alias = `ha-cal-series-${entityId}-${priorKey}`
@@ -1120,8 +1135,14 @@ function groupHAEventsIntoSeries(
     const previous = readPreviousSyncedFields(saved.payload ?? null)
     if (!previous?.title || !previous.start) continue
     const original = { summary: previous.title, start: previous.start, end: "" }
-    const key = haSeriesKey(original, timezone)
-    if (!withoutUid.has(key) || alias === prefix + key || alias !== prefix + householdSeriesKey(original, timezone)) continue
+    // A provider can switch between Z and a numeric offset. Prefer a
+    // unique match on title and instant over the spelling of the hour.
+    const occurrence = haOccurrenceKey(previous.title, previous.start)
+    const matched = occurrence && incomingKeys.get(occurrence)
+    const key = matched ?? haSeriesKey(original, timezone)
+    savedKeys.set(alias, key)
+    if (!withoutUid.has(key) || alias === prefix + key) continue
+    if (!matched && alias !== prefix + householdSeriesKey(original, timezone)) continue
     const prior = priorHouseholdKeys.get(key) ?? new Set<string>()
     prior.add(alias)
     priorHouseholdKeys.set(key, prior)
@@ -1169,9 +1190,7 @@ function groupHAEventsIntoSeries(
     const keyUid = `ha-cal-series-${entityId}-${key}`
     // An older installation can already hold the same key for another
     // source hour. Keep the two identities separate even after that link moves.
-    const previous = readPreviousSyncedFields(knownSeriesKeys.get(keyUid)?.payload ?? null)
-    const collision = previous?.start && previous.title &&
-      haSeriesKey({ summary: previous.title, start: previous.start, end: "" }, timezone) !== key
+    const collision = savedKeys.has(keyUid) && savedKeys.get(keyUid) !== key
     const sourceUid = keyUid + "::source"
     const seriesKeyUid = collision || knownSeriesKeys.has(sourceUid) ? sourceUid : keyUid
     // A verified exact identity takes precedence over an unavailable alias.
