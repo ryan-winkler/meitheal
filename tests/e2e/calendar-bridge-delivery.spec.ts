@@ -420,7 +420,7 @@ test("linked HA writes require a unique receipt and the same UID after restart",
     expect((await review()).actions).toEqual(["unlink"])
     ha.setCalendarEvents([provider, { ...provider, uid: "copy" }])
     expect((await review()).actions).toEqual(["unlink"])
-    for (const second of [provider, { ...provider, uid: undefined }]) {
+    for (const second of [provider, { ...provider, uid: undefined }, { ...provider, description: undefined }]) {
       ha.setCalendarEvents([provider, second])
       expect((await review()).actions).toEqual(["unlink"])
     }
@@ -495,6 +495,9 @@ test("an editor can retire, restore and separate missing-ID dates without reassi
     await syncFromHA(binding.id)
     expect((await repo.findById(task))?.description).toBe("My notes")
     await run("separate")
+    ha.setCalendarEvents([])
+    await syncFromHA(binding.id)
+    expect(await dates()).toHaveLength(3)
     ha.setCalendarEvents(events.slice(1, 3))
     await syncFromHA(binding.id)
     expect(await dates()).toEqual(expect.arrayContaining(["2027-01-01", "2027-01-08", "2027-01-15"]))

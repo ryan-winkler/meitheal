@@ -13,6 +13,7 @@ type Review = {
   remote?: Slot
   base?: Slot
   merged?: Slot
+  proposed?: Slot
   conflicts?: string[]
   rule?: string
   actions?: string[]
@@ -94,6 +95,7 @@ export function startCalendarReview(panel: HTMLDetailsElement, task: string, isC
       slot("Last shared", data.base)
       slot("Saved task", data.local)
       slot("Calendar", data.remote)
+      slot("Unconfirmed change", data.proposed)
       if (data.rule) add("p", "Entire series · " + data.rule)
       if (data.conflicts?.length) add("p", "Both copies changed the " + data.conflicts.join(" and ") + ". Choose which version of those fields to keep. Other edits will be combined.")
       if (data.actions?.includes("merge")) slot("Combined", data.merged)

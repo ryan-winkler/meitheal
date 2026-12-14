@@ -179,6 +179,8 @@ If Home Assistant omitted an ID, check whether similar dates belong together. **
 
 If the calendar cannot confirm a unique event, check the original calendar and refresh. Leave the attribution intact. Home Assistant checks around the original and saved dates and needs an event ID. A large move, an unavailable provider or a changed series can leave only disconnect available. If delivery is uncertain, an automatic retry could make a duplicate. A confirmed refusal allows a fresh review after you correct permissions.
 
+CalDAV checks the resource version as part of the write. Home Assistant checks the event again immediately before sending, but another calendar client could still change it between that check and the write. If several people are editing the same appointment, refresh the original calendar after saving.
+
 ### Send a task to Home Assistant
 
 1. Approve a Home Assistant calendar for this Board. In **Settings → Connected Services → Calendar Sync**, select the calendar and choose **Export only** or **Bidirectional**. The Home Assistant entity must allow event creation. Direct CalDAV imports are read-only.

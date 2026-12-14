@@ -154,15 +154,18 @@ export async function reviewCalendar(scope: BoardScope, input: Request) {
       const uncertain = source.source === "ha.calendar_sync" && saved.idless === true
       const canSeparate = uncertain && saved.series && !saved.rrule && source.externalId.startsWith("ha-cal-series-" + path + "-") &&
         dates.length > 1 && !decision.separate && !decision.retired && !decision.omitted?.length && !decision.from
-      if (!act) return { version: key, dates, moved, decision, uncertain, canSeparate,
+      if (!act) return { version: key, dates, moved, decision: { retired: decision.retired, omitted: decision.omitted,
+        from: decision.from, separate: decision.separate }, uncertain, canSeparate,
         message: "Confirm cancellations here. Changes affect this Board only. You can restore the dates later." }
       requireCurrent(input.version === key && ["restore", "omit", "future", "retire", "separate"].includes(act))
       requireCurrent(!decision.separate || act === "retire" || act === "restore")
-      if (act === "restore") await save(decision.separate ? { separate: true, first: decision.first } : {})
+      if (act === "restore") await save(decision.separate ? { ...decision, retired: false } : {})
       else if (act === "retire") await save({ ...decision, retired: true })
       else if (act === "separate") {
         requireCurrent(canSeparate)
-        await save({ separate: true, first: dates[0] })
+        await save({ separate: true, first: dates[0], siblings: occurrences.slice(1).map(o => ({
+          ...o, key: "ha-cal-" + path + "-" + saved.summary + "-" + o.start
+        })) })
       } else {
         requireCurrent(input.date && dates.includes(input.date))
         if (act === "future") await save({ ...decision, from: input.date })
@@ -181,10 +184,12 @@ export async function reviewCalendar(scope: BoardScope, input: Request) {
       await save({ ...link, closed: "detached" })
       return { changed: true }
     }
+    const pendingMessage = () => link?.pending ? "The previous " +
+      ({ create: "creation", update: "update", delete: "deletion" })[link.pending] + " is unconfirmed. " : ""
     const disconnectedOnly = (message: string) => {
       requireCurrent(!act)
-      return link ? { version: detachVersion, base: link.base, actions: ["unlink"], rule: link.rule,
-        message: (link.pending ? "The last change is unconfirmed. " : "") + message } : { message }
+      return link ? { version: detachVersion, base: link.base, proposed: link.proposed, actions: ["unlink"], rule: link.rule,
+        message: pendingMessage() + message } : { message }
     }
     if (!target.open || hasCalendarSyncOptOut(task.labels))
       return disconnectedOnly("Sharing is disabled for this task or calendar.")
@@ -227,7 +232,7 @@ export async function reviewCalendar(scope: BoardScope, input: Request) {
       return { changed: true }
     }
 
-    const remote = await destination.read(link, local).catch(() => null)
+    const remote = await destination.read(link, local).catch(() => undefined)
     requireCurrent(await current())
     if (remote && link.pending === "create" && !act) {
       if (binding.integration === "calendar") {
@@ -240,6 +245,9 @@ export async function reviewCalendar(scope: BoardScope, input: Request) {
     }
     const key = version(remote?.version, local)
     if (act) requireCurrent(key === input.version)
+    if (remote === undefined) return disconnectedOnly("Unable to read a compatible event. Check the original calendar and refresh.")
+    if (!remote && link.pending === "delete") return disconnectedOnly(
+      "The event was not found. Check the calendar before disconnecting. No deletion will be retried automatically.")
     if (!remote || link.uid !== remote.uid) return disconnectedOnly(
       "No unique, compatible event was confirmed. Check the original calendar or refresh later. No second event will be sent.")
     const changes = compareAppointments(link.base, local, remote.value)
@@ -259,8 +267,8 @@ export async function reviewCalendar(scope: BoardScope, input: Request) {
       if (remote.update) actions.push("push")
       if (!changes.conflicts.length && (remote.update || equal(changes.merged, changes.remote))) actions.unshift("merge")
     }
-    if (!act) return { version: key, detachVersion: version("disconnect"), ...changes, actions, rule: link.rule, message: link.pending
-      ? "The previous change is unconfirmed. Compare both copies before continuing."
+    if (!act) return { version: key, detachVersion: version("disconnect"), ...changes, actions, rule: link.rule, proposed: link.proposed, message: link.pending
+      ? pendingMessage() + "Compare both copies before continuing."
       : sync ? "Review the changes to the saved appointment." : "These dates and titles agree." }
     requireCurrent(actions.includes(act) && await current())
     if (act === "delete") {

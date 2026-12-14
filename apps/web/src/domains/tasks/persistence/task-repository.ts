@@ -1204,6 +1204,18 @@ export class TaskRepository {
         providerSummary: entity && typeof payload?.summary === "string" ? payload.summary : null,
       }
       const decision = row.review_state ? JSON.parse(String(row.review_state)) : undefined
+      // Until an independently confirmed sibling exists, keep its last
+      // occurrence visible on the original ticket, even across a restart.
+      if (entity && decision?.separate && decision.siblings?.length) {
+        const { rows } = await this.client.execute(sql`SELECT provider_event_id FROM calendar_confirmations
+          WHERE binding_id=${String(row.binding_id)} AND source='ha.calendar_sync'
+          AND provider_event_id IN (SELECT json_extract(value,'$.key') FROM json_each(${JSON.stringify(decision.siblings)}))`)
+        const known = new Set(rows.map(item => item.provider_event_id))
+        for (const sibling of decision.siblings) {
+          if (!known.has(sibling.key) && acceptsCalendarDate(decision, sibling.start, timezone))
+            addSpan(task, sibling.start, sibling.end, sibling.effective_end)
+        }
+      }
       const providerStart = payload?.start ?? payload?.dtstart
       if (Array.isArray(payload?.occurrences) && payload.occurrences.length) {
         for (const occurrence of payload.occurrences) {

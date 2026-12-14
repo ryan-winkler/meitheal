@@ -196,30 +196,49 @@ export async function haDestination(entity: string, allowed: () => Promise<boole
     async read(link, current) {
       // A server-side reference correlates a lost acknowledgement. Once an ID
       // is known, never relink to a replacement event carrying copied text.
-      const windows = new Set([link.base.start, current.start, link.proposed?.start].filter(Boolean).map(s => s!.slice(0, 10)))
-      const matches = new Map<string, CalendarEvent>()
-      for (const day of windows) {
-        const when = Date.parse(day)
-        const rows = await calendarSnapshot(entity, new Date(when - 31 * 86400000).toISOString(),
-          new Date(when + 32 * 86400000).toISOString(), allowed)
-        const frame = rows.filter(row => row.description?.split(/\r?\n/).includes("Calendar reference " + link.reference))
-        if (frame.length > 1) return null
-        const row = frame[0]
-        if (!row) continue
-        if (!row.uid?.trim() || (link.uid && row.uid !== link.uid)) return null
-        matches.set(fingerprint(row), row)
+      const find = async () => {
+        const windows = new Set([link.base.start, current.start, link.proposed?.start].filter(Boolean).map(s => s!.slice(0, 10)))
+        const seen = new Map<string, Set<string>>()
+        const matches = new Map<string, CalendarEvent>()
+        for (const day of windows) {
+          const when = Date.parse(day)
+          const rows = await calendarSnapshot(entity, new Date(when - 31 * 86400000).toISOString(),
+            new Date(when + 32 * 86400000).toISOString(), allowed)
+          const ids = new Set<string>()
+          for (const row of rows) {
+            if (!row.uid) continue
+            const versions = seen.get(row.uid) ?? new Set<string>()
+            if (ids.has(row.uid)) versions.add("duplicate")
+            ids.add(row.uid)
+            versions.add(fingerprint(row))
+            seen.set(row.uid, versions)
+          }
+          const frame = rows.filter(row => row.description?.split(/\r?\n/).includes("Calendar reference " + link.reference))
+          if (frame.length > 1) return null
+          const row = frame[0]
+          if (!row) continue
+          if (!row.uid?.trim() || (link.uid && row.uid !== link.uid)) return null
+          matches.set(fingerprint(row), row)
+        }
+        const event = [...matches.values()][0]
+        if (matches.size !== 1 || !event?.uid || seen.get(event.uid)?.size !== 1 || event.rrule || event.recurrence_id) return null
+        if (!link.uid && (bound(event.start) !== bound(link.base.start) || bound(event.end) !== bound(link.base.end) ||
+            event.summary !== link.base.title)) return null
+        return event
       }
-      const event = [...matches.values()][0]
-      if (matches.size !== 1 || !event?.uid || event.rrule || event.recurrence_id) return null
-      if (!link.uid && (bound(event.start) !== bound(link.base.start) || bound(event.end) !== bound(link.base.end) ||
-          event.summary !== link.base.title)) return null
+      const event = await find()
+      if (!event?.uid) return null
       const uid = event.uid
+      const unchanged = async () => {
+        const latest = await find()
+        return !!latest && fingerprint(latest) === fingerprint(event) && await allowed()
+      }
       return {
         uid, value: { title: event.summary, start: event.start, end: event.end }, version: fingerprint(event),
-        update: features & CalendarFeature.UPDATE_EVENT ? async next => writeCalendarEvent(entity, allowed, {
+        update: features & CalendarFeature.UPDATE_EVENT ? async next => writeCalendarEvent(entity, unchanged, {
           action: "update", uid, event: { ...body(link, next), description: event.description, location: event.location },
         }) : null,
-        remove: features & CalendarFeature.DELETE_EVENT ? async () => writeCalendarEvent(entity, allowed, { action: "delete", uid }) : null,
+        remove: features & CalendarFeature.DELETE_EVENT ? async () => writeCalendarEvent(entity, unchanged, { action: "delete", uid }) : null,
       }
     },
   }
