@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { createRequire } from "node:module"
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { test, expect } from "@playwright/test";
@@ -39,6 +40,13 @@ test("required governance files exist", () => {
     expect(existsSync(join(repoRoot, file)), `Missing ${file}`).toBeTruthy();
   }
 });
+
+test("automated release notes stay in the review so CI keeps running on the same commit", () => {
+  const { parse } = createRequire(join(repoRoot, "apps/web/package.json"))("yaml")
+  const { reviews } = parse(readFileSync(join(repoRoot, ".coderabbit.yaml"), "utf8"))
+  expect(reviews.high_level_summary).toBe(true)
+  expect(reviews.high_level_summary_in_walkthrough).toBe(true)
+})
 
 test("repository guidance covers Astro, Home Assistant, and domain boundaries", () => {
   const guidance = readFileSync(join(repoRoot, "AGENTS.md"), "utf8");
