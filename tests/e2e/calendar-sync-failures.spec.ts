@@ -261,7 +261,7 @@ test("a reconnect during startup calendar selection starts exactly one HA import
   }
 })
 
-test("stale reconciliation failure reports partial committed imports through both manual routes", async ({
+test("legacy link cleanup failure reports partial committed imports through both manual routes", async ({
   environment: { db, ha }
 }) => {
   ha.setCalendarEvents([event("removed"), event("remaining")])
@@ -270,8 +270,10 @@ test("stale reconciliation failure reports partial committed imports through bot
     .poll(async () => (await getCalendarSyncStatus(fixture.scope)).lastSyncEventCount)
     .toBe(2)
   await expect.poll(async () => (await syncFromHA(fixture.binding.id)).skipped ?? null).toBeNull()
-  await db.execute(`CREATE TRIGGER fail_stale BEFORE UPDATE OF status ON tasks WHEN OLD.title = 'removed'
-    BEGIN SELECT RAISE(ABORT, 'fixture stale update blocked'); END`)
+  // Model an older release that linked household work by title.
+  await db.execute("UPDATE tasks SET source = 'user', created_by = NULL, idempotency_key = 'manual' WHERE title = 'removed'")
+  await db.execute(`CREATE TRIGGER fail_stale BEFORE DELETE ON calendar_confirmations WHEN OLD.provider_event_id = 'removed'
+    BEGIN SELECT RAISE(ABORT, 'fixture unlink blocked'); END`)
   ha.setCalendarEvents([event("remaining"), event("new-import")])
   const response = await requestSync(haManualSync)
   expect(response.status).toBe(502)
@@ -298,7 +300,8 @@ test("stale reconciliation failure reports partial committed imports through bot
   expect(await repaired.json()).toMatchObject({ ok: true, created: 0, updated: 2, total: 2 })
   expect(
     (await db.execute("SELECT status FROM tasks WHERE title = 'removed'")).rows[0]?.status
-  ).toBe("complete")
+  ).toBe("pending")
+  expect((await db.execute("SELECT task_id FROM calendar_confirmations WHERE provider_event_id = 'removed'")).rows).toEqual([])
   expect((await getCalendarSyncStatus(fixture.scope)).lastSyncError).toBeNull()
 })
 
@@ -408,3 +411,141 @@ test("the legacy enable action respects a saved selection, direction and manual 
   expect(getCalendarSyncConfigs()).toHaveLength(0)
   expect(ha.serviceCalls.some(call => call.service === "get_events")).toBe(false)
 })
+
+test("HA omission, restart and a different UID with the same title preserve the original task", async ({
+  environment: { db, ha }
+}) => {
+  const first = event("service")
+  ha.setCalendarEvents([first])
+  await start(0)
+  expect((await requestSync()).status).toBe(200)
+  const snapshot = async () => (await db.execute(`SELECT t.id, t.status, t.updated_at, t.due_date,
+    c.provider_event_id, c.payload FROM tasks t JOIN calendar_confirmations c ON t.id = c.task_id
+    WHERE c.provider_event_id = 'service'`)).rows
+  const original = await snapshot()
+  expect(original).toMatchObject([{ status: "pending" }])
+  ha.setCalendarEvents([])
+  expect((await requestSync()).status).toBe(200)
+  expect(await snapshot()).toEqual(original)
+  stopCalendarSync()
+  await start(0)
+  ha.setCalendarEvents([event("another")])
+  expect((await requestSync(haManualSync)).status).toBe(200)
+  expect(await snapshot()).toEqual(original)
+  const other = { ...first, uid: "second-service" }
+  ha.setCalendarEvents([other])
+  expect((await requestSync()).status).toBe(200)
+  expect(await snapshot()).toEqual(original)
+  ha.setCalendarEvents([other, { ...first, start: first.start.replace("T10", "T09") }])
+  expect((await requestSync()).status).toBe(200)
+  expect(await snapshot()).toMatchObject([{ id: original[0]?.id, status: "pending", due_date: first.start.replace("T10", "T09") }])
+  expect((await db.execute("SELECT id FROM tasks WHERE title = 'service'")).rows).toHaveLength(2)
+})
+
+test("a household rename cannot become the identity of a different appointment", async ({
+  environment: { db, ha }
+}) => {
+  const { uid, ...first } = event("Vet")
+  ha.setCalendarEvents([first])
+  await start(0)
+  expect((await requestSync()).status).toBe(200)
+  await db.execute("UPDATE tasks SET title = 'Dentist' WHERE title = 'Vet'")
+  const original = async () => (await db.execute(`SELECT t.id, t.title, t.due_date, c.provider_event_id
+    FROM tasks t JOIN calendar_confirmations c ON t.id = c.task_id WHERE c.provider_event_id LIKE '%-Vet-%'`)).rows
+  const saved = await original()
+  expect(saved).toMatchObject([{ title: "Dentist" }])
+  ha.setCalendarEvents([{ ...first, summary: "Dentist", start: first.start.replace("T10", "T09") }])
+  expect((await requestSync()).status).toBe(200)
+  expect(await original()).toEqual(saved)
+  expect((await db.execute("SELECT id FROM tasks WHERE title = 'Dentist'")).rows).toHaveLength(2)
+})
+
+for (const deletion of ["recorded", "unproven"]) {
+  test(`a ${deletion} deletion cannot take a same-title move or create a duplicate`, async ({
+    environment: { db, ha }
+  }) => {
+    const { TaskRepository } = await import("../../apps/web/src/domains/tasks")
+    const { uid, ...first } = event("Gym")
+    const second = { ...first, start: first.start.replace("T10", "T12"), end: first.end.replace("T11", "T13") }
+    ha.setCalendarEvents([first, second])
+    await start(0)
+    expect((await requestSync()).status).toBe(200)
+    const rows = (await db.execute("SELECT id FROM tasks ORDER BY due_date")).rows
+    expect(rows).toHaveLength(2)
+    if (deletion === "recorded") {
+      expect(await new TaskRepository(db, fixture.scope).deleteTask(String(rows[0]?.id))).toBe(true)
+    } else {
+      await db.execute({ sql: "DELETE FROM tasks WHERE id = ?", args: [String(rows[0]?.id)] })
+    }
+    const moved = { ...first, start: first.start.replace("T10", "T09") }
+    ha.setCalendarEvents([first, moved])
+    expect((await requestSync()).status).toBe(200)
+    const gym = await new TaskRepository(db, fixture.scope).findAll({ limit: 10 })
+    expect(gym.tasks).toMatchObject([{ id: rows[1]?.id, due_date: moved.start }])
+  })
+}
+
+test("a weekly series does not obscure a single same-title move", async ({ environment: { db, ha } }) => {
+  const { uid, ...first } = event("Swim")
+  ha.setCalendarEvents([first])
+  await start(0)
+  expect((await requestSync()).status).toBe(200)
+  const original = (await db.execute("SELECT id FROM tasks WHERE title = 'Swim'")).rows[0]!
+  const moved = { ...first, start: first.start.replace("T10", "T09") }
+  const weekly = [1, 8, 15].map(offset => {
+    const day = new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10)
+    return { summary: first.summary, start: day + "T15:00:00+00:00", end: day + "T16:00:00+00:00" }
+  })
+  ha.setCalendarEvents([...weekly, moved])
+  expect((await requestSync()).status).toBe(200)
+  const tasks = (await db.execute("SELECT id, due_date FROM tasks WHERE title = 'Swim'")).rows
+  expect(tasks).toHaveLength(2)
+  expect(tasks).toContainEqual({ id: original.id, due_date: moved.start })
+})
+
+test("a same-title appointment at another hour cannot take an absent HA series", async ({
+  environment: { db, ha }
+}) => {
+  const swim = (offset: number, hour: number) => {
+    const day = new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10)
+    return { summary: "Swim", start: day + "T" + hour + ":00:00+00:00", end: day + "T" + (hour + 1) + ":00:00+00:00" }
+  }
+  ha.setCalendarEvents([swim(1, 15), swim(8, 15), swim(15, 15)])
+  await start(0)
+  expect((await requestSync()).status).toBe(200)
+  const series = async () => (await db.execute("SELECT task_id, provider_event_id, payload FROM calendar_confirmations WHERE provider_event_id LIKE 'ha-cal-series-%'")).rows
+  const original = await series()
+  expect(original).toHaveLength(1)
+  ha.setCalendarEvents([swim(1, 17)])
+  expect((await requestSync()).status).toBe(200)
+  expect(await series()).toEqual(original)
+  ha.setCalendarEvents([swim(1, 17), swim(8, 17)])
+  expect((await requestSync()).status).toBe(200)
+  expect(await series()).toEqual(original)
+  ha.setCalendarEvents([swim(1, 15), swim(8, 15), swim(1, 17), swim(8, 17)])
+  expect((await requestSync()).status).toBe(200)
+  expect(await series()).toMatchObject([{ task_id: original[0]?.task_id }])
+  expect((await db.execute("SELECT id FROM tasks WHERE title = 'Swim'")).rows).toHaveLength(3)
+})
+
+for (const count of [1, 2]) {
+  test(`an ambiguous move from ${count} to ${3 - count} appointments keeps the previous links`, async ({
+    environment: { db, ha }
+  }) => {
+    const { uid, ...first } = event("Pool")
+    const at = (hour: number) => ({
+      ...first, start: first.start.replace("T10", "T" + hour), end: first.end.replace("T11", "T" + (hour + 1))
+    })
+    ha.setCalendarEvents([at(11), at(12)].slice(0, count))
+    await start(0)
+    expect((await requestSync()).status).toBe(200)
+    const read = async () => (await db.execute("SELECT task_id, provider_event_id FROM calendar_confirmations")).rows
+    const saved = await read()
+    expect(saved).toHaveLength(count)
+    ha.setCalendarEvents([at(13), at(14)].slice(0, 3 - count))
+    expect((await requestSync()).status).toBe(200)
+    const current = await read()
+    expect(current).toHaveLength(3)
+    expect(current).toEqual(expect.arrayContaining(saved))
+  })
+}

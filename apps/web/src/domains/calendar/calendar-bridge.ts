@@ -1013,6 +1013,12 @@ function haSeriesKey(evt: CalendarEvent, timezone: string): string {
   return `${normSummary}::${timeKey}`
 }
 
+function householdSeriesKey(evt: CalendarEvent, timezone: string): string {
+  const start = evt.start.trim()
+  const time = DATE_ONLY_PATTERN.test(start) ? "all-day" : (formatTimeInZone(start, timezone) ?? start)
+  return `${normalizeCalendarEventSummary(evt.summary ?? "")}::${time}`
+}
+
 /** Series-key confirmation IDs the ID-less events of this sync could use. */
 export function haSeriesKeyUids(
   entityId: string,
@@ -1023,7 +1029,10 @@ export function haSeriesKeyUids(
     ...new Set(
       events
         .filter((evt) => !evt.uid?.trim())
-        .map((evt) => `ha-cal-series-${entityId}-${haSeriesKey(evt, timezone)}`)
+        .flatMap(evt => {
+          const key = `ha-cal-series-${entityId}-${haSeriesKey(evt, timezone)}`
+          return [key, key + "::source", `ha-cal-series-${entityId}-${householdSeriesKey(evt, timezone)}`]
+        })
     )
   ]
 }
@@ -1065,16 +1074,26 @@ export function isRegularHASeries(starts: string[], timezone: string): boolean {
   return missing <= Math.floor(days.length / 4)
 }
 
+// Only timestamps with an explicit zone identify an instant independently
+// of the server clock. Never infer one for a floating or all-day event.
+function haOccurrenceKey(summary: string, start: string): string | null {
+  if (!/(?:Z|[+-]\d{2}:?\d{2})$/i.test(start.trim())) return null
+  const instant = Date.parse(start)
+  return Number.isFinite(instant) ? `${normalizeCalendarEventSummary(summary)}::${instant}` : null
+}
+
 function groupHAEventsIntoSeries(
   entityId: string,
   events: CalendarEvent[],
   todayStr: string,
   timezone: string,
   /** Series keys that already have a task: such a series stays grouped while fewer dates are visible. */
-  knownSeriesKeys: ReadonlySet<string> = new Set()
+  knownSeriesKeys: ReadonlyMap<string, { payload?: string | null | undefined; suppressed?: boolean }>
 ): GroupedCalendarSeries<CalendarEvent>[] {
   const withUid = new Map<string, CalendarEvent[]>()
   const withoutUid = new Map<string, CalendarEvent[]>()
+  const incomingKeys = new Map<string, string | null>()
+  const savedKeys = new Map<string, string>()
   // Earlier releases keyed ID-less series by household-time wall clock. Keep those
   // keys as lookup candidates so existing tasks (completed or renamed) are adopted.
   const priorHouseholdKeys = new Map<string, Set<string>>()
@@ -1088,21 +1107,45 @@ function groupHAEventsIntoSeries(
       continue
     }
 
-    const normSummary = normalizeCalendarEventSummary(evt.summary ?? "")
-    const isAllDay = DATE_ONLY_PATTERN.test(evt.start.trim())
     const key = haSeriesKey(evt, timezone)
     const group = withoutUid.get(key) ?? []
     group.push(evt)
     withoutUid.set(key, group)
-    const priorTimeKey = isAllDay
-      ? "all-day"
-      : (formatTimeInZone(evt.start.trim(), timezone) ?? evt.start.trim())
-    const priorKey = `${normSummary}::${priorTimeKey}`
-    if (priorKey !== key) {
-      const prior = priorHouseholdKeys.get(key) ?? new Set<string>()
-      prior.add(`ha-cal-series-${entityId}-${priorKey}`)
-      priorHouseholdKeys.set(key, prior)
+    const occurrence = haOccurrenceKey(evt.summary ?? "", evt.start)
+    if (occurrence) {
+      const earlier = incomingKeys.get(occurrence)
+      incomingKeys.set(occurrence, earlier === undefined || earlier === key ? key : null)
     }
+    const priorKey = householdSeriesKey(evt, timezone)
+    if (priorKey !== key) {
+      const alias = `ha-cal-series-${entityId}-${priorKey}`
+      if (knownSeriesKeys.get(alias)?.suppressed) {
+        const prior = priorHouseholdKeys.get(key) ?? new Set<string>()
+        prior.add(alias)
+        priorHouseholdKeys.set(key, prior)
+      }
+    }
+  }
+
+  // The household and source clocks may change on different dates. Resolve
+  // a previous household key from its stored date, not the current offset.
+  const prefix = `ha-cal-series-${entityId}-`
+  for (const [alias, saved] of knownSeriesKeys) {
+    if (!alias.startsWith(prefix) || saved.suppressed) continue
+    const previous = readPreviousSyncedFields(saved.payload ?? null)
+    if (!previous?.title || !previous.start) continue
+    const original = { summary: previous.title, start: previous.start, end: "" }
+    // A provider can switch between Z and a numeric offset. Prefer a
+    // unique match on title and instant over the spelling of the hour.
+    const occurrence = haOccurrenceKey(previous.title, previous.start)
+    const matched = occurrence && incomingKeys.get(occurrence)
+    const key = matched ?? haSeriesKey(original, timezone)
+    savedKeys.set(alias, key)
+    if (!withoutUid.has(key) || alias === prefix + key) continue
+    if (!matched && alias !== prefix + householdSeriesKey(original, timezone)) continue
+    const prior = priorHouseholdKeys.get(key) ?? new Set<string>()
+    prior.add(alias)
+    priorHouseholdKeys.set(key, prior)
   }
 
   const seriesList: GroupedCalendarSeries<CalendarEvent>[] = []
@@ -1144,13 +1187,31 @@ function groupHAEventsIntoSeries(
 
   for (const [key, group] of withoutUid) {
     const legacyPerOcc = group.map((evt) => `ha-cal-${entityId}-${evt.summary}-${evt.start}`)
-    const seriesKeyUid = `ha-cal-series-${entityId}-${key}`
-    const priorKeys = [...(priorHouseholdKeys.get(key) ?? [])]
+    const keyUid = `ha-cal-series-${entityId}-${key}`
+    // An older installation can already hold the same key for another
+    // source hour. Keep the two identities separate even after that link moves.
+    const collision = savedKeys.has(keyUid) && savedKeys.get(keyUid) !== key
+    const sourceUid = keyUid + "::source"
+    const seriesKeyUid = collision || knownSeriesKeys.has(sourceUid) ? sourceUid : keyUid
+    // A verified exact identity takes precedence over an unavailable alias.
+    const priorKeys = knownSeriesKeys.has(seriesKeyUid) ? [] : [...(priorHouseholdKeys.get(key) ?? [])]
+    // An unverified alias cannot group or suppress independently confirmed
+    // appointments. Keep unknown dates withheld until the alias is resolved.
+    if (priorKeys.some(alias => knownSeriesKeys.get(alias)?.suppressed)) {
+      const handled = new Set<string>()
+      group.forEach((evt, index) => {
+        const id = legacyPerOcc[index]!
+        if (handled.has(id)) return
+        handled.add(id)
+        finalizeGroup(id, [id], [evt], knownSeriesKeys.has(id) ? [] : priorKeys)
+      })
+      continue
+    }
     // Keep the series key even when this response has only one date. Rewriting
     // it to that occurrence's key would lose the evidence needed on the next
     // sync, when two dates are not enough to infer a new series.
     const grouped =
-      knownSeriesKeys.has(seriesKeyUid) ||
+      knownSeriesKeys.has(seriesKeyUid) || priorKeys.length > 0 ||
       isRegularHASeries(
         group.map((evt) => evt.start),
         timezone
@@ -1242,37 +1303,31 @@ async function _syncEntityFromHAInner(
       }
     }
 
-    const seriesKeyCandidates = haSeriesKeyUids(entityId, inboundEvents, timezone)
-    const knownSeriesKeys = new Set<string>(
-      seriesKeyCandidates.length > 0
-        ? (
-            await mod.findTasksByExternalSyncIds(
-              { source: "calendar", entityId, externalIds: seriesKeyCandidates },
-              context
-            )
-          ).keys()
-        : []
+    const repository = new TaskRepository(client, context.scope)
+    const references = await repository.listCalendarSyncReferences(context, entityId)
+    // Resolve occurrence and series keys in one scoped lookup before
+    // grouping. Only keys used by the final groups can claim a task.
+    const candidates = new Set(haSeriesKeyUids(entityId, inboundEvents, timezone))
+    for (const ref of references) {
+      if (ref.source === "ha.calendar_sync" && !ref.suppressed && ref.externalId.startsWith(`ha-cal-series-${entityId}-`))
+        candidates.add(ref.externalId)
+    }
+    for (const evt of inboundEvents) {
+      candidates.add(evt.uid?.trim() || `ha-cal-${entityId}-${evt.summary}-${evt.start}`)
+    }
+    const existingLookup = await mod.findTasksByExternalSyncIds(
+      { source: "calendar", entityId, externalIds: [...candidates] },
+      context
     )
     const seriesList = groupHAEventsIntoSeries(
       entityId,
       inboundEvents,
       todayStr,
       timezone,
-      knownSeriesKeys
+      existingLookup
     )
-
-    // Batch dedup: pre-fetch existing provider_event_ids scoped to entityId in <= 200-param chunks
-    const lookupUids = Array.from(
-      new Set(seriesList.flatMap((s) => [...s.legacyCandidateUids, ...s.aliasCandidateUids]))
-    )
-    const existingLookup = await mod.findTasksByExternalSyncIds(
-      {
-        source: "calendar",
-        entityId,
-        externalIds: lookupUids
-      },
-      context
-    )
+    const used = new Set(seriesList.flatMap(series => [...series.legacyCandidateUids, ...series.aliasCandidateUids]))
+    for (const key of existingLookup.keys()) if (!used.has(key)) existingLookup.delete(key)
     const existingMap = new Map<string, string>()
     const suppressedUids = new Set<string>()
     for (const [uid, match] of existingLookup.entries()) {
@@ -1318,6 +1373,11 @@ async function _syncEntityFromHAInner(
     }
     for (const series of seriesList) {
       if (series.legacyCandidateUids.some((candidate) => existingMap.has(candidate))) continue
+      const deletedAlias = series.aliasCandidateUids.find(candidate => tombstones.has(candidate))
+      if (deletedAlias) {
+        series.legacyCandidateUids.push(deletedAlias)
+        continue
+      }
       const alias = series.aliasCandidateUids.find((candidate) => {
         const taskId = existingMap.get(candidate)
         return taskId !== undefined && !keyOwnedTaskIds.has(taskId)
@@ -1328,8 +1388,6 @@ async function _syncEntityFromHAInner(
       }
     }
 
-    const repository = new TaskRepository(client, context.scope)
-    const references = await repository.listCalendarSyncReferences(context, entityId)
     // A rescheduled live task retains its opaque operation history. If its old
     // external key returns as a separate event, use the current proven reference
     // incarnation rather than replaying that original creation onto the moved task.
@@ -1353,46 +1411,41 @@ async function _syncEntityFromHAInner(
     const seriesKeys = new Set(
       seriesList.flatMap((series) => [series.seriesUid, ...series.legacyCandidateUids])
     )
-    const claimedTaskIds = new Set(existingMap.values()),
-      stillLinked = new Set(
-        references
-          .filter((reference) => seriesKeys.has(reference.externalId))
-          .map((reference) => reference.taskId)
-      )
-    const openTitleToTaskId = new Map<string, string>()
-    // Compatibility title matching is restricted to this exact binding's proven links.
+    // A title is only a compatibility hint for an ID-less move. Require a
+    // unique unmatched appointment, one old link and the original title.
+    // Known deletions and suppressed entries already have their own identity.
+    type Reference = (typeof references)[number]
+    type Series = (typeof seriesList)[number]
+    const unmatched = new Map<string, Series | null>()
     for (const series of seriesList) {
-      if (series.legacyCandidateUids.some((key) => existingMap.has(key))) continue
-      const summary = series.representative.summary
-      for (const [id, task] of referencedTasks) {
-        if (
-          task.title !== summary ||
-          isClosedStatus(String(task.status ?? "")) ||
-          claimedTaskIds.has(id) ||
-          stillLinked.has(id)
-        )
-          continue
-        if (!importedCalendarFields(task, context.binding.id))
-          continue
-        openTitleToTaskId.set(summary, id)
-        claimedTaskIds.add(id)
-        break
-      }
+      const { summary, uid } = series.representative
+      if (!summary || uid?.trim() ||
+          series.recurrenceRule || series.occurrences.length !== 1 || series.representative.recurrence_id ||
+          series.seriesUid.startsWith(`ha-cal-series-${entityId}-`) ||
+          series.legacyCandidateUids.some(key => existingMap.has(key) || tombstones.has(key) || suppressedUids.has(key)) ||
+          series.aliasCandidateUids.some(key => suppressedUids.has(key) || tombstones.has(key))) continue
+      unmatched.set(summary, unmatched.has(summary) ? null : series)
+    }
+    const byTask = new Map<string, Reference | null>()
+    for (const ref of references) {
+      if (ref.source !== "ha.calendar_sync" || ref.taskDeleted || ref.suppressed) continue
+      byTask.set(ref.taskId, byTask.has(ref.taskId) ? null : ref)
+    }
+    const moves = new Map<Series, Reference | null>()
+    for (const [id, ref] of byTask) {
+      if (!ref || seriesKeys.has(ref.externalId)) continue
+      const task = referencedTasks.get(id)
+      if (!task || typeof task.title !== "string" || isClosedStatus(String(task.status ?? "")) ||
+          !importedCalendarFields(task, context.binding.id)) continue
+      const series = unmatched.get(task.title)
+      if (!series) continue
+      const previous = readPreviousSyncedFields(ref.payload)
+      if (previous?.title !== task.title || !previous.start ||
+          previous.series || previous.rrule || previous.inferredRrule) continue
+      if (ref.externalId !== `ha-cal-${entityId}-${task.title}-${previous.start}`) continue
+      moves.set(series, moves.has(series) ? null : ref)
     }
     const currentTasks = new Map([...linkedCurrentTasks, ...referencedTasks])
-    const titleMatchedPayloads = new Map<string, string>(),
-      titleMatchedExternalIds = new Map<string, string>()
-    for (const reference of [...references].sort((a, b) => b.createdAt - a.createdAt)) {
-      if (
-        reference.source !== "ha.calendar_sync" ||
-        !openTitleToTaskId.has(String(currentTasks.get(reference.taskId)?.title ?? ""))
-      )
-        continue
-      if (reference.payload !== null && !titleMatchedPayloads.has(reference.taskId))
-        titleMatchedPayloads.set(reference.taskId, reference.payload)
-      if (!titleMatchedExternalIds.has(reference.taskId))
-        titleMatchedExternalIds.set(reference.taskId, reference.externalId)
-    }
     const touchedTaskIds = new Set<string>()
 
     // The release before series grouping linked every same-title event to one task. When
@@ -1474,15 +1527,13 @@ async function _syncEntityFromHAInner(
         replacedCalendarLinks.push({ externalId, taskId, confirmationId })
       }
       // Release old links in the same savepoint that stores the replacement.
-      for (const otherTaskId of new Set(
-        series.legacyCandidateUids.map((c) => existingMap.get(c))
-      )) {
-        if (!otherTaskId || otherTaskId === preferredTaskId) continue
-        for (const candidate of series.legacyCandidateUids) {
-          const old = existingLookup.get(candidate)
-          if (old?.taskId === otherTaskId)
-            releaseCalendarLink(candidate, otherTaskId, old.confirmationId)
-        }
+      // When grouping old occurrence links, only the matching key is
+      // rewritten. Release the other proven dates in this group as well.
+      for (const candidate of new Set(series.legacyCandidateUids)) {
+        const old = existingLookup.get(candidate)
+        if (!old || !existingMap.has(candidate) || candidate === matchedCandidateUid) continue
+        if (old.taskId !== preferredTaskId || isIdlessSeries)
+          releaseCalendarLink(candidate, old.taskId, old.confirmationId)
       }
       // A closed task an earlier release shared between same-title events (for example one
       // monthly "Rent" task completed for December while it already showed January) stays
@@ -1528,7 +1579,6 @@ async function _syncEntityFromHAInner(
           releaseCalendarLink(candidate, tombstone.taskId, tombstone.confirmationId)
         }
       }
-      let titleMatchedExternalId: string | undefined
       const previousSeries = readPreviousSyncedFields(
         matchedCandidateUid ? (existingLookup.get(matchedCandidateUid)?.payload ?? null) : null
       )
@@ -1555,42 +1605,18 @@ async function _syncEntityFromHAInner(
         }))
       })
 
-      // Fallback dedup: if UID lookup fails, check if an open task with this title exists.
-      if (!existingTaskId && evt.summary) {
-        const titleMatchedId = openTitleToTaskId.get(evt.summary)
-        if (titleMatchedId) {
-          existingTaskId = titleMatchedId
-          titleMatchedExternalId = titleMatchedExternalIds.get(titleMatchedId)
-          // One task links to one event. Another new event with this title gets its own task.
-          openTitleToTaskId.delete(evt.summary)
-          if (!titleMatchedExternalId) {
-            mutations.push({
-              kind: "link",
-              taskId: existingTaskId,
-              createdAt: nowMs,
-              confirmation: {
-                source: "calendar",
-                entityId,
-                externalId: uid,
-                confirmationSource: "ha.calendar_sync",
-                payload: confirmationPayload
-              }
-            })
-            mutationSummaries.push(evt.summary)
-          }
-        }
-      }
-
+      const moved = existingTaskId ? null : moves.get(series)
+      if (moved) existingTaskId = moved.taskId
       if (existingTaskId) {
         touchedTaskIds.add(existingTaskId)
         const inboundDesc = stripMeithealAttribution(evt.description)
-
         const currentTask = currentTasks.get(existingTaskId)
+        const previousPayload = matchedCandidateUid
+          ? (existingLookup.get(matchedCandidateUid)?.payload ?? null)
+          : (moved?.payload ?? null)
         const plan = planInboundCalendarUpdate(
           currentTask,
-          matchedCandidateUid
-            ? (existingLookup.get(matchedCandidateUid)?.payload ?? null)
-            : (titleMatchedPayloads.get(existingTaskId) ?? null),
+          previousPayload,
           {
             title: evt.summary,
             location: evt.location,
@@ -1606,9 +1632,6 @@ async function _syncEntityFromHAInner(
         // so a calendar edit does not bump its updated_at.
         const keepClosed =
           isClosedStatus(String(currentTask?.status ?? "")) && plan.status === undefined
-        const previousPayload = matchedCandidateUid
-          ? (existingLookup.get(matchedCandidateUid)?.payload ?? null)
-          : (titleMatchedPayloads.get(existingTaskId) ?? null)
         mutations.push({
           kind: "update",
           taskId: existingTaskId,
@@ -1620,7 +1643,7 @@ async function _syncEntityFromHAInner(
             source: "calendar",
             entityId,
             externalId: uid,
-            previousExternalId: matchedCandidateUid ?? titleMatchedExternalId ?? uid,
+            previousExternalId: matchedCandidateUid ?? moved?.externalId ?? uid,
             confirmationSource: "ha.calendar_sync",
             payload: baselinePayload(currentTask, plan, previousPayload, confirmationPayload)
           }
@@ -1699,93 +1722,21 @@ async function _syncEntityFromHAInner(
       }
     }
 
-    // Stale event detection: archive tasks whose calendar events were deleted
-    // Only run when no per-event errors to avoid false positives from partial API failures
-    // Scoped to import/bidirectional modes — export-only never creates inbound tasks
-    const staleMode = state?.config.syncMode ?? "bidirectional"
-    if (errors === 0 && events.length > 0 && staleMode !== "export") {
+    // The rolling HA window proves presence only. Missing dates can reflect
+    // a move, a partial response or an event outside the window. Keep the
+    // last confirmed import, including its occurrences and completion state.
+    if (errors === 0 && state.config.syncMode !== "export") {
       try {
-        const staleReferences = await repository.listCalendarSyncReferences(context, entityId)
-        const staleTasks = await readSyncedTaskFields(
-          context,
-          staleReferences
-            .filter((reference) => !reference.taskDeleted && !reference.suppressed)
-            .map((reference) => reference.taskId)
+        // Only release legacy links to household work that the calendar
+        // never owned. Replaced aliases are handled in the mutation. The repository
+        // rechecks the exact reference and binding under the write lock.
+        const obsolete = references.filter(row =>
+          row.source === "ha.calendar_sync" && !row.taskDeleted && !row.suppressed &&
+          !seriesKeys.has(row.externalId) && referencedTasks.has(row.taskId) &&
+          !syncMayKeep(row.taskId)
         )
-        // Missing tasks leave a tombstone, even if the event disappears and returns.
-        // Every key a present series can be known by is current, so legacy per-occurrence
-        // confirmations grouped into a series are not completed as deleted events.
-        const currentUids = new Set(
-          seriesList.flatMap((s) => [s.seriesUid, ...s.legacyCandidateUids])
-        )
-        for (const row of staleReferences) {
-          if (row.source !== "ha.calendar_sync" || row.taskDeleted || row.suppressed) continue
-          const staleTask = staleTasks.get(row.taskId)
-          if (!staleTask) continue
-          const createdBySync = importedCalendarFields(staleTask, context.binding.id)
-          let priorPayload: Record<string, unknown> = {}
-          try {
-            priorPayload = JSON.parse(row.payload ?? "{}")
-          } catch {
-            /* malformed payload cannot invent occurrences */
-          }
-          const eventUid = row.externalId
-          // A task this sync just matched to a present event is not stale, even when an
-          // older key for it (an ID-less event's previous title or time) is gone.
-          if (!currentUids.has(eventUid)) {
-            const taskId = row.taskId
-            // Already archived and already without badges: nothing to write. Old releases
-            // left one such row per past occurrence, so rewriting them every sync would
-            // grow without bound.
-            if (
-              !touchedTaskIds.has(taskId) &&
-              createdBySync &&
-              isClosedStatus(String(staleTask.status ?? "")) &&
-              !Object.hasOwn(priorPayload, "occurrences")
-            )
-              continue
-            // A task created in Meitheal that sync only matched by title belongs to the
-            // household: its event going away unlinks it instead of completing it, so a
-            // repeating Event task keeps creating its next occurrence.
-            if (touchedTaskIds.has(taskId) || !createdBySync) {
-              await repository.releaseSyncCalendarReferences(context, [
-                { confirmationId: row.confirmationId, taskId, externalId: row.externalId }
-              ])
-            } else {
-              delete priorPayload.occurrences
-              const reconciled = await mod.commitSyncMutationChunks(
-                [
-                  {
-                    kind: "update",
-                    taskId,
-                    status: STATUS.COMPLETE,
-                    expected: { status: String(staleTask.status ?? "") },
-                    confirmation: {
-                      source: "calendar",
-                      entityId,
-                      externalId: row.externalId,
-                      confirmationId: row.confirmationId,
-                      confirmationSource: "ha.calendar_sync",
-                      payload: JSON.stringify(priorPayload)
-                    }
-                  }
-                ],
-                context,
-                { signal: state.abortController.signal }
-              )
-              if (reconciled.errors.length)
-                throw new Error("Calendar reconciliation is unavailable")
-              logger.log("info", {
-                event: "calendar.sync.stale_archived",
-                domain: "calendar",
-                component: "calendar-bridge",
-                request_id: SYS_REQ,
-                message: "Archived a task whose calendar event no longer exists"
-              })
-            }
-          }
-        }
-      } catch (staleErr) {
+        if (obsolete.length) await repository.releaseSyncCalendarReferences(context, obsolete)
+      } catch {
         errors++
         logger.log("warn", {
           event: "calendar.sync.stale_check_failed",

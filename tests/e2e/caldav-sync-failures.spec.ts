@@ -1068,3 +1068,32 @@ test("Plan time limits provider requests and keeps other results when a collecti
     expect(partial.coverage).toMatchObject({ complete: false, configured: 6, checked: 4, failed: 1, skipped: 1 })
   } finally { release() }
 })
+
+test("an empty or incomplete CalDAV collection keeps the last confirmed import", async ({
+  environment: { db, dav }
+}) => {
+  const { id, generation } = fixture.binding
+  const path = collectionId(origin, "/good/")
+  await startCalDAVSync(origin, 0, { bindingId: id, generation }, [path])
+  dav.events.good = ["original"]
+  expect(await syncCalDAVEvents(id)).toMatchObject({ created: 1 })
+  const snapshot = async () => (await db.execute(`SELECT t.id, t.status, t.updated_at, t.due_date,
+    c.provider_event_id, c.payload FROM tasks t JOIN calendar_confirmations c ON t.id = c.task_id
+    WHERE c.provider_event_id = 'original'`)).rows
+  const original = await snapshot()
+  expect(original).toMatchObject([{ status: "backlog" }])
+  dav.events.good = []
+  expect(await syncCalDAVEvents(id)).toMatchObject({ created: 0 })
+  expect(await snapshot()).toEqual(original)
+  dav.failures.add("good")
+  expect(await syncCalDAVEvents(id)).toMatchObject({ created: 0, failed: expect.any(String) })
+  expect(await snapshot()).toEqual(original)
+  dav.failures.clear()
+  dav.events.good = ["other"]
+  expect(await syncCalDAVEvents(id)).toMatchObject({ created: 1 })
+  expect(await snapshot()).toEqual(original)
+  dav.events.good.push("original")
+  expect(await syncCalDAVEvents(id)).toMatchObject({ created: 0 })
+  expect((await snapshot())[0]?.id).toBe(original[0]?.id)
+  expect((await db.execute("SELECT id FROM tasks WHERE title = 'original'")).rows).toHaveLength(1)
+})

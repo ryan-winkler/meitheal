@@ -293,6 +293,12 @@ Use this after changing the Calendar shell, `calendar-controller.ts`, or route-s
 4. Confirm clicking a month cell opens the day drawer.
 5. Confirm `Add Task` from the day drawer opens the shared task modal.
 
+### Check a missing calendar appointment
+
+Use a disposable calendar and Board. Import an appointment. Record its task ID, status and date. Move it outside the sync window and sync with no other events. Repeat with another event in the window. The original task and its last confirmed dates must survive both reads. Repeat after restarting sync. Return the appointment to the window with the same provider ID and check the original task moves. Another ID with the same title must get a separate task.
+
+For a standalone installation, repeat with an approved CalDAV collection. Interrupt one collection read and check the partial failure. Retry and confirm the same task remains linked. Check a cancelled occurrence on a returned series separately from an absent calendar.
+
 ### Check calendar selection limits
 
 Use a disposable installation. Run the calendar and CalDAV sync failure specs against the local fixtures. Save ten approved Home Assistant destinations. Try an eleventh and verify HTTP 400 with problem type `https://meitheal.local/problems/calendar-limit`. Confirm that Settings explains the limit and retains the selection for correction. The stored settings must stay intact. For an older selection above the limit, check `capacityReached` on the affected Board and reduce the selection.

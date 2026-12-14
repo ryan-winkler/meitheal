@@ -775,7 +775,7 @@ test("HA sync groups recurring occurrences (with and without UID), picks today o
   }
 })
 
-test("HA sync keys ID-less series on HA wall clock, leaves unchanged tasks alone, keeps Meitheal repeats, and clears deleted-series badges", async () => {
+test("HA sync keys ID-less series on HA wall clock, leaves unchanged tasks alone, keeps Meitheal repeats, and retains the last confirmed series", async () => {
   const previous = Object.fromEntries(
     ["MEITHEAL_DB_URL", "SUPERVISOR_TOKEN", "HA_BASE_URL", "HA_TOKEN"].map((k) => [
       k,
@@ -870,12 +870,12 @@ test("HA sync keys ID-less series on HA wall clock, leaves unchanged tasks alone
       { source: "user", total: 2 }
     ])
 
-    // Deleting the series completes its task and removes its month-grid badges.
+    // A missing series is not proof of cancellation. Keep its last confirmed dates.
     expect((await repo.getCalendarHAEventCounts(todayStr, d14, "Europe/Dublin"))[d14]).toBe(1)
     ha.setCalendarEvents([{ summary: "Bin day", start: d7, end: shiftCalendarDay(d7, 1) }])
     await syncFromHA("calendar.household")
-    const deletedCounts = await repo.getCalendarHAEventCounts(todayStr, d14, "Europe/Dublin")
-    expect(deletedCounts[d14] ?? 0).toBe(0)
+    const retainedCounts = await repo.getCalendarHAEventCounts(todayStr, d14, "Europe/Dublin")
+    expect(retainedCounts[d14]).toBe(1)
 
     // When the household's own repeating task loses its HA event, it is unlinked, not completed.
     const openBinDay = await db.execute({
@@ -1006,6 +1006,48 @@ test("HA sync adopts an ID-less series saved under the earlier household-time ke
     expect(String(key.rows[0]?.provider_event_id)).toBe(
       "ha-cal-series-calendar.household-swim::18:00"
     )
+
+    // A prior-key deletion must also survive a shortened two-date response.
+    await db.execute({
+      sql: "UPDATE calendar_confirmations SET provider_event_id = ? WHERE task_id = ?",
+      args: [`ha-cal-series-calendar.household-swim::${dublinClock(`${todayStr}T18:00:00-05:00`)}`, swimId]
+    })
+    expect(await repo.deleteTask(swimId)).toBe(true)
+    ha.setCalendarEvents([todayStr, d7].map(day => ({
+      summary: "Swim", start: day + "T18:00:00-05:00", end: day + "T19:00:00-05:00"
+    })))
+    expect((await syncFromHA("calendar.household")).created).toBe(0)
+    expect((await repo.findAll({ limit: 10 })).tasks).toHaveLength(0)
+
+    // US daylight saving starts before Dublin changes clocks. The original
+    // 23:00 key is no longer a candidate based on the March dates alone.
+    const appointment = (day: string, offset: string) => ({
+      summary: "Drawing", start: day + "T18:00:00" + offset, end: day + "T19:00:00" + offset
+    })
+    ha.setCalendarEvents(["2027-01-03", "2027-01-10", "2027-01-17"].map(day => appointment(day, "-05:00")))
+    expect((await syncFromHA("calendar.household")).created).toBe(1)
+    await db.execute("UPDATE calendar_confirmations SET provider_event_id = 'ha-cal-series-calendar.household-drawing::23:00' WHERE provider_event_id = 'ha-cal-series-calendar.household-drawing::18:00'")
+    ha.setCalendarEvents(["2027-03-14", "2027-03-21"].map(day => appointment(day, "-04:00")))
+    expect((await syncFromHA("calendar.household")).created).toBe(0)
+    const drawing = await db.execute("SELECT payload FROM calendar_confirmations WHERE provider_event_id = 'ha-cal-series-calendar.household-drawing::18:00'")
+    expect(drawing.rows).toHaveLength(1)
+    expect(JSON.parse(String(drawing.rows[0]?.payload)).occurrences).toHaveLength(2)
+
+    // Dublin is an hour ahead of UTC in July. HA can spell the very same
+    // starts with either +00:00 or Z, even after the household-key upgrade.
+    const lessons = (offset: string) => ["01", "08", "15"].map(day => ({
+      summary: "Piano", start: `2027-07-${day}T10:00:00${offset}`, end: `2027-07-${day}T11:00:00${offset}`
+    }))
+    ha.setCalendarEvents(lessons("+00:00"))
+    expect((await syncFromHA("calendar.household")).created).toBe(1)
+    const piano = await db.execute("UPDATE calendar_confirmations SET provider_event_id = 'ha-cal-series-calendar.household-piano::11:00' WHERE provider_event_id = 'ha-cal-series-calendar.household-piano::10:00' RETURNING task_id")
+    expect(piano.rows).toHaveLength(1)
+    for (const offset of ["Z", "+00:00", "Z"]) {
+      ha.setCalendarEvents(lessons(offset))
+      expect((await syncFromHA("calendar.household")).created).toBe(0)
+      const linked = await db.execute("SELECT id FROM tasks WHERE title = 'Piano'")
+      expect(linked.rows.map(row => row.id)).toEqual([piano.rows[0]?.task_id])
+    }
   } finally {
     stopCalendarSync()
     stopEntitySubscription()
@@ -1078,8 +1120,7 @@ test("HA sync keeps two ID-less series that share an earlier household-time key 
     const eveningId = String(first.rows[0]?.id)
 
     // A second series at 18:00-05:00 is 23:00 in Dublin, the key the evening series now holds.
-    ha.setCalendarEvents([
-      ...evening,
+    const earlier = [
       {
         summary: "Swim",
         start: `${todayStr}T${sharedHour}:00:00-05:00`,
@@ -1095,8 +1136,11 @@ test("HA sync keeps two ID-less series that share an earlier household-time key 
         start: `${d14}T${sharedHour}:00:00-05:00`,
         end: `${d14}T${sharedHour}:30:00-05:00`
       }
-    ])
-    await syncFromHA("calendar.household")
+    ]
+    ha.setCalendarEvents(earlier)
+    expect((await syncFromHA("calendar.household")).created).toBe(1)
+    ha.setCalendarEvents([...evening, ...earlier])
+    expect((await syncFromHA("calendar.household")).created).toBe(0)
     const both = await db.execute({
       sql: "SELECT id FROM tasks WHERE title = 'Swim' ORDER BY created_at",
       args: []
@@ -1113,6 +1157,54 @@ test("HA sync keeps two ID-less series that share an earlier household-time key 
         "ha-cal-series-calendar.household-swim::23:00"
       ].sort()
     )
+
+    // Losing the later task without a receipt must not hide a live
+    // confirmation for the earlier series, even with just two dates.
+    await db.execute({ sql: "DELETE FROM tasks WHERE id = ?", args: [eveningId] })
+    ha.setCalendarEvents(earlier.slice(0, 2))
+    expect((await syncFromHA("calendar.household")).updated).toBe(1)
+    const active = await db.execute({
+      sql: "SELECT payload FROM calendar_confirmations WHERE provider_event_id = ?",
+      args: [`ha-cal-series-calendar.household-swim::${sharedHour}:00`]
+    })
+    expect(JSON.parse(String(active.rows[0]?.payload)).occurrences).toHaveLength(2)
+
+    // Two individually confirmed dates can also share an unavailable alias.
+    const visits = earlier.slice(0, 2).map(event => ({ ...event, summary: "Visits" }))
+    const lateVisits = evening.map(event => ({ ...event, summary: "Visits" }))
+    ha.setCalendarEvents([...visits, ...lateVisits])
+    expect((await syncFromHA("calendar.household")).created).toBe(3)
+    await db.execute({
+      sql: "DELETE FROM tasks WHERE id IN (SELECT task_id FROM calendar_confirmations WHERE provider_event_id = ?)",
+      args: ["ha-cal-series-calendar.household-visits::23:00"]
+    })
+    ha.setCalendarEvents(visits.map(event => ({ ...event, end: event.end.replace(":30:", ":45:") })))
+    expect((await syncFromHA("calendar.household")).updated).toBe(2)
+    expect((await db.execute("SELECT id FROM tasks WHERE title = 'Visits' AND end_date LIKE '%:45:%'")).rows).toHaveLength(2)
+
+    // Reverse the collision. A legacy Dublin-time key already occupies the
+    // current source hour before the later appointment ever appears.
+    const early = earlier.map(event => ({ ...event, summary: "Reading" }))
+    const late = evening.map(event => ({ ...event, summary: "Reading" }))
+    ha.setCalendarEvents(early)
+    await syncFromHA("calendar.household")
+    const prior = "ha-cal-series-calendar.household-reading::23:00"
+    await db.execute({
+      sql: "UPDATE calendar_confirmations SET provider_event_id = ? WHERE provider_event_id = ?",
+      args: [prior, `ha-cal-series-calendar.household-reading::${sharedHour}:00`]
+    })
+    const priorLink = async () => (await db.execute({
+      sql: "SELECT task_id, payload FROM calendar_confirmations WHERE provider_event_id = ?", args: [prior]
+    })).rows
+    const saved = await priorLink()
+    expect(saved).toHaveLength(1)
+    ha.setCalendarEvents(late)
+    expect((await syncFromHA("calendar.household")).created).toBe(1)
+    expect(await priorLink()).toEqual(saved)
+    ha.setCalendarEvents([...early, ...late])
+    expect((await syncFromHA("calendar.household")).created).toBe(0)
+    expect((await syncFromHA("calendar.household")).created).toBe(0)
+    expect((await db.execute("SELECT id FROM tasks WHERE title = 'Reading'")).rows).toHaveLength(2)
   } finally {
     stopCalendarSync()
     stopEntitySubscription()
@@ -1387,6 +1479,17 @@ test("HA sync upgrades tasks saved by the per-occurrence release: due dates foll
         ).rows[0]?.n
       )
     ).toBe(1)
+
+    // Only the canonical series should supply badges after an upgrade.
+    ha.setCalendarEvents(binStarts.slice(0, 3).map(start => ({
+      summary: "Bin Night", start, end: start.replace("18:30", "19:00")
+    })))
+    await syncFromHA(entity)
+    const confirmations = await db.execute("SELECT payload FROM calendar_confirmations WHERE task_id = 'legacy-bin'")
+    expect(confirmations.rows).toHaveLength(1)
+    expect(JSON.parse(String(confirmations.rows[0]?.payload)).occurrences).toHaveLength(3)
+    const counts = await new TaskRepository(db, runtimeFixture.scope).getCalendarHAEventCounts(todayStr, d28, "Europe/Dublin")
+    expect(counts[d28] ?? 0).toBe(0)
   } finally {
     stopCalendarSync()
     stopEntitySubscription()

@@ -91,6 +91,8 @@ test("Board task context clears across access checks, ticket switches and denied
     await expect(page.locator("#td-title")).toHaveValue(second.title)
     await scrollDown()
     await expect(caption).toHaveText(second.title)
+    // Inspect the editor again after scrollDown has waited for the new content.
+    await expect(page.locator("#td-title")).toHaveValue(second.title)
     const previous = await caption.evaluate(node => {
       document.dispatchEvent(new CustomEvent("meitheal:board-revoked"))
       return node.textContent
