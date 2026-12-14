@@ -1,13 +1,17 @@
 ---
-import { listLocalAccounts, listLocalIdentities, localProvider, providerOnly } from "@domains/auth"
+import { listLocalAccounts, listLocalIdentities, localProvider, pairedHomeAssistant, providerOnly } from "@domains/auth"
 import { getPersistenceClient, IdentityRepository } from "@domains/tasks"
+import HomeAssistantNotice from "../auth/HomeAssistantNotice.astro"
 import BrowserDuration from "../auth/BrowserDuration.astro"
 import SettingsPanelCard from "./SettingsPanelCard.astro"
 
 const account = Astro.locals.localAccount!
 const provider = localProvider()
 const external = providerOnly() || !account.hasPassword
-const linked = provider && (await listLocalIdentities(getPersistenceClient(), account.id, account.sessionId))
+const home = pairedHomeAssistant()
+const identities = await listLocalIdentities(getPersistenceClient(), account.id, account.sessionId)
+const linkedHome = home && identities.some(entry => entry.issuer === home.issuer && !entry.suspended)
+const linked = provider && identities
   .some(entry => entry.issuer === provider.issuer && !entry.suspended)
 const people = account.isAdmin ? await listLocalAccounts(getPersistenceClient(), account.id, account.sessionId) : []
 const assignees = account.isAdmin ? (await new IdentityRepository(getPersistenceClient()).listCustomUsersMinimal())
@@ -46,9 +50,25 @@ const assignees = account.isAdmin ? (await new IdentityRepository(getPersistence
       </div>
       <p role="status"></p>
     </form>
+    {Astro.url.searchParams.has("provider") && <p role="alert">Could not verify the provider account. Try again.</p>}
+    {home && <div class="provider">
+      <h3>Home Assistant · {new URL(home.origin).host}</h3>
+      {Astro.url.searchParams.has("provider") && <p>If Home Assistant sign-in failed, review your Home Assistant security sessions and remove any unfinished Meitheal login before retrying.</p>}
+      <p class="settings-hint--sm">{linkedHome
+        ? "You can sign in to this profile with Home Assistant. Removing the link signs you out on all devices."
+        : "Verify both accounts within five minutes to use Home Assistant for this profile. Board permissions stay the same."}</p>
+      <HomeAssistantNotice />
+      <form method="post" data-session-form={linkedHome ? "unlink-ha" : "link-ha"}>
+        {external ? <p>Verify with {provider?.label} first, then sign in to Home Assistant.</p> :
+          <label><span class="form-label">Confirm your Meitheal password</span>
+            <input type="password" name="password" required autocomplete="current-password" class="form-input" />
+          </label>}
+        <button class="btn-secondary">{linkedHome ? "Unlink Home Assistant" : "Link Home Assistant"}</button>
+        <p role="status"></p>
+      </form>
+    </div>}
     {provider && <div class="provider">
       <h3>{provider.label} · {new URL(provider.issuer).host}</h3>
-      {Astro.url.searchParams.has("provider") && <p role="alert">Could not verify the provider account. Try again.</p>}
       {external ? <p>Manage your sign-in method with {provider.label}.</p> : <form method="post" data-session-form={linked ? "unlink" : "link"}>
         <label><span class="form-label">Confirm your Meitheal password</span>
           <input type="password" name="password" required autocomplete="current-password" class="form-input" />
@@ -109,11 +129,15 @@ const assignees = account.isAdmin ? (await new IdentityRepository(getPersistence
           {!external && <label><span class="form-label">Your administrator password</span>
             <input class="form-input" type="password" name="password" required autocomplete="current-password" />
           </label>}
-          <p class="settings-hint--sm">{person.disabled
-            ? provider && "After you enable this account, issue a reset code to restore provider sign-in."
+          <p class="settings-hint--sm">{!person.canReset
+            ? "Ask the host to recover this account. Enable it first if disabled."
+            : person.disabled ? providerOnly()
+              ? "After you enable this account, issue a reset code to restore provider sign-in."
+              : person.hasPassword ? "After you enable this account, the person can sign in with their existing password and reconnect other methods."
+              : "Ask the host to recover this account after enabling it."
             : "Resetting or disabling access signs this person out everywhere."}</p>
           <div class="session-actions">
-            {!person.disabled && <button class="btn-secondary" value="reset">Issue reset code</button>}
+            {!person.disabled && person.canReset && <button class="btn-secondary" value="reset">Issue reset code</button>}
             <button class="btn-secondary" value={person.disabled ? "enable" : "disable"}>{person.disabled ? "Enable account" : "Disable account"}</button>
           </div>
           <p role="status"></p>

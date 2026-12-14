@@ -10,9 +10,10 @@ const enrollment = intent.action === "enroll" ? intent.grant : null
 const profile = enrollment ?? account
 if (!profile) return signInRedirect("/sign-in")
 const manage = intent.action === "manage"
-const link = intent.action === "link"
-const title = enrollment ? "Use this account?" : manage ? intent.title : link ? "Link this account?" : "Remove this sign-in method?"
-const action = enrollment ? "confirm-enroll" : manage ? "confirm-manage" : link ? "confirm-link" : "confirm-unlink"
+const link = intent.action === "link" || intent.action === "link-ha"
+const home = pending.config === null
+const title = enrollment?.recovery ? "Restore this account?" : enrollment ? "Use this account?" : manage ? intent.title : link ? "Link this account?" : "Remove this sign-in method?"
+const action = enrollment ? "confirm-enroll" : manage ? "confirm-manage" : "confirm-" + intent.action
 ---
 <!doctype html>
 <html lang="en" {...browserSessionAttributes(account)}>
@@ -26,9 +27,16 @@ const action = enrollment ? "confirm-enroll" : manage ? "confirm-manage" : link 
     <main>
       <h1>{title}</h1>
       <p><strong>{profile.displayName}</strong> · @{profile.handle}</p>
-      <p><strong>{pending.label}</strong> · {new URL(pending.config.serverMetadata().issuer).host}</p>
-      {enrollment ? <p>Use this provider to sign in to Meitheal. Check both names before continuing.</p> :
-        !manage && <p>{link ? "Both sign-in methods will open the same profile." : "Use your Meitheal password next time."} This signs you out on all devices.</p>}
+      <p><strong><bdi>{pending.label}</bdi></strong>{pending.username && <> · <bdi>@{pending.username}</bdi></>} · {home ? new URL(pending.issuer).host : pending.issuer}</p>
+      {!home && pending.label !== pending.subject && <details>
+        <summary>Provider account identifier</summary>
+        <bdi>{pending.subject}</bdi>
+      </details>}
+      {enrollment?.recovery ? <p>Restore access with this provider. Other sign-in links stay suspended.</p> :
+        enrollment ? <p>Use this provider to sign in to Meitheal. Check both names before continuing.</p> :
+        !manage && <p>{link ? "Both sign-in methods will open the same profile." : home ? "Use your independent sign-in method next time." : "Use your Meitheal password next time."} This signs you out on all devices.</p>}
+      {home && <p>Home Assistant permissions stay in Home Assistant. This profile keeps its existing Board access.</p>}
+      {home && link && <p>This login can still work if your identity provider is offline or disables your account. Unlink it or disable the profile in Meitheal to stop access.</p>}
       <form method="post" data-session-form={action}>
         <input type="hidden" name="confirmation" value={pending.confirmation} />
         <button class="btn-primary">{enrollment ? "Confirm account" : manage ? "Confirm change" : link ? "Confirm link" : "Confirm unlink"}</button>

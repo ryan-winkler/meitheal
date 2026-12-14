@@ -1,9 +1,11 @@
 ---
-import { localProvider, providerOnly } from "@domains/auth"
+import { localProvider, pairedHomeAssistant, providerOnly } from "@domains/auth"
+import HomeAssistantNotice from "../components/auth/HomeAssistantNotice.astro"
 import BrowserDuration from "../components/auth/BrowserDuration.astro"
 import "../styles/global.css"
 if (Astro.locals.localAccount) return new Response(null, { status: 303, headers: { location: "/boards" } })
 const provider = localProvider()
+const home = pairedHomeAssistant()
 const external = providerOnly()
 const redeem = Astro.url.searchParams.get("use") === "code"
 ---
@@ -21,6 +23,7 @@ const redeem = Astro.url.searchParams.get("use") === "code"
       <img src="/logo.svg" alt="Meitheal" width="44" height="44" />
       <h1>{redeem ? "Use a one-time code" : "Sign in to Meitheal"}</h1>
       {Astro.url.searchParams.has("provider") && <p role="alert">Could not verify a linked account. Check your sign-in method and try again.</p>}
+      {Astro.url.searchParams.has("provider") && home && <p>If Home Assistant sign-in failed, review your Home Assistant security sessions and remove any unfinished Meitheal login before retrying.</p>}
       {redeem && <p>Use the handle and code from your administrator. Codes expire in 15 minutes.</p>}
       {external && !provider ? <p role="alert">Sign-in is unavailable. Ask your host to check the provider settings.</p> :
       <form method="post" data-session-form={redeem ? "redeem" : external ? "oidc" : "login"}>
@@ -32,8 +35,8 @@ const redeem = Astro.url.searchParams.get("use") === "code"
           <label><span class="form-label">One-time code</span>
             <input name="code" class="form-input" autocomplete="one-time-code" required spellcheck="false" autocapitalize="off" />
           </label>
-          <label><span class="form-label">Display name</span>
-            <input name="displayName" class="form-input" autocomplete="name" required maxlength="64" />
+          <label><span class="form-label">Display name for a new account</span>
+            <input name="displayName" class="form-input" autocomplete="name" maxlength="64" />
           </label>
         </>}
         {!external && <label>
@@ -46,8 +49,12 @@ const redeem = Astro.url.searchParams.get("use") === "code"
           <button type="submit" class="btn-primary">{redeem ? "Set password and sign in" : "Sign in"}</button>}
         {!redeem && provider && <>
           {!external && <button type="submit" class="btn-secondary" value="oidc" formnovalidate>Continue with {provider.label}</button>}
-          <label class="auto-choice"><input type="checkbox" name="automatic" /> Use an active provider session for my handle</label>
+          <label class="auto-choice"><input type="checkbox" name="automatic" autocomplete="off" /> Use an active provider session for my handle</label>
         </>}
+        {!redeem && home && <HomeAssistantNotice />}
+        {!redeem && home && <button type="submit" class="btn-secondary" value="ha" formnovalidate>
+          Continue with Home Assistant
+        </button>}
       </form>}
       <a href={redeem ? "/sign-in" : "/sign-in?use=code"}>{redeem ? (external ? "Back to sign in" : "Use my password") : "Use a setup, invitation or reset code"}</a>
     </main>

@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto"
 import type { Client } from "@libsql/client"
 import * as oidc from "openid-client"
 import { configuredProvider, standaloneOrigin } from "../../../scripts/installation-mode.mjs"
+import { exchangeHomeAssistant, pairedHomeAssistant } from "./home-assistant-proof"
 import { takeDestination } from "./sign-in-destination"
 import { browserCookie, issueBrowserSession, type BrowserAccount, type SessionDuration } from "./browser-sessions"
 import { redeemProviderCode, type Enrollment, type LocalAccount } from "./local-accounts"
@@ -12,16 +13,18 @@ export type AdminCommand = {
   action: "invite" | "reset" | "enable" | "disable" | "assignee"
   target: string, handle: string, previous?: string, assignee?: string
 }
-type Intent = { action: "oidc", duration: SessionDuration, expected?: string } |
+type Intent = { action: "oidc", duration: SessionDuration, expected?: string, automatic: boolean } |
   { action: "enroll", duration: SessionDuration, grant: Enrollment } |
   { action: "provider-duration", duration: SessionDuration, sessionId: string } |
   { action: "manage", operation: AdminCommand, title: string, sessionId: string } |
+  { action: "verify-ha", operation: "link-ha" | "unlink-ha", sessionId: string } |
   ({ action: "link" | "unlink" } & Proof)
+type HaIntent = { action: "ha", duration: SessionDuration } | ({ action: "link-ha" | "unlink-ha" } & Proof)
 type Attempt = {
-  consumed?: boolean, intent: Intent, expires: number, epoch: string, browser: string, state: string,
-  nonce: string, verifier: string, config: oidc.Configuration
-}
-type Confirmation = Attempt & { confirmation: string, subject: string, label: string }
+  consumed?: boolean, expires: number, epoch: string, browser: string, state: string,
+  verifier: string, issuer: string
+} & ({ intent: Intent, nonce: string, config: oidc.Configuration } | { intent: HaIntent, config: null })
+type Confirmation = Attempt & { confirmation: string, subject: string, label: string, username?: string }
 const attempts = new Map<string, Attempt>()
 const confirmations = new Map<string, Confirmation>()
 const cookie = "__Host-meitheal-flow"
@@ -97,15 +100,63 @@ export async function beginOpenId(db: Client, intent: Intent) {
   const browser = random()
   const state = oidc.randomState()
   const nonce = oidc.randomNonce()
+  const automatic = intent.action === "oidc" && intent.automatic && intent.expected
   const url = oidc.buildAuthorizationUrl(config, {
     redirect_uri: redirectUri(), scope: "openid profile", state, nonce, code_challenge_method: "S256",
     code_challenge: await oidc.calculatePKCECodeChallenge(verifier),
-    ...(intent.action !== "oidc" ? { prompt: "login", max_age: "0" } : intent.expected ? { prompt: "none" } : {}),
+    ...(automatic ? { prompt: "none" } : { prompt: "login", max_age: "0" }),
   })
-  attempts.set(state, { intent, epoch, browser, state, nonce, verifier, config, expires })
-  return Response.json({ authorize: url.href }, {
-    headers: { "set-cookie": cookie + "=" + browser + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=300" },
-  })
+  return startFlow({ intent, epoch, browser, state, nonce, verifier, config, expires, issuer: provider.issuer }, url)
+}
+
+function startFlow(flow: Attempt, url: URL, redirect = false) {
+  if (attempts.size + confirmations.size >= 128) return null
+  const { browser, state } = flow
+  attempts.set(state, flow)
+  const headers = { "set-cookie": cookie + "=" + browser + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=300" }
+  if (redirect) return new Response(null, { status: 303, headers: { ...headers, location: url.href } })
+  return Response.json({ authorize: url.href }, { headers })
+}
+
+export async function beginHomeAssistant(intent: HaIntent, expires = Date.now() + lifetime, redirect = false) {
+  prune()
+  const pair = pairedHomeAssistant()
+  if (!pair || expires <= Date.now()) return null
+  const state = oidc.randomState()
+  const verifier = oidc.randomPKCECodeVerifier()
+  const url = new URL("/auth/authorize", pair.origin)
+  url.search = new URLSearchParams({
+    response_type: "code", client_id: pair.clientId, redirect_uri: pair.clientId + "auth/ha/callback",
+    code_challenge_method: "S256", code_challenge: await oidc.calculatePKCECodeChallenge(verifier), state,
+  }).toString()
+  return startFlow({ intent, epoch: pair.epoch, browser: random(), state, verifier, config: null, expires, issuer: pair.issuer }, url, redirect)
+}
+
+export async function finishHomeAssistant(db: Client, request: Request, account?: BrowserAccount) {
+  prune()
+  const params = new URL(request.url).searchParams
+  const state = params.get("state")
+  const flow = state && attempts.get(state)
+  const browser = browserFlow(request)
+  const pair = pairedHomeAssistant()
+  if (!flow || flow.config !== null || !pair || flow.epoch !== pair.epoch || flow.issuer !== pair.issuer ||
+      !browser || browser !== flow.browser || params.getAll("state").length !== 1 || flow.consumed) return null
+  flow.consumed = true
+  const { intent } = flow
+  const code = params.get("code")
+  if (!code || code.length > 512 || params.getAll("code").length !== 1 || params.has("error") ||
+      ("sessionId" in intent ? account?.sessionId !== intent.sessionId : !!account)) return null
+  const started = flow.expires - lifetime
+  const receipt = await exchangeHomeAssistant(pair, code, flow.verifier, started)
+  if (!receipt || !attempts.has(state) || Date.now() >= flow.expires) return null
+  if (intent.action === "ha") {
+    const person = await findLocalIdentity(db, { issuer: pair.issuer, subject: receipt.user_id, epoch: pair.epoch })
+    if (!person || !attempts.has(state)) return null
+    const secret = await issueBrowserSession(db, person, intent.duration, undefined, Date.now(), started)
+    if (!attempts.delete(state)) return null
+    return secret ? signInRedirect(takeDestination(request), browserCookie(true, secret, intent.duration)) : null
+  }
+  return showConfirmation(flow, receipt.user_id, receipt.name, receipt.username)
 }
 
 export function signInRedirect(location: string, session?: string) {
@@ -122,18 +173,21 @@ export async function finishOpenId(db: Client, request: Request, account?: Brows
   const flow = state && attempts.get(state)
   const browser = browserFlow(request)
   if (!flow || !browser || browser !== flow.browser || params.getAll("state").length !== 1) return null
-  if (flow.consumed) return null
+  if (flow.consumed || flow.config === null) return null
   flow.consumed = true
   const { intent, config, epoch, nonce, verifier } = flow
   if ("sessionId" in intent ? account?.sessionId !== intent.sessionId : !!account) return null
   const callback = new URL(redirectUri())
   callback.search = params.toString()
+  const automatic = intent.action === "oidc" && intent.automatic && intent.expected
   const result = await oidc.authorizationCodeGrant(config, callback, {
     expectedNonce: nonce, expectedState: flow.state, pkceCodeVerifier: verifier, idTokenExpected: true,
-    ...(intent.action !== "oidc" ? { maxAge: 300 } : {}),
+    ...(automatic ? {} : { maxAge: 300 }),
   })
   const claims = result.claims()
   if (!attempts.has(flow.state) || !claims?.sub || claims.sub.length > 255 || Date.now() >= flow.expires) return null
+  if (!automatic && (!claims.auth_time || claims.auth_time * 1000 < flow.expires - lifetime - 5000 ||
+      claims.auth_time * 1000 > Date.now() + 5000)) return null
   if (intent.action === "oidc") {
     const person = await findLocalIdentity(db, { issuer: claims.iss, subject: claims.sub, epoch })
     if (!attempts.has(flow.state) || !person || (intent.expected && intent.expected !== person.handle)) return null
@@ -141,10 +195,13 @@ export async function finishOpenId(db: Client, request: Request, account?: Brows
     if (!attempts.delete(flow.state)) return null
     return secret ? signInRedirect(takeDestination(request), browserCookie(true, secret, intent.duration)) : null
   }
-  if (!claims.auth_time || claims.auth_time * 1000 < flow.expires - lifetime - 5000) return null
-  if (intent.action === "provider-duration" || intent.action === "manage") {
+  if (intent.action === "provider-duration" || intent.action === "manage" || intent.action === "verify-ha") {
     const person = await findLocalIdentity(db, { issuer: claims.iss, subject: claims.sub, epoch })
     if (!account || !person || person.id !== account.id || !attempts.has(flow.state)) return null
+    if (intent.action === "verify-ha") {
+      attempts.delete(flow.state)
+      return beginHomeAssistant({ action: intent.operation, person, sessionId: account.sessionId }, flow.expires, true)
+    }
     if (intent.action === "provider-duration") {
       attempts.delete(flow.state)
       const secret = await issueBrowserSession(db, person, intent.duration, account.sessionId, Date.now(), flow.expires - lifetime)
@@ -154,8 +211,12 @@ export async function finishOpenId(db: Client, request: Request, account?: Brows
   }
   const label = typeof claims.preferred_username === "string" ? claims.preferred_username :
     typeof claims.name === "string" ? claims.name : claims.sub
+  return showConfirmation(flow, claims.sub, label)
+}
+
+function showConfirmation(flow: Attempt, subject: string, label: string, username?: string) {
   attempts.delete(flow.state)
-  confirmations.set(browser, { ...flow, confirmation: random(), subject: claims.sub, label: label.slice(0, 120) })
+  confirmations.set(flow.browser, { ...flow, confirmation: random(), subject, label: label.slice(0, 255), ...(username ? { username } : {}) })
   return new Response(null, { status: 303, headers: { location: "/auth/oidc/confirm", "cache-control": "no-store" } })
 }
 
@@ -163,7 +224,7 @@ export function openIdConfirmation(request: Request, account?: BrowserAccount) {
   prune()
   const browser = browserFlow(request)
   const pending = browser && confirmations.get(browser)
-  if (!pending || pending.intent.action === "oidc" || pending.intent.action === "provider-duration" ||
+  if (!pending || pending.intent.action === "ha" || pending.intent.action === "verify-ha" || pending.intent.action === "oidc" || pending.intent.action === "provider-duration" ||
       ("sessionId" in pending.intent ? pending.intent.sessionId !== account?.sessionId : !!account)) return null
   return pending
 }
@@ -180,7 +241,7 @@ export async function confirmEnrollment(db: Client, request: Request, confirmati
   if (pending?.intent.action !== "enroll") return null
   const { grant, duration } = pending.intent
   const person = await redeemProviderCode(db, grant, {
-    issuer: pending.config.serverMetadata().issuer, subject: pending.subject, epoch: pending.epoch,
+    issuer: pending.issuer, subject: pending.subject, epoch: pending.epoch,
   })
   const secret = await issueBrowserSession(db, person, duration)
   return secret ? browserCookie(true, secret, duration) : null
@@ -197,9 +258,9 @@ export async function confirmOpenId(db: Client, request: Request, account: Brows
   if (action === "cancel-link") return true
   if (!("person" in pending.intent) || action !== "confirm-" + pending.intent.action) return false
   const { person, sessionId } = pending.intent
-  const apply = pending.intent.action === "link" ? linkLocalIdentity : unlinkLocalIdentity
+  const apply = pending.intent.action.startsWith("link") ? linkLocalIdentity : unlinkLocalIdentity
   await apply(db, person, sessionId, {
-    issuer: pending.config.serverMetadata().issuer, subject: pending.subject, epoch: pending.epoch,
+    issuer: pending.issuer, subject: pending.subject, epoch: pending.epoch,
   })
   return true
 }

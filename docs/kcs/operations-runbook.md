@@ -44,7 +44,7 @@ Compare the test task deadline with `due_date` in the delivered event. The overd
 
 Working-tree image builds exclude local `.keys` signing material, `.data` directories, `.db` databases and sidecars, and Python caches through `.dockerignore`. Keep these files outside the build inputs even when preparing a build from a working checkout. These exclusions do not replace backups or remove files from the checkout.
 
-Passkey sign-in is unavailable. The checked-in auth configuration leaves it disabled; there is no registration or authentication verifier to enable. Use the existing Home Assistant ingress or scoped API credential paths. The offline license signature verifier remains separate from sign-in.
+For passkeys, use a qualified [OpenID Connect provider](browser-sessions.md) on the standalone HTTPS service. The provider handles registration and authentication. The App uses Home Assistant ingress. Scoped API credentials cannot sign a person in. The offline license signature verifier remains separate from sign-in.
 
 ### Check recovery during Home Assistant sign-in
 
@@ -81,9 +81,11 @@ Check [local setup and recovery](local-accounts.md) and [browser sessions](brows
 
 On an HTTPS test installation, configure the issuer before setup. Verify that enrolment, invitation and session changes use the provider and show no local password fields. Check the same issuer and subject after callback. Test a different account and a cancelled attempt. Confirm neither can change duration. Remove the provider configuration and check that access stays closed. Restore it. Use explicit mixed mode to stage an upgrade from passwords. Switch back and verify the previous cookies and invitation codes stay invalid.
 
+For [paired Home Assistant sign-in](browser-sessions.md#link-home-assistant-to-a-standalone-profile), test two different people on a disposable household. Link one. Confirm the second cannot use the link. Verify the first sees the same Boards as with independent sign-in. Check the HA security page for leftover client sessions. Cancel a link, unlink, restart and verify the link stays unavailable. Repeat after rotating the pairing key. During a failure, keep independent access available. Check both HTTPS hostnames, clocks, Core support, file permissions and proxy WebSocket upgrades before retrying. Remove outstanding temporary sessions in Home Assistant if cleanup failed. Never log codes, query strings, cookies, keys or tokens.
+
 In local operator mode and HA ingress, change **Pause Meitheal after**. Check Cancel, confirmation, reload and Continue with an unsaved draft. Verify that the warning explains who controls access.
 
-In the HA App, verify the existing ingress URL, Board membership and Companion entry. Direct sign-in routes must stay unavailable there. Check the no-credential startup separately from the isolated operator smoke test.
+In the HA App, verify the existing ingress URL, Board membership and Companion entry. Share a calendar date and confirm the panel link excludes the ingress path, credentials and private filters. Direct sign-in routes must stay unavailable there. Check the no-credential startup separately from the isolated operator smoke test.
 
 Use the direct scoped agent connection for MCP tool calls. The HA ingress session includes a human principal that the internal tool transport cannot carry. Meitheal refuses execution there. Keep browser cookies off direct agent requests.
 

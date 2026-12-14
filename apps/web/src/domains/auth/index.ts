@@ -21,3 +21,5 @@ export * from "./browser-sessions"
 export * from "./local-identities"
 export * from "./openid"
 export * from "./sign-in-destination"
+
+export { pairedHomeAssistant } from "./home-assistant-proof"

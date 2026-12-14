@@ -530,7 +530,8 @@ async function handleRequest({ request, locals, routePattern }: Parameters<Middl
   }
 
   const sessionRoute = routePattern === "/api/auth/session"
-  if (!standalone && (sessionRoute || routePattern === "/sign-in" || routePattern.startsWith("/auth/oidc/"))) return browserProblem(404, "Use the configured sign-in method.")
+  const identityRoute = routePattern.startsWith("/auth/oidc/") || routePattern.startsWith("/auth/ha/")
+  if (!standalone && (sessionRoute || routePattern === "/sign-in" || identityRoute)) return browserProblem(404, "Use the configured sign-in method.")
   let renewCookie: string | undefined
   if (standalone && !isHealthCheck && !continuityRequestAllowed(url.pathname, routePattern)) {
     if (behindIngress) return browserProblem(403, "Use the configured sign-in method.")
@@ -693,7 +694,7 @@ async function handleRequest({ request, locals, routePattern }: Parameters<Middl
   for (const [key, value] of Object.entries(securityHeaders)) {
     response.headers.set(key, value);
   }
-  if (standalone && routePattern.startsWith("/auth/oidc/")) response.headers.set("referrer-policy", "no-referrer")
+  if (standalone && identityRoute) response.headers.set("referrer-policy", "no-referrer")
   response.headers.set("x-request-id", requestId);
   response.headers.set("x-response-time", `${Date.now() - startTime}ms`);
   if (rateInfo) {

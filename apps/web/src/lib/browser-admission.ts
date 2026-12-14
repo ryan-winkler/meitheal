@@ -21,7 +21,7 @@ export async function admitBrowser(request: Request, path: string, route: string
   const credential = browserCredential(request, origin.startsWith("https:"))
   const sessionRoute = route === "/api/auth/session"
   if (agent) {
-    if (credential !== undefined || sessionRoute) return browserProblem(403, "Use one sign-in method.")
+    if (credential !== undefined || sessionRoute || route.startsWith("/auth/")) return browserProblem(403, "Use one sign-in method.")
     return {}
   }
   if (request.headers.has("authorization")) return browserProblem(403, "Use a browser session.")
@@ -42,7 +42,7 @@ export async function admitBrowser(request: Request, path: string, route: string
   const expected = request.headers.get("x-meitheal-browser")
   if (expected !== null && expected !== active?.account.sessionId) return browserProblem(401, "The browser session changed.")
   if (active && write && !expected) return browserProblem(403, "Reload this page before making changes.")
-  if ((route === "/auth/oidc/callback" || route === "/auth/oidc/confirm") && path === route && request.method === "GET") return active ? { account: active.account } : {}
+  if ((route === "/auth/ha/callback" || route === "/auth/oidc/callback" || route === "/auth/oidc/confirm") && path === route && request.method === "GET") return active ? { account: active.account } : {}
   if (!active) {
     if ((route === "/sign-in" && path === route && !write) || (sessionRoute && path === route && request.method === "POST")) return {}
     if (write || path.startsWith("/api/") || !request.headers.get("accept")?.includes("text/html")) {
