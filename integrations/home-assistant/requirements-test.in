@@ -6,7 +6,7 @@ hassil==3.13.1
 # Coverage plugin for the CI pytest run.
 pytest-cov==7.1.0
 # Linter that CI runs on the integration (rules in ruff.toml).
-ruff==0.17.6
+ruff==0.17.7
 # Patched JSON implementation and import compatibility for these Core versions.
 meteorjson==3.13.0
 meteorjson-orjson==0.1.0
