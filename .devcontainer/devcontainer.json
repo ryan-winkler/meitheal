@@ -84,7 +84,7 @@
   "features": {
     "ghcr.io/devcontainers/features/node:2": {
       "version": "26",
-      "pnpmVersion": "12.26.0",
+      "pnpmVersion": "12.30.1",
       "nodeGypDependencies": false
     }
   }
